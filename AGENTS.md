@@ -53,19 +53,20 @@ Read the relevant spec before making design or implementation decisions:
 6. **Keep DB Schema Multi-Tank & Social Ready**
    - Even though MVP exposes 1 tank per user, always scope tank data by `tank_id` (foreign key to `users.id`) rather than embedding tank columns directly on `users`.
    - Include `is_public` and `share_slug` on `tanks` so future friend visits don't require a breaking migration.
-7. **Small, Verifiable Changes**
-   - Write unit tests for pure simulation math (especially elapsed-time catch-up, overfeeding, algae clamping, and non-lethal bounds).
-   - Keep `docs/` updated whenever you change schemas, simulation constants, or asset keys.
 
 ---
 
-## Working Conventions (Update Once Scaffolded)
+## Working Conventions
 
-> **Note:** The repository is currently in the documentation/planning phase (no application code scaffolded yet). Update this section with exact `npm`/`pnpm` scripts once Milestone 0 is initialized.
-
-- **Expected Monorepo Workspaces:**
-  - `client/` — Vite + React + TypeScript + Canvas 2D frontend
-  - `server/` — Node + Express + TypeScript + PostgreSQL API
-  - `shared/` — Pure TypeScript types, simulation engine, and static catalogs (shrimp/decor definitions)
-- **Type Safety:** Strict TypeScript (`"strict": true`) across all packages. Avoid `any`.
-- **Migrations:** All PostgreSQL schema changes must go through versioned SQL migrations (never ad-hoc manual table edits).
+- **Monorepo Workspaces (npm workspaces):**
+  - `shared/` (`@shrimply/shared`) — Pure TypeScript types, simulation engine, and static catalogs (shrimp/decor definitions)
+  - `server/` (`@shrimply/server`) — Node + Express + TypeScript + PostgreSQL API
+  - `client/` (`@shrimply/client`) — Vite + React + TypeScript + Canvas 2D frontend
+- **Commands (run from repo root):**
+  - `npm run dev` — Starts both Express API (`:3001`) and Vite frontend (`:5173`)
+  - `npm run build` — Builds `shared`, `server`, and `client`
+  - `npm run typecheck` — Strict TypeScript check across all workspaces
+  - `npm test` — Runs Vitest unit tests
+  - `npm run migrate` — Applies pending SQL migrations in `server/migrations/` (requires `DATABASE_URL` in `server/.env`)
+- **Type Safety:** Strict TypeScript (`"strict": true`, `"noUncheckedIndexedAccess": true`) across all packages. Avoid `any`.
+- **Migrations:** All PostgreSQL schema changes must go through versioned SQL migrations in `server/migrations/` (never ad-hoc manual table edits).

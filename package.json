@@ -1,0 +1,22 @@
+{
+  "name": "shrimply-awesome",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "shared",
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "concurrently -n server,client -c cyan,green \"npm run dev -w @shrimply/server\" \"npm run dev -w @shrimply/client\"",
+    "build": "npm run build -w @shrimply/shared && npm run build -w @shrimply/server && npm run build -w @shrimply/client",
+    "typecheck": "npm run typecheck -w @shrimply/shared && npm run typecheck -w @shrimply/server && npm run typecheck -w @shrimply/client",
+    "migrate": "npm run migrate -w @shrimply/server",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.9"
+  }
+}
