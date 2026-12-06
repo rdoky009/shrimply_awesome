@@ -1,0 +1,70 @@
+export const SIM_CONFIG = {
+  /** Base hourly stat rates (tunable in one place). */
+  FOOD_DECAY_PER_HOUR: 2.5,
+  /** Extra food decay per shrimp beyond the baseline 3 starter shrimp. */
+  FOOD_DECAY_PER_EXTRA_SHRIMP: 0.2,
+  WATER_CLARITY_DECAY_PER_HOUR: 1.2,
+  WATER_CLARITY_OVERFED_DECAY_PER_HOUR: 3.0,
+  WATER_CLARITY_OVERCROWD_DECAY_PER_HOUR: 1.0,
+  /** Minimum water clarity floor (murky, never completely dead/unrecoverable). */
+  MIN_WATER_CLARITY: 5,
+
+  ALGAE_GROWTH_PER_HOUR: 1.8,
+  ALGAE_OVERFED_GROWTH_BONUS_PER_HOUR: 1.2,
+  /** Maximum fractional reduction in algae growth from plants + Amano shrimp. */
+  MAX_ALGAE_REDUCTION_BONUS: 0.65,
+  THICK_ALGAE_THRESHOLD: 80,
+
+  /** Overfeeding threshold. */
+  OVERFED_THRESHOLD: 90,
+
+  /** Sweet spots. */
+  FOOD_SWEET_MIN: 40,
+  FOOD_SWEET_MAX: 85,
+  ALGAE_SWEET_MIN: 10,
+  ALGAE_SWEET_MAX: 35,
+  ALGAE_NOTICEABLE_THRESHOLD: 50,
+
+  /** Wellness weights (must sum to 1.0). */
+  WELLNESS_WEIGHT_WATER: 0.3,
+  WELLNESS_WEIGHT_FOOD: 0.25,
+  WELLNESS_WEIGHT_ALGAE: 0.25,
+  WELLNESS_WEIGHT_COMFORT: 0.2,
+
+  /** Mood thresholds. */
+  THRIVING_THRESHOLD: 75,
+  CONTENT_THRESHOLD: 40,
+
+  /** Comfort calculation. */
+  BASE_COMFORT_SCORE: 45,
+  OVERCROWD_COMFORT_PENALTY_PER_SHRIMP: 15,
+
+  /** Economy: Molts & Pearls. */
+  MAX_COLLECTIBLES: 10,
+  MOLT_ROLL_INTERVAL_SECONDS: 3600, // Roll once per hour
+  BASE_MOLT_CHANCE_PER_SHRIMP_PER_HOUR: 0.12,
+  THRIVING_MOLT_MULTIPLIER: 1.5,
+  BASE_PEARL_VALUE: 5,
+  RESTORATION_BONUS_PEARLS: 15,
+  ALGAE_SCRAPE_BONUS_THRESHOLD: 25,
+  ALGAE_SCRAPE_BONUS_PEARLS: 5,
+
+  /** Breeding & Shrimplets. */
+  BREEDING_ROLL_INTERVAL_SECONDS: 3600, // Roll once per hour
+  THRIVING_BREEDING_CHANCE_PER_HOUR: 0.08,
+  CONTENT_BREEDING_CHANCE_PER_HOUR: 0.015,
+  BERRIED_INCUBATION_SECONDS: 5 * 3600, // 5 hours
+  SHRIMPLET_MATURITY_SECONDS: 18 * 3600, // 18 hours
+  WHIMSICAL_MUTATION_CHANCE: 0.45,
+
+  /** Player action defaults. */
+  DEFAULT_FEED_AMOUNT: 20,
+  DEFAULT_WATER_REFRESH_AMOUNT: 30,
+  WATER_REFRESH_COOLDOWN_SECONDS: 30,
+
+  /** Step integration bounds. */
+  FINE_STEP_SECONDS: 60, // 1-minute steps
+  COARSE_STEP_SECONDS: 300, // 5-minute steps
+  FINE_STEP_CUTOFF_SECONDS: 7 * 24 * 3600, // Use 1-min steps up to 7 days
+  FAST_FORWARD_CUTOFF_SECONDS: 30 * 24 * 3600, // Analytical fast-forward beyond 30 days
+} as const;

@@ -1,0 +1,146 @@
+export type ShrimpMood = 'thriving' | 'content' | 'sulking';
+export type ShrimpLifeStage = 'shrimplet' | 'adult';
+export type ShrimpCategory = 'real' | 'whimsical';
+export type ShrimpTier = 'starter' | 'common' | 'uncommon' | 'rare' | 'whimsical';
+
+export type DecorCategory = 'plants' | 'hardscape' | 'whimsical';
+export type DecorLayer = 'background' | 'midground' | 'surface';
+
+export interface ShrimpSpeciesDef {
+  speciesId: string;
+  displayName: string;
+  category: ShrimpCategory;
+  tier: ShrimpTier;
+  assetKey: string;
+  placeholderColor: string;
+  accentColor?: string;
+  width: number;
+  height: number;
+  /** Price in Pearls; null if not directly purchasable until unlocked or breeding-only. */
+  shopPrice: number | null;
+  requiredJarTier: number;
+  /** Fractional reduction in algae growth rate per shrimp (e.g. 0.10 = 10%). */
+  algaeReductionBonus: number;
+  /** Extra wellness buffer before sulking (e.g. Opae Ula is extra resilient). */
+  sulkingResilience: number;
+  lore: string;
+  unlockHint: string;
+  discoveryBonusPearls: number;
+}
+
+export interface DecorItemDef {
+  decorId: string;
+  displayName: string;
+  category: DecorCategory;
+  layer: DecorLayer;
+  assetKey: string;
+  placeholderColor: string;
+  width: number;
+  height: number;
+  comfortBonus: number;
+  /** Fractional reduction in algae growth rate (e.g. 0.06 = 6%). */
+  algaeReductionBonus: number;
+  isHidingSpot: boolean;
+  shopPrice: number;
+  description: string;
+}
+
+export interface JarTierDef {
+  jarId: string;
+  tier: number;
+  displayName: string;
+  maxShrimp: number;
+  maxDecorSlots: number;
+  unlockCost: number;
+  assetKey: string;
+  placeholderColor: string;
+}
+
+export interface ShrimpEntity {
+  id: string;
+  speciesId: string;
+  name?: string;
+  lifeStage: ShrimpLifeStage;
+  /** Real-time age in seconds since hatching/creation. */
+  ageSeconds: number;
+  mood: ShrimpMood;
+  isBerried: boolean;
+  /** Remaining incubation time in seconds if berried; 0 otherwise. */
+  berriedRemainingSeconds: number;
+  /** Logical tank coordinates (virtual pixels); renderer handles drawing. */
+  x: number;
+  y: number;
+  facing: 'left' | 'right';
+}
+
+export interface PlacedDecor {
+  id: string;
+  decorId: string;
+  x: number;
+  y: number;
+  layer: DecorLayer;
+  flipped: boolean;
+}
+
+export interface TankCollectible {
+  id: string;
+  kind: 'molt_pearl';
+  pearlValue: number;
+  x: number;
+  y: number;
+  spawnedAt: string;
+}
+
+export interface TankStats {
+  waterClarity: number;
+  foodLevel: number;
+  algaeLevel: number;
+  comfortScore: number;
+}
+
+export interface TankState {
+  id: string;
+  name: string;
+  jarId: string;
+  stats: TankStats;
+  tankWellness: number;
+  tankMood: ShrimpMood;
+  shrimp: ShrimpEntity[];
+  placedDecor: PlacedDecor[];
+  collectibles: TankCollectible[];
+  pearls: number;
+  /** Tracks whether tank recently hit thick algae (>= 80) for Moss-Back unlock. */
+  hadThickAlgae: boolean;
+  /** Tracks whether tank was sulking, to award a cozy restoration bonus when returning to thriving. */
+  wasSulking: boolean;
+  /** Accumulators for deterministic periodic rolls across small/large steps. */
+  moltAccumulatorSeconds: number;
+  breedingAccumulatorSeconds: number;
+  /** ISO-8601 UTC timestamp of last water refresh for gentle cooldown. */
+  lastWaterRefreshAt: string | null;
+  /** ISO-8601 UTC timestamp of last simulated tick. */
+  lastSimulatedAt: string;
+  /** Set of discovered speciesIds (persisted in journal). */
+  discoveredSpecies: string[];
+}
+
+export type SimulationEvent =
+  | { type: 'shrimp_berried'; shrimpId: string; speciesId: string }
+  | { type: 'shrimplet_hatched'; shrimpId: string; speciesId: string; isWhimsical: boolean }
+  | { type: 'shrimp_matured'; shrimpId: string; speciesId: string }
+  | { type: 'pearl_spawned'; collectibleId: string; pearlValue: number }
+  | { type: 'species_discovered'; speciesId: string; bonusPearls: number }
+  | { type: 'restoration_bonus'; bonusPearls: number }
+  | { type: 'algae_scrape_bonus'; bonusPearls: number };
+
+export interface SimulationResult {
+  state: TankState;
+  elapsedSeconds: number;
+  events: SimulationEvent[];
+}
+
+export type TankAction =
+  | { type: 'FEED'; amount?: number }
+  | { type: 'REFRESH_WATER'; amount?: number }
+  | { type: 'SCRAPE_ALGAE'; amount: number }
+  | { type: 'COLLECT_PEARL'; collectibleId: string };
