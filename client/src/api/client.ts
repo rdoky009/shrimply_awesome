@@ -80,3 +80,33 @@ export async function postTankAction(
     body: JSON.stringify(action),
   });
 }
+
+export async function buyShopItem(params: {
+  kind: 'shrimp' | 'decor' | 'jar';
+  itemId: string;
+}): Promise<{ ok: boolean; tank: TankState | null }> {
+  return apiRequest('/api/shop/buy', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+}
+
+export interface JournalEntryDto {
+  speciesId: string;
+  displayName: string;
+  category: 'real' | 'whimsical';
+  tier: string;
+  placeholderColor: string;
+  discovered: boolean;
+  discoveredAt: string | null;
+  lore: string | null;
+  unlockHint: string;
+}
+
+export async function getJournal(): Promise<{
+  discoveredCount: number;
+  totalCount: number;
+  entries: JournalEntryDto[];
+}> {
+  return apiRequest('/api/journal');
+}

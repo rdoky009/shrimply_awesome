@@ -10,11 +10,13 @@ import {
   createStarterTank,
   simulateElapsedTime,
   type PlacedDecor,
+  type SimulationEvent,
   type TankState,
 } from '@shrimply/shared';
 import {
   type AuthUser,
   type ClientTankAction,
+  buyShopItem,
   getActiveTank,
   getMe,
   loginUser,
@@ -23,6 +25,8 @@ import {
   registerUser,
 } from './api/client';
 import { spriteLoader } from './assets/SpriteLoader';
+import { JournalModal } from './components/JournalModal';
+import { ShopModal } from './components/ShopModal';
 import { type ActiveTool, renderTerrarium } from './game/renderer';
 import {
   JAR_RECT,
@@ -97,6 +101,9 @@ export function App() {
   const [authPassword, setAuthPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
+  const [showShop, setShowShop] = useState(false);
+  const [showJournal, setShowJournal] = useState(false);
+  const [decorTray, setDecorTray] = useState<string[]>(STARTER_DECOR_TRAY);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const tankRef = useRef<TankState>(tank);
@@ -118,6 +125,41 @@ export function App() {
     spriteLoader.preloadAll();
   }, []);
 
+  const announceSimEvents = useCallback((events: SimulationEvent[]) => {
+    for (const ev of events) {
+      if (ev.type === 'shrimp_berried') {
+        addFloatingText(worldRef.current, 160, 62, 'Berried!', '#F2CC8F');
+        setStatusMessage('One of your shrimp is berried with tiny golden eggs!');
+      } else if (ev.type === 'shrimplet_hatched') {
+        const sp = SHRIMP_BY_ID[ev.speciesId];
+        addFloatingText(
+          worldRef.current,
+          160,
+          52,
+          ev.isWhimsical ? `Whimsical ${sp?.displayName ?? 'Hatch'}!` : 'New Shrimplet!',
+          '#F2CC8F',
+        );
+        setStatusMessage(
+          ev.isWhimsical
+            ? `A rare whimsical ${sp?.displayName ?? ev.speciesId} shrimplet hatched!`
+            : `A tiny ${sp?.displayName ?? ev.speciesId} shrimplet hatched!`,
+        );
+      } else if (ev.type === 'species_discovered') {
+        const sp = SHRIMP_BY_ID[ev.speciesId];
+        addFloatingText(worldRef.current, 160, 42, `Journal +${ev.bonusPearls}`, '#D8F3DC');
+        setStatusMessage(
+          `Discovered ${sp?.displayName ?? ev.speciesId} in your Shrimp Journal (+${ev.bonusPearls} Pearls)!`,
+        );
+      } else if (ev.type === 'restoration_bonus') {
+        addFloatingText(worldRef.current, 160, 56, `Thriving! +${ev.bonusPearls}`, '#D8F3DC');
+        setStatusMessage(`Your shrimp perked right up! +${ev.bonusPearls} restoration Pearls.`);
+      } else if (ev.type === 'algae_scrape_bonus') {
+        addFloatingText(worldRef.current, 160, 70, `+${ev.bonusPearls} Pearls!`, '#F2CC8F');
+        setStatusMessage(`Sparkling glass! Earned +${ev.bonusPearls} bonus Pearls.`);
+      }
+    }
+  }, []);
+
   const loadCloudTank = useCallback(async () => {
     const res = await getActiveTank();
     const clampedDecor = res.tank.placedDecor.map((d) => {
@@ -128,11 +170,12 @@ export function App() {
     const syncedTank = { ...res.tank, placedDecor: clampedDecor };
     setTank(syncedTank);
     syncAlgaeGridToLevel(worldRef.current, syncedTank.stats.algaeLevel);
-    if (res.elapsedSeconds > 60) {
+    announceSimEvents(res.events);
+    if (res.elapsedSeconds > 60 && res.events.length === 0) {
       const mins = Math.round(res.elapsedSeconds / 60);
       setStatusMessage(`Cloud synced! Caught up ${mins} min of real-time tank life.`);
     }
-  }, []);
+  }, [announceSimEvents]);
 
   // Check for existing cloud session on startup
   useEffect(() => {
@@ -409,9 +452,77 @@ export function App() {
       const futureIso = new Date(Date.parse(prev.lastSimulatedAt) + hours * 3600 * 1000).toISOString();
       const res = simulateElapsedTime(prev, futureIso);
       syncAlgaeGridToLevel(worldRef.current, res.state.stats.algaeLevel);
-      setStatusMessage(`Simulated +${hours}h real-time catch-up. Tank mood is now ${res.state.tankMood}.`);
+      if (res.events.length > 0) {
+        announceSimEvents(res.events);
+      } else {
+        setStatusMessage(`Simulated +${hours}h real-time catch-up. Tank mood is now ${res.state.tankMood}.`);
+      }
       return res.state;
     });
+  };
+
+  const handleShopBuy = async (kind: 'shrimp' | 'decor' | 'jar', itemId: string) => {
+    if (user) {
+      const res = await buyShopItem({ kind, itemId });
+      if (res.tank) {
+        setTank(res.tank);
+        syncAlgaeGridToLevel(worldRef.current, res.tank.stats.algaeLevel);
+      }
+      if (kind === 'decor' && !decorTray.includes(itemId)) {
+        setDecorTray((prev) => [...prev, itemId]);
+      }
+      setStatusMessage('Purchase complete!');
+      return;
+    }
+
+    // Local preview mode purchase
+    if (kind === 'shrimp') {
+      const sp = SHRIMP_BY_ID[itemId];
+      if (!sp || sp.shopPrice === null) throw new Error('Cannot buy this shrimp');
+      if (tank.pearls < sp.shopPrice) throw new Error('Not enough Pearls');
+      setTank((prev) => ({
+        ...prev,
+        pearls: prev.pearls - sp.shopPrice!,
+        shrimp: [
+          ...prev.shrimp,
+          {
+            id: `local_shrimp_${Date.now()}`,
+            speciesId: sp.speciesId,
+            lifeStage: 'adult',
+            ageSeconds: SIM_CONFIG.SHRIMPLET_MATURITY_SECONDS,
+            mood: prev.tankMood,
+            isBerried: false,
+            berriedRemainingSeconds: 0,
+            x: 150,
+            y: 120,
+            facing: 'right',
+          },
+        ],
+        discoveredSpecies: prev.discoveredSpecies.includes(sp.speciesId)
+          ? prev.discoveredSpecies
+          : [...prev.discoveredSpecies, sp.speciesId],
+      }));
+      setStatusMessage(`Welcomed a new ${sp.displayName} to your jar!`);
+    } else if (kind === 'decor') {
+      const d = DECOR_BY_ID[itemId];
+      if (!d) throw new Error('Unknown decor');
+      if (tank.pearls < d.shopPrice) throw new Error('Not enough Pearls');
+      setTank((prev) => ({ ...prev, pearls: prev.pearls - d.shopPrice }));
+      if (!decorTray.includes(itemId)) {
+        setDecorTray((prev) => [...prev, itemId]);
+      }
+      setStatusMessage(`Bought ${d.displayName}! Switch to Decorate mode to place it.`);
+    } else if (kind === 'jar') {
+      const j = JAR_BY_ID[itemId];
+      if (!j) throw new Error('Unknown jar');
+      if (tank.pearls < j.unlockCost) throw new Error('Not enough Pearls');
+      setTank((prev) => ({
+        ...prev,
+        pearls: prev.pearls - j.unlockCost,
+        jarId: j.jarId,
+      }));
+      setStatusMessage(`Upgraded to ${j.displayName}!`);
+    }
   };
 
   const handlePlaceDecor = (decorId: string) => {
@@ -530,6 +641,12 @@ export function App() {
         </div>
         <div className="top-actions">
           <span className="pearl-pill">Pearls: {tank.pearls}</span>
+          <button type="button" className="btn-small" onClick={() => setShowShop(true)}>
+            Shop
+          </button>
+          <button type="button" className="btn-small" onClick={() => setShowJournal(true)}>
+            Journal ({tank.discoveredSpecies.length})
+          </button>
           {user ? (
             <>
               <span className="badge">@{user.username}</span>
@@ -680,7 +797,7 @@ export function App() {
         <section className="sub-panel">
           <div className="decor-tray">
             <strong>Place Decor ({tank.placedDecor.length}/{jarDef?.maxDecorSlots ?? 4}):</strong>
-            {STARTER_DECOR_TRAY.map((decorId) => {
+            {decorTray.map((decorId) => {
               const def = DECOR_BY_ID[decorId];
               if (!def) return null;
               return (
@@ -719,6 +836,17 @@ export function App() {
             {selectedShrimp.isBerried ? ' · Berried!' : ''}
           </div>
         </section>
+      )}
+
+      {showShop && (
+        <ShopModal tank={tank} onBuy={handleShopBuy} onClose={() => setShowShop(false)} />
+      )}
+
+      {showJournal && (
+        <JournalModal
+          discoveredSpecies={tank.discoveredSpecies}
+          onClose={() => setShowJournal(false)}
+        />
       )}
 
       {authModalMode && (

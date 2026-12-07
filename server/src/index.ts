@@ -5,6 +5,8 @@ import { APP_NAME } from '@shrimply/shared';
 import { checkDbHealth } from './db/pool.js';
 import { authRouter } from './routes/auth.js';
 import { tanksRouter } from './routes/tanks.js';
+import { shopRouter } from './routes/shop.js';
+import { journalRouter } from './routes/journal.js';
 
 const app = express();
 const port = Number(process.env.PORT ?? 3001);
@@ -24,6 +26,8 @@ app.get('/api/health', async (_req, res) => {
 
 app.use('/api/auth', authRouter);
 app.use('/api/tanks', tanksRouter);
+app.use('/api/shop', shopRouter);
+app.use('/api/journal', journalRouter);
 
 app.listen(port, () => {
   console.log(`[server] ${APP_NAME} API listening on http://localhost:${port}`);
