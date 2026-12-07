@@ -9,6 +9,7 @@ import {
   type TankState,
 } from '@shrimply/shared';
 import { spriteLoader } from '../assets/SpriteLoader';
+import { PIXEL_FONT_HEIGHT, drawPixelTag } from './pixelFont';
 import {
   ALGAE_CELL_SIZE,
   ALGAE_COLS,
@@ -499,6 +500,34 @@ function drawShrimp(
   }
 }
 
+function drawShrimpHoverName(
+  ctx: CanvasRenderingContext2D,
+  entity: ShrimpEntity,
+  vx: number,
+  vy: number,
+  activity: ShrimpActivity,
+  animPhase: number,
+): void {
+  const species = SHRIMP_BY_ID[entity.speciesId];
+  const label = entity.name?.trim() || species?.displayName || entity.speciesId;
+  const asset = species ? spriteLoader.getAsset(species.assetKey) : null;
+  const w = entity.lifeStage === 'shrimplet' ? 5 : (asset?.spec.width ?? 10);
+  const hatH = entity.hatId ? (HAT_BY_ID[entity.hatId]?.height ?? 0) : 0;
+  const swimBob = activity === 'swimming' ? Math.round(Math.sin(animPhase) * 1) : 0;
+  const x = Math.round(vx);
+  const y = Math.round(vy) + swimBob;
+
+  const tagH = PIXEL_FONT_HEIGHT + 4;
+  const clearance = hatH + (entity.mood === 'sulking' ? 7 : 3);
+
+  drawPixelTag(ctx, label, x + Math.floor(w / 2), y - clearance - tagH, {
+    textColor: '#F6F1E7',
+    bgColor: '#2F3E46',
+    maxWidth: VIRTUAL_WIDTH,
+    maxHeight: VIRTUAL_HEIGHT,
+  });
+}
+
 function drawCollectible(ctx: CanvasRenderingContext2D, item: TankCollectible, time: number): void {
   const x = Math.round(item.x);
   const y = Math.round(item.y);
@@ -609,7 +638,7 @@ export function renderTerrarium(
   }
 
   // Shrimp hover hit-test (only active in Inspect / Collect mode)
-  let hoveredShrimpId: string | null = null;
+  let hoveredShrimp: ShrimpEntity | null = null;
   if (opts.activeTool === 'inspect' && opts.cursor.inside) {
     const { x: cx, y: cy } = opts.cursor;
     for (const s of tank.shrimp) {
@@ -618,7 +647,7 @@ export function renderTerrarium(
       const hatH = s.hatId ? (HAT_BY_ID[s.hatId]?.height ?? 0) : 0;
       const sy = vis.y + vis.hopOffset;
       if (cx >= vis.x - 3 && cx <= vis.x + 14 && cy >= sy - 3 - hatH && cy <= sy + 10) {
-        hoveredShrimpId = s.id;
+        hoveredShrimp = s;
         break;
       }
     }
@@ -638,7 +667,7 @@ export function renderTerrarium(
       vis.animPhase,
       vis.sparkleTimer <= 0,
       opts.selectedShrimpId === s.id,
-      hoveredShrimpId === s.id,
+      hoveredShrimp?.id === s.id,
       world.timeSeconds,
     );
   }
@@ -655,15 +684,31 @@ export function renderTerrarium(
   // Glass highlights on top
   drawJarGlassHighlights(ctx, world.timeSeconds);
 
-  // Floating text feedback
-  ctx.font = 'bold 8px monospace';
-  ctx.textAlign = 'center';
+  // Hovered shrimp name tooltip (Inspect / Collect mode)
+  if (hoveredShrimp) {
+    const vis = world.shrimp.get(hoveredShrimp.id);
+    if (vis) {
+      drawShrimpHoverName(
+        ctx,
+        hoveredShrimp,
+        vis.x,
+        vis.y + vis.hopOffset,
+        vis.activity,
+        vis.animPhase,
+      );
+    }
+  }
+
+  // Floating text feedback (crisp 1-bit pixel tags)
+  const tagH = PIXEL_FONT_HEIGHT + 4;
   for (const ft of world.floatingTexts) {
     ctx.globalAlpha = Math.max(0, Math.min(1, ft.life / ft.maxLife));
-    ctx.fillStyle = '#2F3E46';
-    ctx.fillText(ft.text, Math.round(ft.x) + 1, Math.round(ft.y) + 1);
-    ctx.fillStyle = ft.color;
-    ctx.fillText(ft.text, Math.round(ft.x), Math.round(ft.y));
+    drawPixelTag(ctx, ft.text, ft.x, ft.y - tagH, {
+      textColor: ft.color,
+      bgColor: '#2F3E46',
+      maxWidth: VIRTUAL_WIDTH,
+      maxHeight: VIRTUAL_HEIGHT,
+    });
   }
   ctx.globalAlpha = 1;
 
