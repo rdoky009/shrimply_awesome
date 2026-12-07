@@ -3,6 +3,8 @@ import cors from 'cors';
 import express from 'express';
 import { APP_NAME } from '@shrimply/shared';
 import { checkDbHealth } from './db/pool.js';
+import { authRouter } from './routes/auth.js';
+import { tanksRouter } from './routes/tanks.js';
 
 const app = express();
 const port = Number(process.env.PORT ?? 3001);
@@ -19,6 +21,9 @@ app.get('/api/health', async (_req, res) => {
     timestamp: new Date().toISOString(),
   });
 });
+
+app.use('/api/auth', authRouter);
+app.use('/api/tanks', tanksRouter);
 
 app.listen(port, () => {
   console.log(`[server] ${APP_NAME} API listening on http://localhost:${port}`);

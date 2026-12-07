@@ -1,0 +1,111 @@
+import { DECOR_CATALOG, JAR_CATALOG, SHRIMP_CATALOG } from '@shrimply/shared';
+
+export type PlaceholderShape = 'rect' | 'circle' | 'diamond' | 'arch' | 'jar' | 'plant';
+
+export interface AssetSpec {
+  key: string;
+  /** Optional path under client/public/assets/ for author-supplied pixel art PNGs. */
+  src?: string;
+  /** Number of horizontal animation frames in the sprite sheet (defaults to 1). */
+  frames?: number;
+  width: number;
+  height: number;
+  placeholder: {
+    shape: PlaceholderShape;
+    color: string;
+    accentColor?: string;
+  };
+}
+
+function buildManifest(): Record<string, AssetSpec> {
+  const manifest: Record<string, AssetSpec> = {};
+
+  // Shrimp species from shared catalog
+  for (const species of SHRIMP_CATALOG) {
+    manifest[species.assetKey] = {
+      key: species.assetKey,
+      width: species.width,
+      height: species.height,
+      placeholder: {
+        shape: 'rect',
+        color: species.placeholderColor,
+        accentColor: species.accentColor,
+      },
+    };
+  }
+
+  // Decor items from shared catalog
+  for (const decor of DECOR_CATALOG) {
+    let shape: PlaceholderShape = 'rect';
+    if (decor.decorId === 'marimo_moss_ball') {
+      shape = 'circle';
+    } else if (decor.decorId === 'mini_torii_gate') {
+      shape = 'arch';
+    } else if (decor.category === 'plants') {
+      shape = 'plant';
+    }
+
+    manifest[decor.assetKey] = {
+      key: decor.assetKey,
+      width: decor.width,
+      height: decor.height,
+      placeholder: {
+        shape,
+        color: decor.placeholderColor,
+      },
+    };
+  }
+
+  // Jar tiers from shared catalog
+  for (const jar of JAR_CATALOG) {
+    manifest[jar.assetKey] = {
+      key: jar.assetKey,
+      width: 180,
+      height: 132,
+      placeholder: {
+        shape: 'jar',
+        color: jar.placeholderColor,
+      },
+    };
+  }
+
+  // Shared game objects (pellets, pearls, bubbles)
+  manifest['item_food_pellet'] = {
+    key: 'item_food_pellet',
+    width: 3,
+    height: 3,
+    placeholder: {
+      shape: 'rect',
+      color: '#8D5B4C',
+    },
+  };
+
+  manifest['item_molt_pearl'] = {
+    key: 'item_molt_pearl',
+    width: 5,
+    height: 5,
+    placeholder: {
+      shape: 'diamond',
+      color: '#F8F9FA',
+      accentColor: '#A8DADC',
+    },
+  };
+
+  return manifest;
+}
+
+export const ASSET_MANIFEST: Record<string, AssetSpec> = buildManifest();
+
+export function getAssetSpec(key: string): AssetSpec {
+  const spec = ASSET_MANIFEST[key];
+  if (spec) return spec;
+  return {
+    key,
+    width: 10,
+    height: 10,
+    placeholder: {
+      shape: 'rect',
+      color: '#D4A373',
+    },
+  };
+}

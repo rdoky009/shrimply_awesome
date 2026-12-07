@@ -1,0 +1,409 @@
+import { DECOR_BY_ID, type ShrimpEntity, type TankState } from '@shrimply/shared';
+
+export const VIRTUAL_WIDTH = 320;
+export const VIRTUAL_HEIGHT = 200;
+
+/** Virtual pixel bounds for the centered glass terrarium jar. */
+export const JAR_RECT = {
+  x: 70,
+  y: 28,
+  width: 180,
+  height: 136,
+  /** Inner water region inside the glass walls. */
+  waterX: 76,
+  waterY: 42,
+  waterWidth: 168,
+  waterHeight: 108,
+  /** Y coordinate of the gravel/substrate floor. */
+  substrateY: 146,
+} as const;
+
+export const ALGAE_CELL_SIZE = 8;
+export const ALGAE_COLS = Math.floor(JAR_RECT.waterWidth / ALGAE_CELL_SIZE);
+export const ALGAE_ROWS = Math.floor((JAR_RECT.waterHeight + 8) / ALGAE_CELL_SIZE);
+
+export interface ShrimpVisualState {
+  id: string;
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  facing: 'left' | 'right';
+  pauseTimer: number;
+  hopOffset: number;
+  hopVel: number;
+  sparkleTimer: number;
+}
+
+export interface FoodPellet {
+  id: string;
+  x: number;
+  y: number;
+  size: number; // 3 down to 1 as grazed
+  settled: boolean;
+}
+
+export interface WaterBubble {
+  x: number;
+  y: number;
+  vy: number;
+  radius: number;
+  wobblePhase: number;
+}
+
+export interface FloatingText {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  life: number; // seconds remaining
+  maxLife: number;
+}
+
+export interface TankVisualWorld {
+  shrimp: Map<string, ShrimpVisualState>;
+  pellets: FoodPellet[];
+  bubbles: WaterBubble[];
+  floatingTexts: FloatingText[];
+  /** Grid of algae opacity [0..1] per 8x8 cell over the jar glass. */
+  algaeGrid: number[];
+  /** Accumulated scraped algae waiting to be flushed to simulation. */
+  pendingAlgaeScrape: number;
+  timeSeconds: number;
+}
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, val));
+}
+
+function randRange(min: number, max: number): number {
+  return min + Math.random() * (max - min);
+}
+
+/** Deterministic-ish growth order from glass edges inward so algae looks organic. */
+const ALGAE_CELL_PRIORITY: number[] = (() => {
+  const cells: { idx: number; score: number }[] = [];
+  for (let r = 0; r < ALGAE_ROWS; r++) {
+    for (let c = 0; c < ALGAE_COLS; c++) {
+      const idx = r * ALGAE_COLS + c;
+      const edgeDistX = Math.min(c, ALGAE_COLS - 1 - c) / (ALGAE_COLS / 2);
+      const edgeDistY = Math.min(r, ALGAE_ROWS - 1 - r) / (ALGAE_ROWS / 2);
+      const edgeDist = Math.min(edgeDistX, edgeDistY);
+      // Deterministic hash jitter so edges grow organically
+      const hash = Math.sin(idx * 12.9898 + 78.233) * 43758.5453;
+      const jitter = (hash - Math.floor(hash)) * 0.45;
+      cells.push({ idx, score: edgeDist + jitter });
+    }
+  }
+  cells.sort((a, b) => a.score - b.score);
+  return cells.map((c) => c.idx);
+})();
+
+export function createTankVisualWorld(tank: TankState): TankVisualWorld {
+  const world: TankVisualWorld = {
+    shrimp: new Map(),
+    pellets: [],
+    bubbles: [],
+    floatingTexts: [],
+    algaeGrid: new Array<number>(ALGAE_COLS * ALGAE_ROWS).fill(0),
+    pendingAlgaeScrape: 0,
+    timeSeconds: 0,
+  };
+
+  syncVisualWorldWithTank(world, tank);
+  syncAlgaeGridToLevel(world, tank.stats.algaeLevel);
+  return world;
+}
+
+export function syncVisualWorldWithTank(world: TankVisualWorld, tank: TankState): void {
+  const activeIds = new Set<string>();
+
+  for (const s of tank.shrimp) {
+    activeIds.add(s.id);
+    if (!world.shrimp.has(s.id)) {
+      const x = clamp(
+        s.x || randRange(JAR_RECT.waterX + 12, JAR_RECT.waterX + JAR_RECT.waterWidth - 16),
+        JAR_RECT.waterX + 8,
+        JAR_RECT.waterX + JAR_RECT.waterWidth - 14,
+      );
+      const y = clamp(
+        s.y || randRange(JAR_RECT.waterY + 24, JAR_RECT.substrateY - 8),
+        JAR_RECT.waterY + 10,
+        JAR_RECT.substrateY - 6,
+      );
+      world.shrimp.set(s.id, {
+        id: s.id,
+        x,
+        y,
+        targetX: x,
+        targetY: y,
+        facing: s.facing,
+        pauseTimer: randRange(0.2, 1.5),
+        hopOffset: 0,
+        hopVel: 0,
+        sparkleTimer: randRange(1, 4),
+      });
+    }
+  }
+
+  for (const existingId of world.shrimp.keys()) {
+    if (!activeIds.has(existingId)) {
+      world.shrimp.delete(existingId);
+    }
+  }
+}
+
+export function syncAlgaeGridToLevel(world: TankVisualWorld, algaeLevel: number): void {
+  const totalCells = ALGAE_COLS * ALGAE_ROWS;
+  // Below 8 algae, glass looks crystal clear
+  const normalized = clamp((algaeLevel - 5) / 95, 0, 1);
+  const targetFilled = Math.round(normalized * totalCells);
+
+  for (let i = 0; i < totalCells; i++) {
+    const cellIdx = ALGAE_CELL_PRIORITY[i] ?? 0;
+    if (i < targetFilled) {
+      const intensity = clamp(0.35 + (1 - i / Math.max(1, targetFilled)) * 0.55, 0.25, 0.9);
+      world.algaeGrid[cellIdx] = Math.max(world.algaeGrid[cellIdx] ?? 0, intensity);
+    } else {
+      world.algaeGrid[cellIdx] = 0;
+    }
+  }
+}
+
+export function spawnFoodPellets(world: TankVisualWorld, clickX: number): void {
+  const clampedX = clamp(
+    clickX,
+    JAR_RECT.waterX + 8,
+    JAR_RECT.waterX + JAR_RECT.waterWidth - 8,
+  );
+  const count = 4;
+  for (let i = 0; i < count; i++) {
+    world.pellets.push({
+      id: `pellet_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+      x: clamp(
+        clampedX + randRange(-12, 12),
+        JAR_RECT.waterX + 6,
+        JAR_RECT.waterX + JAR_RECT.waterWidth - 6,
+      ),
+      y: JAR_RECT.waterY + randRange(1, 6),
+      size: 3,
+      settled: false,
+    });
+  }
+}
+
+export function spawnWaterBubbles(world: TankVisualWorld, count = 18): void {
+  for (let i = 0; i < count; i++) {
+    world.bubbles.push({
+      x: randRange(JAR_RECT.waterX + 10, JAR_RECT.waterX + JAR_RECT.waterWidth - 10),
+      y: randRange(JAR_RECT.waterY + 12, JAR_RECT.substrateY - 6),
+      vy: randRange(18, 36),
+      radius: Math.random() > 0.6 ? 2 : 1,
+      wobblePhase: randRange(0, Math.PI * 2),
+    });
+  }
+}
+
+export function addFloatingText(
+  world: TankVisualWorld,
+  x: number,
+  y: number,
+  text: string,
+  color = '#F2CC8F',
+): void {
+  world.floatingTexts.push({
+    x,
+    y,
+    text,
+    color,
+    life: 1.4,
+    maxLife: 1.4,
+  });
+}
+
+export function tapGlass(world: TankVisualWorld, tank: TankState): void {
+  for (const s of tank.shrimp) {
+    if (s.mood !== 'sulking') {
+      const vis = world.shrimp.get(s.id);
+      if (vis) {
+        vis.hopVel = -28 - Math.random() * 14;
+      }
+    }
+  }
+}
+
+/**
+ * Scrubs algae cells within a small squeegee radius around virtual (vx, vy).
+ * Returns the amount of algaeLevel (0..100 scale) scrubbed in this stroke.
+ */
+export function scrubAlgaeAt(world: TankVisualWorld, vx: number, vy: number): number {
+  const relX = vx - JAR_RECT.waterX;
+  const relY = vy - JAR_RECT.waterY;
+  const centerCol = Math.floor(relX / ALGAE_CELL_SIZE);
+  const centerRow = Math.floor(relY / ALGAE_CELL_SIZE);
+
+  let clearedCells = 0;
+  for (let dr = -1; dr <= 1; dr++) {
+    for (let dc = -1; dc <= 1; dc++) {
+      const r = centerRow + dr;
+      const c = centerCol + dc;
+      if (r < 0 || r >= ALGAE_ROWS || c < 0 || c >= ALGAE_COLS) continue;
+      const idx = r * ALGAE_COLS + c;
+      const current = world.algaeGrid[idx] ?? 0;
+      if (current > 0) {
+        world.algaeGrid[idx] = 0;
+        clearedCells += current;
+      }
+    }
+  }
+
+  if (clearedCells <= 0) return 0;
+
+  const totalCells = ALGAE_COLS * ALGAE_ROWS;
+  const scrapedAmount = (clearedCells / totalCells) * 140;
+  world.pendingAlgaeScrape += scrapedAmount;
+  return scrapedAmount;
+}
+
+function pickNextTarget(
+  shrimp: ShrimpEntity,
+  tank: TankState,
+  world: TankVisualWorld,
+): { x: number; y: number } {
+  // Sulking shrimp retreat near hiding spots or bottom corners
+  if (shrimp.mood === 'sulking') {
+    const hides = tank.placedDecor.filter((d) => DECOR_BY_ID[d.decorId]?.isHidingSpot);
+    if (hides.length > 0) {
+      const hide = hides[Math.floor(Math.random() * hides.length)]!;
+      return {
+        x: clamp(hide.x + randRange(-8, 12), JAR_RECT.waterX + 6, JAR_RECT.waterX + JAR_RECT.waterWidth - 14),
+        y: clamp(hide.y + randRange(-4, 6), JAR_RECT.waterY + 14, JAR_RECT.substrateY - 6),
+      };
+    }
+    return {
+      x: Math.random() > 0.5 ? JAR_RECT.waterX + 12 : JAR_RECT.waterX + JAR_RECT.waterWidth - 22,
+      y: JAR_RECT.substrateY - randRange(6, 12),
+    };
+  }
+
+  // Steer toward active food pellets if any exist
+  if (world.pellets.length > 0 && Math.random() < 0.7) {
+    const pellet = world.pellets[Math.floor(Math.random() * world.pellets.length)]!;
+    return {
+      x: clamp(pellet.x - 4, JAR_RECT.waterX + 6, JAR_RECT.waterX + JAR_RECT.waterWidth - 14),
+      y: clamp(pellet.y - 3, JAR_RECT.waterY + 12, JAR_RECT.substrateY - 6),
+    };
+  }
+
+  // Otherwise swim or graze cozy spots around the jar
+  const preferBottom = Math.random() < 0.65;
+  return {
+    x: randRange(JAR_RECT.waterX + 10, JAR_RECT.waterX + JAR_RECT.waterWidth - 18),
+    y: preferBottom
+      ? randRange(JAR_RECT.substrateY - 22, JAR_RECT.substrateY - 6)
+      : randRange(JAR_RECT.waterY + 18, JAR_RECT.substrateY - 24),
+  };
+}
+
+export function stepVisualWorld(world: TankVisualWorld, tank: TankState, dt: number): void {
+  const clampedDt = Math.min(dt, 0.1);
+  world.timeSeconds += clampedDt;
+
+  // 1. Update sinking food pellets
+  for (const pellet of world.pellets) {
+    if (!pellet.settled) {
+      pellet.y += 16 * clampedDt;
+      if (pellet.y >= JAR_RECT.substrateY - pellet.size) {
+        pellet.y = JAR_RECT.substrateY - pellet.size;
+        pellet.settled = true;
+      }
+    }
+  }
+
+  // 2. Update bubbles
+  for (let i = world.bubbles.length - 1; i >= 0; i--) {
+    const b = world.bubbles[i]!;
+    b.y -= b.vy * clampedDt;
+    b.wobblePhase += clampedDt * 5;
+    b.x += Math.sin(b.wobblePhase) * 6 * clampedDt;
+    if (b.y <= JAR_RECT.waterY + 2) {
+      world.bubbles.splice(i, 1);
+    }
+  }
+
+  // 3. Update floating texts
+  for (let i = world.floatingTexts.length - 1; i >= 0; i--) {
+    const ft = world.floatingTexts[i]!;
+    ft.y -= 12 * clampedDt;
+    ft.life -= clampedDt;
+    if (ft.life <= 0) {
+      world.floatingTexts.splice(i, 1);
+    }
+  }
+
+  // 4. Update shrimp AI
+  for (const s of tank.shrimp) {
+    const vis = world.shrimp.get(s.id);
+    if (!vis) continue;
+
+    // Hop physics
+    if (vis.hopOffset < 0 || vis.hopVel !== 0) {
+      vis.hopOffset += vis.hopVel * clampedDt;
+      vis.hopVel += 120 * clampedDt;
+      if (vis.hopOffset >= 0) {
+        vis.hopOffset = 0;
+        vis.hopVel = 0;
+      }
+    }
+
+    // Sparkle timer for thriving shrimp
+    if (s.mood === 'thriving') {
+      vis.sparkleTimer -= clampedDt;
+      if (vis.sparkleTimer <= -0.35) {
+        vis.sparkleTimer = randRange(2.2, 5.0);
+      }
+    }
+
+    if (vis.pauseTimer > 0) {
+      vis.pauseTimer -= clampedDt;
+      continue;
+    }
+
+    const dx = vis.targetX - vis.x;
+    const dy = vis.targetY - vis.y;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist < 2.5) {
+      // Check if grazing a nearby pellet
+      for (let i = world.pellets.length - 1; i >= 0; i--) {
+        const p = world.pellets[i]!;
+        if (Math.hypot(p.x - (vis.x + 5), p.y - (vis.y + 3)) < 10) {
+          p.size -= 1;
+          if (p.size <= 0) {
+            world.pellets.splice(i, 1);
+          }
+          break;
+        }
+      }
+
+      const next = pickNextTarget(s, tank, world);
+      vis.targetX = next.x;
+      vis.targetY = next.y;
+      vis.pauseTimer =
+        s.mood === 'sulking'
+          ? randRange(2.0, 4.5)
+          : s.lifeStage === 'shrimplet'
+            ? randRange(0.2, 0.8)
+            : randRange(0.6, 2.2);
+    } else {
+      const baseSpeed =
+        s.mood === 'sulking' ? 7 : s.lifeStage === 'shrimplet' ? 22 : s.mood === 'thriving' ? 18 : 13;
+      const step = Math.min(dist, baseSpeed * clampedDt);
+      vis.x += (dx / dist) * step;
+      vis.y += (dy / dist) * step;
+      if (Math.abs(dx) > 0.5) {
+        vis.facing = dx >= 0 ? 'right' : 'left';
+      }
+    }
+  }
+}

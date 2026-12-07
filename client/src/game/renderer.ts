@@ -1,0 +1,427 @@
+import {
+  DECOR_BY_ID,
+  JAR_BY_ID,
+  SHRIMP_BY_ID,
+  type PlacedDecor,
+  type ShrimpEntity,
+  type TankCollectible,
+  type TankState,
+} from '@shrimply/shared';
+import { spriteLoader } from '../assets/SpriteLoader';
+import {
+  ALGAE_CELL_SIZE,
+  ALGAE_COLS,
+  ALGAE_ROWS,
+  JAR_RECT,
+  type TankVisualWorld,
+  VIRTUAL_HEIGHT,
+  VIRTUAL_WIDTH,
+} from './tankVisuals';
+
+export type ActiveTool = 'inspect' | 'scraper' | 'pitcher' | 'food' | 'decorate';
+
+export interface RenderOptions {
+  activeTool: ActiveTool;
+  cursor: { x: number; y: number; inside: boolean };
+  selectedShrimpId: string | null;
+  selectedDecorId: string | null;
+}
+
+/** Mixes a hex color toward neutral gray by `amount` [0..1] for sulking desaturation. */
+function desaturateHex(hex: string, amount: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return hex;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const gray = Math.round(r * 0.299 + g * 0.587 + b * 0.114);
+  const nr = Math.round(r + (gray - r) * amount);
+  const ng = Math.round(g + (gray - g) * amount);
+  const nb = Math.round(b + (gray - b) * amount);
+  return `rgb(${nr}, ${ng}, ${nb})`;
+}
+
+function drawBackdrop(ctx: CanvasRenderingContext2D): void {
+  // Warm cream wall
+  ctx.fillStyle = '#EFE7D6';
+  ctx.fillRect(0, 0, VIRTUAL_WIDTH, VIRTUAL_HEIGHT);
+
+  // Subtle sunlit wallpaper stripe
+  ctx.fillStyle = '#E8DEC8';
+  for (let x = 0; x < VIRTUAL_WIDTH; x += 20) {
+    ctx.fillRect(x, 0, 10, 152);
+  }
+
+  // Cozy wooden desk shelf
+  ctx.fillStyle = '#C9A27B';
+  ctx.fillRect(0, 152, VIRTUAL_WIDTH, 48);
+  ctx.fillStyle = '#B08962';
+  ctx.fillRect(0, 152, VIRTUAL_WIDTH, 3);
+  ctx.fillStyle = '#9C7550';
+  ctx.fillRect(0, 166, VIRTUAL_WIDTH, 2);
+
+  // Soft shadow under jar
+  ctx.fillStyle = 'rgba(47, 62, 70, 0.18)';
+  ctx.fillRect(JAR_RECT.x + 8, JAR_RECT.y + JAR_RECT.height - 2, JAR_RECT.width - 16, 6);
+}
+
+function drawJarBack(ctx: CanvasRenderingContext2D, tank: TankState, time: number): void {
+  const jarDef = JAR_BY_ID[tank.jarId];
+  const rimColor = jarDef?.placeholderColor ?? '#C7D3D4';
+
+  // Cork / lid lip at top
+  ctx.fillStyle = '#B68D65';
+  ctx.fillRect(JAR_RECT.x + 28, JAR_RECT.y - 6, JAR_RECT.width - 56, 8);
+  ctx.fillStyle = '#9C734B';
+  ctx.fillRect(JAR_RECT.x + 28, JAR_RECT.y, JAR_RECT.width - 56, 2);
+
+  // Outer glass wall frame
+  ctx.fillStyle = rimColor;
+  ctx.fillRect(JAR_RECT.x, JAR_RECT.y + 4, JAR_RECT.width, JAR_RECT.height - 4);
+  ctx.fillRect(JAR_RECT.x + 12, JAR_RECT.y + 1, JAR_RECT.width - 24, 5);
+
+  // Air gap above water
+  ctx.fillStyle = '#F3F7F5';
+  ctx.fillRect(JAR_RECT.waterX, JAR_RECT.y + 8, JAR_RECT.waterWidth, JAR_RECT.waterY - (JAR_RECT.y + 8));
+
+  // Water body (shifts from crystal pale cyan to murky olive-amber as clarity drops)
+  const clarity = Math.max(0, Math.min(100, tank.stats.waterClarity)) / 100;
+  const r = Math.round(138 + (205 - 138) * clarity);
+  const g = Math.round(134 + (235 - 134) * clarity);
+  const b = Math.round(96 + (232 - 96) * clarity);
+  ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+  ctx.fillRect(
+    JAR_RECT.waterX,
+    JAR_RECT.waterY,
+    JAR_RECT.waterWidth,
+    JAR_RECT.substrateY - JAR_RECT.waterY,
+  );
+
+  // Gentle animated water surface shimmer line
+  const shimmerOffset = Math.round(Math.sin(time * 2) * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.fillRect(JAR_RECT.waterX, JAR_RECT.waterY, JAR_RECT.waterWidth, 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+  ctx.fillRect(JAR_RECT.waterX + 18 + shimmerOffset, JAR_RECT.waterY, 26, 1);
+  ctx.fillRect(JAR_RECT.waterX + 96 - shimmerOffset, JAR_RECT.waterY, 18, 1);
+
+  // Substrate / aquasoil bed
+  ctx.fillStyle = '#5C4B42';
+  ctx.fillRect(
+    JAR_RECT.waterX,
+    JAR_RECT.substrateY,
+    JAR_RECT.waterWidth,
+    JAR_RECT.y + JAR_RECT.height - 4 - JAR_RECT.substrateY,
+  );
+  // Substrate pebble texture
+  ctx.fillStyle = '#735F54';
+  for (let px = JAR_RECT.waterX + 3; px < JAR_RECT.waterX + JAR_RECT.waterWidth - 4; px += 7) {
+    ctx.fillRect(px, JAR_RECT.substrateY + 2, 3, 2);
+    ctx.fillRect(px + 3, JAR_RECT.substrateY + 6, 2, 2);
+  }
+}
+
+function drawDecorItem(
+  ctx: CanvasRenderingContext2D,
+  placed: PlacedDecor,
+  time: number,
+  isSelected: boolean,
+): void {
+  const def = DECOR_BY_ID[placed.decorId];
+  if (!def) return;
+
+  const asset = spriteLoader.getAsset(def.assetKey);
+  const sway =
+    def.category === 'plants' ? Math.round(Math.sin(time * 1.8 + placed.x * 0.1) * 1) : 0;
+  const x = Math.round(placed.x) + sway;
+  const y = Math.round(placed.y);
+  const w = asset.spec.width;
+  const h = asset.spec.height;
+
+  ctx.save();
+  if (placed.flipped) {
+    ctx.translate(x + w, y);
+    ctx.scale(-1, 1);
+    ctx.translate(-x, -y);
+  }
+
+  if (asset.image) {
+    ctx.drawImage(asset.image, x, y, w, h);
+  } else {
+    const { shape, color } = asset.spec.placeholder;
+    ctx.fillStyle = color;
+
+    if (shape === 'circle') {
+      // Pixel-crisp Marimo moss ball
+      ctx.fillRect(x + 2, y, w - 4, h);
+      ctx.fillRect(x, y + 2, w, h - 4);
+      ctx.fillRect(x + 1, y + 1, w - 2, h - 2);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+      ctx.fillRect(x + 3, y + 2, 3, 2);
+    } else if (shape === 'arch') {
+      // Mini Torii Gate silhouette
+      ctx.fillRect(x, y, w, 3);
+      ctx.fillRect(x + 2, y + 5, w - 4, 2);
+      ctx.fillRect(x + 3, y + 3, 3, h - 3);
+      ctx.fillRect(x + w - 6, y + 3, 3, h - 3);
+    } else if (shape === 'plant') {
+      // Layered pixel plant fronds
+      ctx.fillRect(x + Math.floor(w / 2) - 1, y + 2, 2, h - 2);
+      ctx.fillRect(x + 1, y + 4, Math.floor(w / 2), 3);
+      ctx.fillRect(x + Math.floor(w / 2) - 1, y + 7, Math.floor(w / 2), 3);
+      ctx.fillRect(x + 2, y + 10, w - 4, h - 10);
+    } else {
+      // Hardscape / whimsical block
+      ctx.fillRect(x, y + 2, w, h - 2);
+      ctx.fillRect(x + 2, y, w - 4, 2);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.12)';
+      ctx.fillRect(x, y + h - 2, w, 2);
+    }
+  }
+  ctx.restore();
+
+  if (isSelected) {
+    ctx.strokeStyle = '#F2CC8F';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x - 1.5, y - 1.5, w + 3, h + 3);
+  }
+}
+
+function drawShrimp(
+  ctx: CanvasRenderingContext2D,
+  entity: ShrimpEntity,
+  vx: number,
+  vy: number,
+  facing: 'left' | 'right',
+  sparkleActive: boolean,
+  isSelected: boolean,
+  time: number,
+): void {
+  const species = SHRIMP_BY_ID[entity.speciesId];
+  if (!species) return;
+
+  const asset = spriteLoader.getAsset(species.assetKey);
+  const w = entity.lifeStage === 'shrimplet' ? 5 : asset.spec.width;
+  const h = entity.lifeStage === 'shrimplet' ? 4 : asset.spec.height;
+  const x = Math.round(vx);
+  const y = Math.round(vy);
+
+  if (asset.image) {
+    ctx.save();
+    if (facing === 'left') {
+      ctx.translate(x + w, y);
+      ctx.scale(-1, 1);
+      ctx.drawImage(asset.image, 0, 0, w, h);
+    } else {
+      ctx.drawImage(asset.image, x, y, w, h);
+    }
+    ctx.restore();
+  } else {
+    const baseColor =
+      entity.mood === 'sulking'
+        ? desaturateHex(species.placeholderColor, 0.55)
+        : species.placeholderColor;
+
+    // Body rectangle
+    ctx.fillStyle = baseColor;
+    ctx.fillRect(x, y, w, h);
+
+    // Optional accent band (e.g. Crystal Red stripes, Blue Rili)
+    if (species.accentColor && entity.lifeStage === 'adult') {
+      ctx.fillStyle =
+        entity.mood === 'sulking' ? desaturateHex(species.accentColor, 0.5) : species.accentColor;
+      ctx.fillRect(x + Math.floor(w / 2) - 1, y, 2, h);
+    }
+
+    // 1px dark eye dot on the facing side
+    ctx.fillStyle = '#1E1B18';
+    const eyeX = facing === 'right' ? x + w - 2 : x + 1;
+    ctx.fillRect(eyeX, y + 1, 1, 1);
+
+    // Tiny antennae pixel
+    ctx.fillStyle = 'rgba(47, 62, 70, 0.45)';
+    const antX = facing === 'right' ? x + w : x - 1;
+    ctx.fillRect(antX, y + 1, 1, 1);
+  }
+
+  // Berried indicator: 2-3 tiny gold 1px dots underneath
+  if (entity.isBerried) {
+    ctx.fillStyle = '#F2CC8F';
+    ctx.fillRect(x + 2, y + h, 1, 1);
+    ctx.fillRect(x + 4, y + h, 1, 1);
+    ctx.fillRect(x + 6, y + h, 1, 1);
+  }
+
+  // Thriving sparkle
+  if (entity.mood === 'thriving' && sparkleActive) {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(x + Math.floor(w / 2), y - 3, 1, 1);
+    ctx.fillRect(x + Math.floor(w / 2) - 1, y - 2, 3, 1);
+    ctx.fillRect(x + Math.floor(w / 2), y - 1, 1, 1);
+  }
+
+  // Sulking tiny `...` pixel bubble
+  if (entity.mood === 'sulking') {
+    const pulse = Math.floor(time * 2) % 3;
+    ctx.fillStyle = 'rgba(246, 241, 231, 0.85)';
+    ctx.fillRect(x, y - 6, 9, 4);
+    ctx.fillStyle = '#2F3E46';
+    for (let i = 0; i <= pulse; i++) {
+      ctx.fillRect(x + 2 + i * 2, y - 4, 1, 1);
+    }
+  }
+
+  // Selection highlight
+  if (isSelected) {
+    ctx.strokeStyle = '#F2CC8F';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x - 1.5, y - 1.5, w + 3, h + 3);
+  }
+}
+
+function drawCollectible(ctx: CanvasRenderingContext2D, item: TankCollectible, time: number): void {
+  const x = Math.round(item.x);
+  const y = Math.round(item.y);
+  const pulse = Math.floor(time * 2.5) % 2 === 0;
+
+  // 5x5 pale iridescent diamond
+  ctx.fillStyle = '#F8F9FA';
+  ctx.fillRect(x + 2, y, 1, 5);
+  ctx.fillRect(x + 1, y + 1, 3, 3);
+  ctx.fillRect(x, y + 2, 5, 1);
+
+  ctx.fillStyle = pulse ? '#A8DADC' : '#F2CC8F';
+  ctx.fillRect(x + 2, y + 1, 1, 1);
+  ctx.fillRect(x + 1, y + 2, 1, 1);
+}
+
+function drawAlgaeLayer(ctx: CanvasRenderingContext2D, world: TankVisualWorld): void {
+  for (let r = 0; r < ALGAE_ROWS; r++) {
+    for (let c = 0; c < ALGAE_COLS; c++) {
+      const alpha = world.algaeGrid[r * ALGAE_COLS + c] ?? 0;
+      if (alpha <= 0.02) continue;
+
+      const x = JAR_RECT.waterX + c * ALGAE_CELL_SIZE;
+      const y = JAR_RECT.waterY + r * ALGAE_CELL_SIZE;
+
+      ctx.fillStyle = `rgba(76, 149, 108, ${(alpha * 0.65).toFixed(2)})`;
+      ctx.fillRect(x, y, ALGAE_CELL_SIZE, ALGAE_CELL_SIZE);
+
+      // Pixel dithered specks inside cell
+      ctx.fillStyle = `rgba(54, 114, 79, ${(alpha * 0.75).toFixed(2)})`;
+      ctx.fillRect(x + 1, y + 1, 2, 2);
+      ctx.fillRect(x + 5, y + 4, 2, 2);
+    }
+  }
+}
+
+function drawJarGlassHighlights(ctx: CanvasRenderingContext2D): void {
+  // Subtle left & right glass specular reflections
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+  ctx.fillRect(JAR_RECT.x + 8, JAR_RECT.y + 12, 3, JAR_RECT.height - 26);
+  ctx.fillRect(JAR_RECT.x + 13, JAR_RECT.y + 18, 1, JAR_RECT.height - 40);
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.fillRect(JAR_RECT.x + JAR_RECT.width - 11, JAR_RECT.y + 16, 2, JAR_RECT.height - 32);
+
+  // Crisp outer glass border
+  ctx.strokeStyle = '#6C8489';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(JAR_RECT.x + 0.5, JAR_RECT.y + 4.5, JAR_RECT.width - 1, JAR_RECT.height - 5);
+}
+
+function drawToolCursor(ctx: CanvasRenderingContext2D, opts: RenderOptions): void {
+  if (!opts.cursor.inside) return;
+  const x = Math.round(opts.cursor.x);
+  const y = Math.round(opts.cursor.y);
+
+  if (opts.activeTool === 'scraper') {
+    // Tiny pixel squeegee preview
+    ctx.fillStyle = '#E07A5F';
+    ctx.fillRect(x - 6, y - 2, 12, 3);
+    ctx.fillStyle = '#2F3E46';
+    ctx.fillRect(x - 1, y + 1, 2, 5);
+  } else if (opts.activeTool === 'food') {
+    ctx.fillStyle = '#8D5B4C';
+    ctx.fillRect(x - 1, y - 1, 3, 3);
+  }
+}
+
+export function renderTerrarium(
+  ctx: CanvasRenderingContext2D,
+  tank: TankState,
+  world: TankVisualWorld,
+  opts: RenderOptions,
+): void {
+  ctx.imageSmoothingEnabled = false;
+
+  drawBackdrop(ctx);
+  drawJarBack(ctx, tank, world.timeSeconds);
+
+  // Background decor
+  for (const d of tank.placedDecor) {
+    if (d.layer === 'background') {
+      drawDecorItem(ctx, d, world.timeSeconds, opts.selectedDecorId === d.id);
+    }
+  }
+
+  // Midground decor
+  for (const d of tank.placedDecor) {
+    if (d.layer !== 'background') {
+      drawDecorItem(ctx, d, world.timeSeconds, opts.selectedDecorId === d.id);
+    }
+  }
+
+  // Collectibles (Molts / Pearls)
+  for (const item of tank.collectibles) {
+    drawCollectible(ctx, item, world.timeSeconds);
+  }
+
+  // Food pellets
+  for (const p of world.pellets) {
+    ctx.fillStyle = '#8D5B4C';
+    ctx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size);
+  }
+
+  // Shrimp
+  for (const s of tank.shrimp) {
+    const vis = world.shrimp.get(s.id);
+    if (!vis) continue;
+    drawShrimp(
+      ctx,
+      s,
+      vis.x,
+      vis.y + vis.hopOffset,
+      vis.facing,
+      vis.sparkleTimer <= 0,
+      opts.selectedShrimpId === s.id,
+      world.timeSeconds,
+    );
+  }
+
+  // Bubbles
+  for (const b of world.bubbles) {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+    ctx.fillRect(Math.round(b.x), Math.round(b.y), b.radius, b.radius);
+  }
+
+  // Glass algae cells
+  drawAlgaeLayer(ctx, world);
+
+  // Glass highlights on top
+  drawJarGlassHighlights(ctx);
+
+  // Floating text feedback
+  ctx.font = 'bold 8px monospace';
+  ctx.textAlign = 'center';
+  for (const ft of world.floatingTexts) {
+    ctx.globalAlpha = Math.max(0, Math.min(1, ft.life / ft.maxLife));
+    ctx.fillStyle = '#2F3E46';
+    ctx.fillText(ft.text, Math.round(ft.x) + 1, Math.round(ft.y) + 1);
+    ctx.fillStyle = ft.color;
+    ctx.fillText(ft.text, Math.round(ft.x), Math.round(ft.y));
+  }
+  ctx.globalAlpha = 1;
+
+  drawToolCursor(ctx, opts);
+}
