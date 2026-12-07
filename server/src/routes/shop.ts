@@ -2,6 +2,8 @@ import { Router } from 'express';
 import {
   DECOR_BY_ID,
   DECOR_CATALOG,
+  HAT_BY_ID,
+  HAT_CATALOG,
   JAR_BY_ID,
   JAR_CATALOG,
   SHRIMP_BY_ID,
@@ -47,6 +49,7 @@ shopRouter.get('/', async (req: AuthenticatedRequest, res) => {
       inventory,
       shrimpCatalog: SHRIMP_CATALOG,
       decorCatalog: DECOR_CATALOG,
+      hatCatalog: HAT_CATALOG,
       jarCatalog: JAR_CATALOG,
     });
   } catch (err) {
@@ -58,7 +61,7 @@ shopRouter.get('/', async (req: AuthenticatedRequest, res) => {
 shopRouter.post('/buy', async (req: AuthenticatedRequest, res) => {
   const userId = req.userId!;
   const { kind, itemId } = req.body as {
-    kind?: 'shrimp' | 'decor' | 'jar';
+    kind?: 'shrimp' | 'decor' | 'jar' | 'hat';
     itemId?: string;
   };
 
@@ -155,6 +158,29 @@ shopRouter.post('/buy', async (req: AuthenticatedRequest, res) => {
          VALUES ($1, $2, 1)
          ON CONFLICT (user_id, item_id) DO UPDATE SET quantity = user_inventory.quantity + 1`,
         [userId, decor.decorId],
+      );
+    } else if (kind === 'hat') {
+      const hat = HAT_BY_ID[itemId];
+      if (!hat) {
+        await client.query('ROLLBACK');
+        res.status(400).json({ error: 'Unknown hat item' });
+        return;
+      }
+      if (pearls < hat.shopPrice) {
+        await client.query('ROLLBACK');
+        res.status(400).json({ error: 'Not enough Pearls' });
+        return;
+      }
+
+      await client.query(`UPDATE users SET pearls = pearls - $1 WHERE id = $2`, [
+        hat.shopPrice,
+        userId,
+      ]);
+      await client.query(
+        `INSERT INTO user_inventory (user_id, item_id, quantity)
+         VALUES ($1, $2, 1)
+         ON CONFLICT (user_id, item_id) DO UPDATE SET quantity = user_inventory.quantity + 1`,
+        [userId, hat.hatId],
       );
     } else if (kind === 'jar') {
       const targetJar = JAR_BY_ID[itemId];

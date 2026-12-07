@@ -1,4 +1,4 @@
-import { DECOR_CATALOG, JAR_CATALOG, SHRIMP_CATALOG } from '@shrimply/shared';
+import { DECOR_CATALOG, HAT_CATALOG, JAR_CATALOG, SHRIMP_CATALOG } from '@shrimply/shared';
 
 export type PlaceholderShape = 'rect' | 'circle' | 'diamond' | 'arch' | 'jar' | 'plant';
 
@@ -76,6 +76,20 @@ function buildManifest(): Record<string, AssetSpec> {
       placeholder: {
         shape: 'jar',
         color: jar.placeholderColor,
+      },
+    };
+  }
+
+  // Shrimp hats from shared catalog
+  for (const hat of HAT_CATALOG) {
+    manifest[hat.assetKey] = {
+      key: hat.assetKey,
+      width: hat.width,
+      height: hat.height,
+      placeholder: {
+        shape: 'rect',
+        color: hat.placeholderColor,
+        accentColor: hat.accentColor,
       },
     };
   }

@@ -1,4 +1,4 @@
-import { getDecorItem, getJarTier, getShrimpSpecies } from '../catalog/index.js';
+import { getDecorItem, getHatItem, getJarTier, getShrimpSpecies } from '../catalog/index.js';
 import type {
   PlacedDecor,
   ShrimpEntity,
@@ -182,6 +182,7 @@ function cloneState(state: TankState): TankState {
     placedDecor: state.placedDecor.map((d) => ({ ...d })),
     collectibles: state.collectibles.map((c) => ({ ...c })),
     discoveredSpecies: [...state.discoveredSpecies],
+    ownedHats: { ...(state.ownedHats ?? {}) },
   };
 }
 
@@ -320,6 +321,7 @@ function advanceSingleStep(
               x: clamp(Math.round(s.x + rng.range(-12, 12)), 40, 280),
               y: clamp(Math.round(s.y + rng.range(-8, 8)), 60, 175),
               facing: rng.next() < 0.5 ? 'left' : 'right',
+              hatId: null,
             };
             newlyHatched.push(shrimplet);
             events.push({
@@ -526,6 +528,33 @@ export function applyPlayerAction(
       }
       break;
     }
+    case 'EQUIP_HAT': {
+      const targetShrimp = state.shrimp.find((s) => s.id === action.shrimpId);
+      if (!targetShrimp) break;
+
+      const currentHatId = targetShrimp.hatId ?? null;
+      const nextHatId = action.hatId ?? null;
+      if (currentHatId === nextHatId) break;
+
+      if (nextHatId !== null) {
+        if (!getHatItem(nextHatId)) break;
+        const available = state.ownedHats[nextHatId] ?? 0;
+        if (available <= 0) break;
+
+        if (available <= 1) {
+          delete state.ownedHats[nextHatId];
+        } else {
+          state.ownedHats[nextHatId] = available - 1;
+        }
+      }
+
+      if (currentHatId !== null && getHatItem(currentHatId)) {
+        state.ownedHats[currentHatId] = (state.ownedHats[currentHatId] ?? 0) + 1;
+      }
+
+      targetShrimp.hatId = nextHatId;
+      break;
+    }
   }
 
   refreshDerivedTankState(state, events);
@@ -626,5 +655,6 @@ export function createStarterTank(params: {
     lastWaterRefreshAt: null,
     lastSimulatedAt: nowIso,
     discoveredSpecies: ['red_cherry'],
+    ownedHats: {},
   };
 }

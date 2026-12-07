@@ -161,17 +161,35 @@ export function syncVisualWorldWithTank(world: TankVisualWorld, tank: TankState)
 
 export function syncAlgaeGridToLevel(world: TankVisualWorld, algaeLevel: number): void {
   const totalCells = ALGAE_COLS * ALGAE_ROWS;
-  // Below 8 algae, glass looks crystal clear
+  // Below 5 algae, glass looks crystal clear
   const normalized = clamp((algaeLevel - 5) / 95, 0, 1);
   const targetFilled = Math.round(normalized * totalCells);
 
+  let currentFilled = 0;
   for (let i = 0; i < totalCells; i++) {
-    const cellIdx = ALGAE_CELL_PRIORITY[i] ?? 0;
-    if (i < targetFilled) {
-      const intensity = clamp(0.35 + (1 - i / Math.max(1, targetFilled)) * 0.55, 0.25, 0.9);
-      world.algaeGrid[cellIdx] = Math.max(world.algaeGrid[cellIdx] ?? 0, intensity);
-    } else {
-      world.algaeGrid[cellIdx] = 0;
+    if ((world.algaeGrid[i] ?? 0) > 0) {
+      currentFilled++;
+    }
+  }
+
+  if (targetFilled > currentFilled) {
+    let toAdd = targetFilled - currentFilled;
+    for (let i = 0; i < totalCells && toAdd > 0; i++) {
+      const cellIdx = ALGAE_CELL_PRIORITY[i] ?? 0;
+      if ((world.algaeGrid[cellIdx] ?? 0) <= 0) {
+        const intensity = clamp(0.35 + (1 - i / Math.max(1, targetFilled)) * 0.55, 0.25, 0.9);
+        world.algaeGrid[cellIdx] = intensity;
+        toAdd--;
+      }
+    }
+  } else if (targetFilled < currentFilled) {
+    let toRemove = currentFilled - targetFilled;
+    for (let i = totalCells - 1; i >= 0 && toRemove > 0; i--) {
+      const cellIdx = ALGAE_CELL_PRIORITY[i] ?? 0;
+      if ((world.algaeGrid[cellIdx] ?? 0) > 0) {
+        world.algaeGrid[cellIdx] = 0;
+        toRemove--;
+      }
     }
   }
 }
@@ -248,7 +266,7 @@ export function scrubAlgaeAt(world: TankVisualWorld, vx: number, vy: number): nu
   const centerCol = Math.floor(relX / ALGAE_CELL_SIZE);
   const centerRow = Math.floor(relY / ALGAE_CELL_SIZE);
 
-  let clearedCells = 0;
+  let clearedCellCount = 0;
   for (let dr = -1; dr <= 1; dr++) {
     for (let dc = -1; dc <= 1; dc++) {
       const r = centerRow + dr;
@@ -258,15 +276,24 @@ export function scrubAlgaeAt(world: TankVisualWorld, vx: number, vy: number): nu
       const current = world.algaeGrid[idx] ?? 0;
       if (current > 0) {
         world.algaeGrid[idx] = 0;
-        clearedCells += current;
+        clearedCellCount += 1;
       }
     }
   }
 
-  if (clearedCells <= 0) return 0;
+  if (clearedCellCount <= 0) return 0;
 
   const totalCells = ALGAE_COLS * ALGAE_ROWS;
-  const scrapedAmount = (clearedCells / totalCells) * 140;
+  let remainingFilled = 0;
+  for (let i = 0; i < totalCells; i++) {
+    if ((world.algaeGrid[i] ?? 0) > 0) {
+      remainingFilled++;
+    }
+  }
+
+  // Exact inverse of syncAlgaeGridToLevel: 95 algae units span all totalCells,
+  // plus clear the 5-unit crystal-clear floor once the last visible cell is scrubbed.
+  const scrapedAmount = (clearedCellCount / totalCells) * 95 + (remainingFilled === 0 ? 5 : 0);
   world.pendingAlgaeScrape += scrapedAmount;
   return scrapedAmount;
 }

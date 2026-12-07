@@ -1,22 +1,24 @@
 import { useState } from 'react';
 import {
   DECOR_CATALOG,
+  HAT_CATALOG,
   JAR_BY_ID,
   JAR_CATALOG,
   SHRIMP_CATALOG,
   type TankState,
 } from '@shrimply/shared';
 
+export type ShopTab = 'shrimp' | 'decor' | 'hats' | 'jars';
+
 interface ShopModalProps {
   tank: TankState;
-  onBuy: (kind: 'shrimp' | 'decor' | 'jar', itemId: string) => Promise<void>;
+  initialTab?: ShopTab;
+  onBuy: (kind: 'shrimp' | 'decor' | 'jar' | 'hat', itemId: string) => Promise<void>;
   onClose: () => void;
 }
 
-type ShopTab = 'shrimp' | 'decor' | 'jars';
-
-export function ShopModal({ tank, onBuy, onClose }: ShopModalProps) {
-  const [tab, setTab] = useState<ShopTab>('shrimp');
+export function ShopModal({ tank, initialTab = 'shrimp', onBuy, onClose }: ShopModalProps) {
+  const [tab, setTab] = useState<ShopTab>(initialTab);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -24,7 +26,7 @@ export function ShopModal({ tank, onBuy, onClose }: ShopModalProps) {
   const currentTier = currentJar?.tier ?? 1;
   const maxShrimp = currentJar?.maxShrimp ?? 6;
 
-  const handlePurchase = async (kind: 'shrimp' | 'decor' | 'jar', itemId: string) => {
+  const handlePurchase = async (kind: 'shrimp' | 'decor' | 'jar' | 'hat', itemId: string) => {
     setError(null);
     setBusyId(itemId);
     try {
@@ -66,6 +68,13 @@ export function ShopModal({ tank, onBuy, onClose }: ShopModalProps) {
           </button>
           <button
             type="button"
+            className={`btn-small ${tab === 'hats' ? 'tab-active' : ''}`}
+            onClick={() => setTab('hats')}
+          >
+            Shrimp Hats
+          </button>
+          <button
+            type="button"
             className={`btn-small ${tab === 'jars' ? 'tab-active' : ''}`}
             onClick={() => setTab('jars')}
           >
@@ -74,6 +83,11 @@ export function ShopModal({ tank, onBuy, onClose }: ShopModalProps) {
         </div>
 
         {error && <div className="modal-error">{error}</div>}
+        {tab === 'hats' && (
+          <p className="catalog-desc">
+            Click any shrimp in <strong>Inspect / Collect</strong> mode to put on or swap their hat!
+          </p>
+        )}
 
         <div className="catalog-grid">
           {tab === 'shrimp' &&
@@ -141,6 +155,42 @@ export function ShopModal({ tank, onBuy, onClose }: ShopModalProps) {
                       onClick={() => handlePurchase('decor', d.decorId)}
                     >
                       {busyId === d.decorId ? '...' : 'Buy'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+
+          {tab === 'hats' &&
+            HAT_CATALOG.map((hat) => {
+              const inWardrobe = tank.ownedHats[hat.hatId] ?? 0;
+              const wornCount = tank.shrimp.filter((s) => s.hatId === hat.hatId).length;
+              const totalOwned = inWardrobe + wornCount;
+              const disabled = tank.pearls < hat.shopPrice || busyId === hat.hatId;
+              return (
+                <div key={hat.hatId} className="catalog-card">
+                  <div className="catalog-title-row">
+                    <span
+                      className="color-swatch"
+                      style={{
+                        background: hat.accentColor
+                          ? `linear-gradient(135deg, ${hat.placeholderColor} 60%, ${hat.accentColor} 60%)`
+                          : hat.placeholderColor,
+                      }}
+                    />
+                    <strong>{hat.displayName}</strong>
+                    {totalOwned > 0 && <span className="badge">Owned: {totalOwned}</span>}
+                  </div>
+                  <p className="catalog-desc">{hat.description}</p>
+                  <div className="catalog-footer">
+                    <span className="badge">{hat.shopPrice} Pearls</span>
+                    <button
+                      type="button"
+                      className="btn-small"
+                      disabled={disabled}
+                      onClick={() => handlePurchase('hat', hat.hatId)}
+                    >
+                      {busyId === hat.hatId ? '...' : 'Buy'}
                     </button>
                   </div>
                 </div>

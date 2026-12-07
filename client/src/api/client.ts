@@ -82,7 +82,7 @@ export async function postTankAction(
 }
 
 export async function buyShopItem(params: {
-  kind: 'shrimp' | 'decor' | 'jar';
+  kind: 'shrimp' | 'decor' | 'jar' | 'hat';
   itemId: string;
 }): Promise<{ ok: boolean; tank: TankState | null }> {
   return apiRequest('/api/shop/buy', {

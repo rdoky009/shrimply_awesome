@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   APP_NAME,
   DECOR_BY_ID,
+  HAT_BY_ID,
   JAR_BY_ID,
   SHRIMP_BY_ID,
   SIM_CONFIG,
@@ -27,7 +28,7 @@ import {
 import { spriteLoader } from './assets/SpriteLoader';
 import { cozyAudio } from './audio/cozyAudio';
 import { JournalModal } from './components/JournalModal';
-import { ShopModal } from './components/ShopModal';
+import { ShopModal, type ShopTab } from './components/ShopModal';
 import { type ActiveTool, renderTerrarium } from './game/renderer';
 import {
   JAR_RECT,
@@ -103,6 +104,7 @@ export function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [showShop, setShowShop] = useState(false);
+  const [shopInitialTab, setShopInitialTab] = useState<ShopTab>('shrimp');
   const [showJournal, setShowJournal] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [decorTray, setDecorTray] = useState<string[]>(STARTER_DECOR_TRAY);
@@ -202,7 +204,15 @@ export function App() {
       try {
         const res = await postTankAction(tankRef.current.id, action);
         setTank(res.tank);
-        syncAlgaeGridToLevel(worldRef.current, res.tank.stats.algaeLevel);
+        const isActivelyScraping =
+          isPointerDownRef.current && activeToolRef.current === 'scraper';
+        if (!isActivelyScraping) {
+          const effectiveAlgae = Math.max(
+            0,
+            res.tank.stats.algaeLevel - worldRef.current.pendingAlgaeScrape,
+          );
+          syncAlgaeGridToLevel(worldRef.current, effectiveAlgae);
+        }
       } catch (err) {
         console.warn('[cloud-sync]', err);
       }
@@ -256,7 +266,15 @@ export function App() {
     const interval = window.setInterval(() => {
       setTank((prev) => {
         const res = simulateElapsedTime(prev, new Date().toISOString());
-        syncAlgaeGridToLevel(worldRef.current, res.state.stats.algaeLevel);
+        const isActivelyScraping =
+          isPointerDownRef.current && activeToolRef.current === 'scraper';
+        if (!isActivelyScraping) {
+          const effectiveAlgae = Math.max(
+            0,
+            res.state.stats.algaeLevel - worldRef.current.pendingAlgaeScrape,
+          );
+          syncAlgaeGridToLevel(worldRef.current, effectiveAlgae);
+        }
         return res.state;
       });
     }, 10_000);
@@ -278,7 +296,7 @@ export function App() {
 
   const flushAlgaeScrape = useCallback(() => {
     const pending = worldRef.current.pendingAlgaeScrape;
-    if (pending < 0.5) return;
+    if (pending < 0.01) return;
     worldRef.current.pendingAlgaeScrape = 0;
 
     setTank((prev) => {
@@ -389,7 +407,9 @@ export function App() {
     for (const s of tank.shrimp) {
       const vis = worldRef.current.shrimp.get(s.id);
       if (!vis) continue;
-      if (vx >= vis.x - 3 && vx <= vis.x + 14 && vy >= vis.y - 3 && vy <= vis.y + 10) {
+      const hatH = s.hatId ? (HAT_BY_ID[s.hatId]?.height ?? 0) : 0;
+      const sy = vis.y + vis.hopOffset;
+      if (vx >= vis.x - 3 && vx <= vis.x + 14 && vy >= sy - 3 - hatH && vy <= sy + 10) {
         setSelectedShrimpId(s.id);
         const species = SHRIMP_BY_ID[s.speciesId];
         setStatusMessage(
@@ -473,7 +493,7 @@ export function App() {
     });
   };
 
-  const handleShopBuy = async (kind: 'shrimp' | 'decor' | 'jar', itemId: string) => {
+  const handleShopBuy = async (kind: 'shrimp' | 'decor' | 'jar' | 'hat', itemId: string) => {
     if (user) {
       const res = await buyShopItem({ kind, itemId });
       if (res.tank) {
@@ -483,7 +503,15 @@ export function App() {
       if (kind === 'decor' && !decorTray.includes(itemId)) {
         setDecorTray((prev) => [...prev, itemId]);
       }
-      setStatusMessage('Purchase complete!');
+      if (kind === 'hat') {
+        const hat = HAT_BY_ID[itemId];
+        cozyAudio.playPearlChime();
+        setStatusMessage(
+          `Bought ${hat?.displayName ?? 'a shrimp hat'}! Click a shrimp in Inspect mode to dress them up.`,
+        );
+      } else {
+        setStatusMessage('Purchase complete!');
+      }
       return;
     }
 
@@ -524,6 +552,22 @@ export function App() {
         setDecorTray((prev) => [...prev, itemId]);
       }
       setStatusMessage(`Bought ${d.displayName}! Switch to Decorate mode to place it.`);
+    } else if (kind === 'hat') {
+      const hat = HAT_BY_ID[itemId];
+      if (!hat) throw new Error('Unknown hat');
+      if (tank.pearls < hat.shopPrice) throw new Error('Not enough Pearls');
+      cozyAudio.playPearlChime();
+      setTank((prev) => ({
+        ...prev,
+        pearls: prev.pearls - hat.shopPrice,
+        ownedHats: {
+          ...prev.ownedHats,
+          [hat.hatId]: (prev.ownedHats[hat.hatId] ?? 0) + 1,
+        },
+      }));
+      setStatusMessage(
+        `Bought ${hat.displayName}! Click any shrimp in Inspect mode to put it on them.`,
+      );
     } else if (kind === 'jar') {
       const j = JAR_BY_ID[itemId];
       if (!j) throw new Error('Unknown jar');
@@ -535,6 +579,36 @@ export function App() {
       }));
       setStatusMessage(`Upgraded to ${j.displayName}!`);
     }
+  };
+
+  const handleEquipHat = (shrimpId: string, hatId: string | null) => {
+    const target = tank.shrimp.find((s) => s.id === shrimpId);
+    if (!target) return;
+
+    const hat = hatId ? HAT_BY_ID[hatId] : null;
+    const shrimpName = target.name ?? SHRIMP_BY_ID[target.speciesId]?.displayName ?? 'Shrimp';
+
+    setTank((prev) => {
+      const res = applyPlayerAction(
+        prev,
+        { type: 'EQUIP_HAT', shrimpId, hatId },
+        new Date().toISOString(),
+      );
+      return res.state;
+    });
+
+    const vis = worldRef.current.shrimp.get(shrimpId);
+    if (hat && vis) {
+      cozyAudio.playPearlChime();
+      addFloatingText(worldRef.current, vis.x + 5, vis.y - 8, 'Snazzy!', '#F2CC8F');
+    }
+
+    setStatusMessage(
+      hat
+        ? `${shrimpName} is now wearing the ${hat.displayName}!`
+        : `Took off ${shrimpName}'s hat and returned it to your wardrobe.`,
+    );
+    void syncActionToCloud({ type: 'EQUIP_HAT', shrimpId, hatId });
   };
 
   const handlePlaceDecor = (decorId: string) => {
@@ -653,7 +727,14 @@ export function App() {
         </div>
         <div className="top-actions">
           <span className="pearl-pill">Pearls: {tank.pearls}</span>
-          <button type="button" className="btn-small" onClick={() => setShowShop(true)}>
+          <button
+            type="button"
+            className="btn-small"
+            onClick={() => {
+              setShopInitialTab('shrimp');
+              setShowShop(true);
+            }}
+          >
             Shop
           </button>
           <button type="button" className="btn-small" onClick={() => setShowJournal(true)}>
@@ -855,16 +936,63 @@ export function App() {
           <div>
             <strong>{selectedShrimp.name ?? 'Shrimp'}</strong> —{' '}
             {SHRIMP_BY_ID[selectedShrimp.speciesId]?.displayName} ({selectedShrimp.lifeStage})
-          </div>
-          <div>
-            Mood: <strong>{selectedShrimp.mood}</strong>
+            {' · '}Mood: <strong>{selectedShrimp.mood}</strong>
             {selectedShrimp.isBerried ? ' · Berried!' : ''}
+          </div>
+          <div className="decor-tray">
+            <strong>Hat:</strong>
+            {selectedShrimp.hatId && HAT_BY_ID[selectedShrimp.hatId] ? (
+              <>
+                <span className="badge">{HAT_BY_ID[selectedShrimp.hatId]!.displayName}</span>
+                <button
+                  type="button"
+                  className="btn-small"
+                  onClick={() => handleEquipHat(selectedShrimp.id, null)}
+                >
+                  Take Off
+                </button>
+              </>
+            ) : (
+              <span className="badge">None</span>
+            )}
+            {Object.entries(tank.ownedHats)
+              .filter(([, qty]) => qty > 0)
+              .map(([hatId, qty]) => {
+                const hat = HAT_BY_ID[hatId];
+                if (!hat) return null;
+                return (
+                  <button
+                    key={hatId}
+                    type="button"
+                    className="btn-small"
+                    onClick={() => handleEquipHat(selectedShrimp.id, hatId)}
+                  >
+                    Wear {hat.displayName}
+                    {qty > 1 ? ` (${qty})` : ''}
+                  </button>
+                );
+              })}
+            <button
+              type="button"
+              className="btn-small"
+              onClick={() => {
+                setShopInitialTab('hats');
+                setShowShop(true);
+              }}
+            >
+              Buy Hats
+            </button>
           </div>
         </section>
       )}
 
       {showShop && (
-        <ShopModal tank={tank} onBuy={handleShopBuy} onClose={() => setShowShop(false)} />
+        <ShopModal
+          tank={tank}
+          initialTab={shopInitialTab}
+          onBuy={handleShopBuy}
+          onClose={() => setShowShop(false)}
+        />
       )}
 
       {showJournal && (

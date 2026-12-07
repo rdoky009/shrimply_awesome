@@ -5,6 +5,7 @@ export type ShrimpTier = 'starter' | 'common' | 'uncommon' | 'rare' | 'whimsical
 
 export type DecorCategory = 'plants' | 'hardscape' | 'whimsical';
 export type DecorLayer = 'background' | 'midground' | 'surface';
+export type HatStyle = 'top_hat' | 'sun_hat' | 'beret' | 'crown' | 'wizard' | 'beanie' | 'leaf_cap';
 
 export interface ShrimpSpeciesDef {
   speciesId: string;
@@ -45,6 +46,19 @@ export interface DecorItemDef {
   description: string;
 }
 
+export interface HatItemDef {
+  hatId: string;
+  displayName: string;
+  style: HatStyle;
+  assetKey: string;
+  placeholderColor: string;
+  accentColor?: string;
+  width: number;
+  height: number;
+  shopPrice: number;
+  description: string;
+}
+
 export interface JarTierDef {
   jarId: string;
   tier: number;
@@ -71,6 +85,8 @@ export interface ShrimpEntity {
   x: number;
   y: number;
   facing: 'left' | 'right';
+  /** Optional equipped hat ID from HAT_CATALOG. */
+  hatId?: string | null;
 }
 
 export interface PlacedDecor {
@@ -122,6 +138,8 @@ export interface TankState {
   lastSimulatedAt: string;
   /** Set of discovered speciesIds (persisted in journal). */
   discoveredSpecies: string[];
+  /** Unassigned hats in the player's wardrobe (hatId -> available quantity). */
+  ownedHats: Record<string, number>;
 }
 
 export type SimulationEvent =
@@ -143,4 +161,5 @@ export type TankAction =
   | { type: 'FEED'; amount?: number }
   | { type: 'REFRESH_WATER'; amount?: number }
   | { type: 'SCRAPE_ALGAE'; amount: number }
-  | { type: 'COLLECT_PEARL'; collectibleId: string };
+  | { type: 'COLLECT_PEARL'; collectibleId: string }
+  | { type: 'EQUIP_HAT'; shrimpId: string; hatId: string | null };

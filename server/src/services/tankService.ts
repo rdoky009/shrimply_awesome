@@ -1,6 +1,8 @@
 import type pg from 'pg';
 import {
   DECOR_BY_ID,
+  HAT_BY_ID,
+  HAT_CATALOG,
   JAR_BY_ID,
   applyPlayerAction,
   computeComfortScore,
@@ -49,6 +51,7 @@ interface ShrimpRow {
   x: number;
   y: number;
   facing: 'left' | 'right';
+  hat_id: string | null;
 }
 
 interface DecorRow {
@@ -87,7 +90,7 @@ async function loadTankState(
   const row = tankRes.rows[0];
   if (!row) return null;
 
-  const [userRes, shrimpRes, decorRes, collectiblesRes, journalRes] = await Promise.all([
+  const [userRes, shrimpRes, decorRes, collectiblesRes, journalRes, invRes] = await Promise.all([
     client.query<{ pearls: number }>(`SELECT pearls FROM users WHERE id = $1 FOR UPDATE`, [userId]),
     client.query<ShrimpRow>(`SELECT * FROM shrimp WHERE tank_id = $1 ORDER BY born_at ASC`, [row.id]),
     client.query<DecorRow>(`SELECT * FROM placed_decor WHERE tank_id = $1`, [row.id]),
@@ -99,7 +102,18 @@ async function loadTankState(
       `SELECT species_id FROM journal_entries WHERE user_id = $1`,
       [userId],
     ),
+    client.query<{ item_id: string; quantity: number }>(
+      `SELECT item_id, quantity FROM user_inventory WHERE user_id = $1 AND quantity > 0`,
+      [userId],
+    ),
   ]);
+
+  const ownedHats: Record<string, number> = {};
+  for (const inv of invRes.rows) {
+    if (HAT_BY_ID[inv.item_id] && inv.quantity > 0) {
+      ownedHats[inv.item_id] = inv.quantity;
+    }
+  }
 
   const placedDecor: PlacedDecor[] = decorRes.rows.map((d) => ({
     id: d.id,
@@ -132,6 +146,7 @@ async function loadTankState(
     x: s.x,
     y: s.y,
     facing: s.facing,
+    hatId: s.hat_id ?? null,
   }));
 
   const collectibles: TankCollectible[] = collectiblesRes.rows.map((c) => ({
@@ -161,6 +176,7 @@ async function loadTankState(
     lastWaterRefreshAt: row.last_water_refresh_at ? row.last_water_refresh_at.toISOString() : null,
     lastSimulatedAt: row.last_simulated_at.toISOString(),
     discoveredSpecies: journalRes.rows.map((j) => j.species_id),
+    ownedHats,
   };
 }
 
@@ -214,8 +230,9 @@ async function persistTankState(
              berried_remaining_seconds = $4,
              x = $5,
              y = $6,
-             facing = $7
-         WHERE id = $8`,
+             facing = $7,
+             hat_id = $8
+         WHERE id = $9`,
         [
           s.lifeStage,
           s.ageSeconds,
@@ -224,13 +241,14 @@ async function persistTankState(
           Math.round(s.x),
           Math.round(s.y),
           s.facing,
+          s.hatId ?? null,
           s.id,
         ],
       );
     } else {
       const inserted = await client.query<{ id: string }>(
-        `INSERT INTO shrimp (tank_id, species_id, nickname, life_stage, age_seconds, is_berried, berried_remaining_seconds, x, y, facing)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        `INSERT INTO shrimp (tank_id, species_id, nickname, life_stage, age_seconds, is_berried, berried_remaining_seconds, x, y, facing, hat_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          RETURNING id`,
         [
           state.id,
@@ -243,6 +261,7 @@ async function persistTankState(
           Math.round(s.x),
           Math.round(s.y),
           s.facing,
+          s.hatId ?? null,
         ],
       );
       s.id = inserted.rows[0]!.id;
@@ -269,6 +288,22 @@ async function persistTankState(
        ON CONFLICT DO NOTHING`,
       [userId, speciesId],
     );
+  }
+
+  // Sync unassigned hat inventory
+  const hatIds = HAT_CATALOG.map((h) => h.hatId);
+  await client.query(
+    `DELETE FROM user_inventory WHERE user_id = $1 AND item_id = ANY($2::text[])`,
+    [userId, hatIds],
+  );
+  for (const [hatId, quantity] of Object.entries(state.ownedHats)) {
+    if (HAT_BY_ID[hatId] && quantity > 0) {
+      await client.query(
+        `INSERT INTO user_inventory (user_id, item_id, quantity)
+         VALUES ($1, $2, $3)`,
+        [userId, hatId, quantity],
+      );
+    }
   }
 }
 
@@ -327,7 +362,8 @@ export async function performTankAction(
       payload.type === 'FEED' ||
       payload.type === 'REFRESH_WATER' ||
       payload.type === 'SCRAPE_ALGAE' ||
-      payload.type === 'COLLECT_PEARL'
+      payload.type === 'COLLECT_PEARL' ||
+      payload.type === 'EQUIP_HAT'
     ) {
       const actionRes = applyPlayerAction(nextState, payload, nowIso);
       nextState = actionRes.state;

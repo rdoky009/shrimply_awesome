@@ -1,5 +1,6 @@
 import {
   DECOR_BY_ID,
+  HAT_BY_ID,
   JAR_BY_ID,
   SHRIMP_BY_ID,
   type PlacedDecor,
@@ -223,6 +224,145 @@ function drawDecorItem(
   }
 }
 
+function drawShrimpHat(
+  ctx: CanvasRenderingContext2D,
+  entity: ShrimpEntity,
+  x: number,
+  y: number,
+  w: number,
+  facing: 'left' | 'right',
+  animPhase: number,
+): number {
+  if (!entity.hatId) return 0;
+  const hat = HAT_BY_ID[entity.hatId];
+  if (!hat) return 0;
+
+  const asset = spriteLoader.getAsset(hat.assetKey);
+  const hw = asset.spec.width;
+  const hh = asset.spec.height;
+
+  // Seat hat over the head side of the shrimp
+  const headCenterX = facing === 'right' ? x + w - 3 : x + 3;
+  const hx = Math.round(headCenterX - hw / 2);
+  const hy = Math.round(y - hh + 1);
+
+  if (asset.image) {
+    ctx.save();
+    if (facing === 'left') {
+      ctx.translate(hx + hw, hy);
+      ctx.scale(-1, 1);
+      drawSpriteFrame(
+        ctx,
+        asset.image,
+        asset.spec.frames,
+        asset.spec.frameDurationMs,
+        animPhase * 0.25,
+        0,
+        0,
+        hw,
+        hh,
+      );
+    } else {
+      drawSpriteFrame(
+        ctx,
+        asset.image,
+        asset.spec.frames,
+        asset.spec.frameDurationMs,
+        animPhase * 0.25,
+        hx,
+        hy,
+        hw,
+        hh,
+      );
+    }
+    ctx.restore();
+    return hh;
+  }
+
+  const mainColor =
+    entity.mood === 'sulking' ? desaturateHex(hat.placeholderColor, 0.45) : hat.placeholderColor;
+  const accentColor = hat.accentColor
+    ? entity.mood === 'sulking'
+      ? desaturateHex(hat.accentColor, 0.45)
+      : hat.accentColor
+    : '#F8F9FA';
+
+  switch (hat.style) {
+    case 'top_hat': {
+      // Brim + tall crown + band
+      ctx.fillStyle = mainColor;
+      ctx.fillRect(hx, hy + hh - 1, hw, 1);
+      ctx.fillRect(hx + 1, hy, hw - 2, hh - 1);
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(hx + 1, hy + hh - 2, hw - 2, 1);
+      break;
+    }
+    case 'sun_hat': {
+      // Wide brim + dome + ribbon
+      ctx.fillStyle = mainColor;
+      ctx.fillRect(hx, hy + hh - 1, hw, 1);
+      ctx.fillRect(hx + 2, hy + 1, hw - 4, hh - 2);
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(hx + 2, hy + hh - 2, hw - 4, 1);
+      break;
+    }
+    case 'beret': {
+      // Soft slanted puff + tiny stem
+      const tilt = facing === 'right' ? 0 : 1;
+      ctx.fillStyle = mainColor;
+      ctx.fillRect(hx + tilt, hy + 1, hw - 1, 2);
+      ctx.fillRect(hx + 1, hy + 3, hw - 2, 1);
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(hx + Math.floor(hw / 2), hy, 1, 1);
+      break;
+    }
+    case 'crown': {
+      // Base band + 3 points + pearl gem
+      ctx.fillStyle = mainColor;
+      ctx.fillRect(hx, hy + 2, hw, 2);
+      ctx.fillRect(hx, hy + 1, 1, 1);
+      ctx.fillRect(hx + Math.floor(hw / 2), hy, 1, 2);
+      ctx.fillRect(hx + hw - 1, hy + 1, 1, 1);
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(hx + Math.floor(hw / 2), hy + 2, 1, 1);
+      break;
+    }
+    case 'wizard': {
+      // Wide brim + tapering cone + tiny star
+      ctx.fillStyle = mainColor;
+      ctx.fillRect(hx, hy + hh - 1, hw, 1);
+      ctx.fillRect(hx + 1, hy + hh - 3, hw - 2, 2);
+      ctx.fillRect(hx + 2, hy + 1, hw - 4, 2);
+      const tipX = facing === 'right' ? hx + 2 : hx + hw - 3;
+      ctx.fillRect(tipX, hy, 1, 1);
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(hx + Math.floor(hw / 2), hy + hh - 3, 1, 1);
+      break;
+    }
+    case 'beanie': {
+      // Ribbed dome + pom-pom
+      ctx.fillStyle = mainColor;
+      ctx.fillRect(hx + 1, hy + 1, hw - 2, 2);
+      ctx.fillRect(hx, hy + 3, hw, 1);
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(hx + Math.floor(hw / 2) - 1, hy, 2, 1);
+      break;
+    }
+    case 'leaf_cap': {
+      // Leaf cap + tiny stem sprout
+      ctx.fillStyle = mainColor;
+      ctx.fillRect(hx + 1, hy + 2, hw - 2, 2);
+      ctx.fillRect(hx, hy + 3, hw, 1);
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(hx + Math.floor(hw / 2), hy + 1, 1, 1);
+      ctx.fillRect(hx + Math.floor(hw / 2) + (facing === 'right' ? 1 : -1), hy, 1, 1);
+      break;
+    }
+  }
+
+  return hh;
+}
+
 function drawShrimp(
   ctx: CanvasRenderingContext2D,
   entity: ShrimpEntity,
@@ -233,6 +373,7 @@ function drawShrimp(
   animPhase: number,
   sparkleActive: boolean,
   isSelected: boolean,
+  isHovered: boolean,
   time: number,
 ): void {
   const species = SHRIMP_BY_ID[entity.speciesId];
@@ -313,6 +454,10 @@ function drawShrimp(
     }
   }
 
+  // Equipped hat
+  const hatHeight = drawShrimpHat(ctx, entity, x, y, w, facing, animPhase);
+  const topOffset = hatHeight > 0 ? hatHeight : 0;
+
   // Berried indicator: 2-3 tiny gold 1px dots underneath
   if (entity.isBerried) {
     ctx.fillStyle = '#F2CC8F';
@@ -324,27 +469,33 @@ function drawShrimp(
   // Thriving sparkle
   if (entity.mood === 'thriving' && sparkleActive) {
     ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(x + Math.floor(w / 2), y - 3, 1, 1);
-    ctx.fillRect(x + Math.floor(w / 2) - 1, y - 2, 3, 1);
-    ctx.fillRect(x + Math.floor(w / 2), y - 1, 1, 1);
+    ctx.fillRect(x + Math.floor(w / 2), y - 3 - topOffset, 1, 1);
+    ctx.fillRect(x + Math.floor(w / 2) - 1, y - 2 - topOffset, 3, 1);
+    ctx.fillRect(x + Math.floor(w / 2), y - 1 - topOffset, 1, 1);
   }
 
   // Sulking tiny `...` pixel bubble
   if (entity.mood === 'sulking') {
     const pulse = Math.floor(time * 2) % 3;
     ctx.fillStyle = 'rgba(246, 241, 231, 0.85)';
-    ctx.fillRect(x, y - 6, 9, 4);
+    ctx.fillRect(x, y - 6 - topOffset, 9, 4);
     ctx.fillStyle = '#2F3E46';
     for (let i = 0; i <= pulse; i++) {
-      ctx.fillRect(x + 2 + i * 2, y - 4, 1, 1);
+      ctx.fillRect(x + 2 + i * 2, y - 4 - topOffset, 1, 1);
     }
   }
 
-  // Selection highlight
-  if (isSelected) {
-    ctx.strokeStyle = '#F2CC8F';
+  // Hover & selection bounding box (includes equipped hat when present)
+  if (isHovered || isSelected) {
+    const boxY = y - topOffset;
+    const boxH = h + topOffset;
     ctx.lineWidth = 1;
-    ctx.strokeRect(x - 1.5, y - 1.5, w + 3, h + 3);
+    if (isHovered) {
+      ctx.strokeStyle = 'rgba(47, 62, 70, 0.55)';
+      ctx.strokeRect(x - 2.5, boxY - 2.5, w + 5, boxH + 5);
+    }
+    ctx.strokeStyle = isSelected ? '#F2CC8F' : '#FFFFFF';
+    ctx.strokeRect(x - 1.5, boxY - 1.5, w + 3, boxH + 3);
   }
 }
 
@@ -457,6 +608,22 @@ export function renderTerrarium(
     ctx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size);
   }
 
+  // Shrimp hover hit-test (only active in Inspect / Collect mode)
+  let hoveredShrimpId: string | null = null;
+  if (opts.activeTool === 'inspect' && opts.cursor.inside) {
+    const { x: cx, y: cy } = opts.cursor;
+    for (const s of tank.shrimp) {
+      const vis = world.shrimp.get(s.id);
+      if (!vis) continue;
+      const hatH = s.hatId ? (HAT_BY_ID[s.hatId]?.height ?? 0) : 0;
+      const sy = vis.y + vis.hopOffset;
+      if (cx >= vis.x - 3 && cx <= vis.x + 14 && cy >= sy - 3 - hatH && cy <= sy + 10) {
+        hoveredShrimpId = s.id;
+        break;
+      }
+    }
+  }
+
   // Shrimp
   for (const s of tank.shrimp) {
     const vis = world.shrimp.get(s.id);
@@ -471,6 +638,7 @@ export function renderTerrarium(
       vis.animPhase,
       vis.sparkleTimer <= 0,
       opts.selectedShrimpId === s.id,
+      hoveredShrimpId === s.id,
       world.timeSeconds,
     );
   }

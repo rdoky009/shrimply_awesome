@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DECOR_CATALOG,
+  HAT_CATALOG,
   JAR_CATALOG,
   SHRIMP_CATALOG,
   SIM_CONFIG,
@@ -20,10 +21,11 @@ function addSeconds(iso: string, seconds: number): string {
 }
 
 describe('catalog integrity', () => {
-  it('contains all 12 shrimp species, 12 decor items, and 4 jar tiers', () => {
+  it('contains all 12 shrimp species, 12 decor items, 4 jar tiers, and 7 shrimp hats', () => {
     expect(SHRIMP_CATALOG).toHaveLength(12);
     expect(DECOR_CATALOG).toHaveLength(12);
     expect(JAR_CATALOG).toHaveLength(4);
+    expect(HAT_CATALOG).toHaveLength(7);
   });
 });
 
@@ -185,5 +187,48 @@ describe('pure simulation engine', () => {
     expect(hatchRes.events.some((e) => e.type === 'shrimplet_hatched')).toBe(true);
     const shrimplets = hatchRes.state.shrimp.filter((s) => s.lifeStage === 'shrimplet');
     expect(shrimplets.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('equips, swaps, and unequips hats cleanly between wardrobe and shrimp', () => {
+    const starter = createStarterTank({ id: 'tank-hats', nowIso: BASE_TIME });
+    starter.ownedHats = { hat_top_hat: 1, hat_mini_crown: 1 };
+    const shrimpId = starter.shrimp[0]!.id;
+
+    // Equip top hat
+    const equipped = applyPlayerAction(
+      starter,
+      { type: 'EQUIP_HAT', shrimpId, hatId: 'hat_top_hat' },
+      BASE_TIME,
+    ).state;
+    expect(equipped.shrimp[0]!.hatId).toBe('hat_top_hat');
+    expect(equipped.ownedHats.hat_top_hat).toBeUndefined();
+    expect(equipped.ownedHats.hat_mini_crown).toBe(1);
+
+    // Swap to mini crown — top hat returns to wardrobe
+    const swapped = applyPlayerAction(
+      equipped,
+      { type: 'EQUIP_HAT', shrimpId, hatId: 'hat_mini_crown' },
+      BASE_TIME,
+    ).state;
+    expect(swapped.shrimp[0]!.hatId).toBe('hat_mini_crown');
+    expect(swapped.ownedHats.hat_top_hat).toBe(1);
+    expect(swapped.ownedHats.hat_mini_crown).toBeUndefined();
+
+    // Unequip — crown returns to wardrobe
+    const unequipped = applyPlayerAction(
+      swapped,
+      { type: 'EQUIP_HAT', shrimpId, hatId: null },
+      BASE_TIME,
+    ).state;
+    expect(unequipped.shrimp[0]!.hatId).toBeNull();
+    expect(unequipped.ownedHats.hat_mini_crown).toBe(1);
+
+    // Ignoring unowned hats leaves state unchanged
+    const invalid = applyPlayerAction(
+      unequipped,
+      { type: 'EQUIP_HAT', shrimpId, hatId: 'hat_wizard_cap' },
+      BASE_TIME,
+    ).state;
+    expect(invalid.shrimp[0]!.hatId).toBeNull();
   });
 });
