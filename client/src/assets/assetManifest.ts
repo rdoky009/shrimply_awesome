@@ -8,6 +8,8 @@ export interface AssetSpec {
   src?: string;
   /** Number of horizontal animation frames in the sprite sheet (defaults to 1). */
   frames?: number;
+  /** Milliseconds per animation frame when `frames > 1` (defaults to 220). */
+  frameDurationMs?: number;
   width: number;
   height: number;
   placeholder: {
@@ -16,6 +18,15 @@ export interface AssetSpec {
     accentColor?: string;
   };
 }
+
+/**
+ * Drop-in overrides for author-supplied pixel-art PNGs in `client/public/assets/`.
+ * Add an entry here (e.g. `shrimp_red_cherry: { src: '/assets/shrimp/red_cherry.png', frames: 4 }`)
+ * to swap out any placeholder with zero simulation changes.
+ */
+export const ASSET_OVERRIDES: Partial<
+  Record<string, Pick<AssetSpec, 'src' | 'frames' | 'frameDurationMs'>>
+> = {};
 
 function buildManifest(): Record<string, AssetSpec> {
   const manifest: Record<string, AssetSpec> = {};
@@ -90,6 +101,14 @@ function buildManifest(): Record<string, AssetSpec> {
       accentColor: '#A8DADC',
     },
   };
+
+  // Apply any creator-supplied pixel-art overrides
+  for (const [key, override] of Object.entries(ASSET_OVERRIDES)) {
+    const existing = manifest[key];
+    if (existing && override) {
+      manifest[key] = { ...existing, ...override };
+    }
+  }
 
   return manifest;
 }

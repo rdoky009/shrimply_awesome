@@ -22,6 +22,8 @@ export const ALGAE_CELL_SIZE = 8;
 export const ALGAE_COLS = Math.floor(JAR_RECT.waterWidth / ALGAE_CELL_SIZE);
 export const ALGAE_ROWS = Math.floor((JAR_RECT.waterHeight + 8) / ALGAE_CELL_SIZE);
 
+export type ShrimpActivity = 'swimming' | 'grazing' | 'idle';
+
 export interface ShrimpVisualState {
   id: string;
   x: number;
@@ -29,6 +31,8 @@ export interface ShrimpVisualState {
   targetX: number;
   targetY: number;
   facing: 'left' | 'right';
+  activity: ShrimpActivity;
+  animPhase: number;
   pauseTimer: number;
   hopOffset: number;
   hopVel: number;
@@ -138,6 +142,8 @@ export function syncVisualWorldWithTank(world: TankVisualWorld, tank: TankState)
         targetX: x,
         targetY: y,
         facing: s.facing,
+        activity: 'idle',
+        animPhase: randRange(0, 10),
         pauseTimer: randRange(0.2, 1.5),
         hopOffset: 0,
         hopVel: 0,
@@ -364,6 +370,9 @@ export function stepVisualWorld(world: TankVisualWorld, tank: TankState, dt: num
       }
     }
 
+    // Advance animation phase
+    vis.animPhase += clampedDt * (vis.activity === 'swimming' ? 6.5 : vis.activity === 'grazing' ? 5.0 : 2.0);
+
     if (vis.pauseTimer > 0) {
       vis.pauseTimer -= clampedDt;
       continue;
@@ -374,17 +383,22 @@ export function stepVisualWorld(world: TankVisualWorld, tank: TankState, dt: num
     const dist = Math.hypot(dx, dy);
 
     if (dist < 2.5) {
-      // Check if grazing a nearby pellet
+      // Check if grazing a nearby pellet or near substrate/moss
+      let grazed = false;
       for (let i = world.pellets.length - 1; i >= 0; i--) {
         const p = world.pellets[i]!;
         if (Math.hypot(p.x - (vis.x + 5), p.y - (vis.y + 3)) < 10) {
           p.size -= 1;
+          grazed = true;
           if (p.size <= 0) {
             world.pellets.splice(i, 1);
           }
           break;
         }
       }
+
+      const nearBottom = vis.y >= JAR_RECT.substrateY - 16;
+      vis.activity = s.mood === 'sulking' ? 'idle' : grazed || nearBottom ? 'grazing' : 'idle';
 
       const next = pickNextTarget(s, tank, world);
       vis.targetX = next.x;
@@ -396,6 +410,7 @@ export function stepVisualWorld(world: TankVisualWorld, tank: TankState, dt: num
             ? randRange(0.2, 0.8)
             : randRange(0.6, 2.2);
     } else {
+      vis.activity = 'swimming';
       const baseSpeed =
         s.mood === 'sulking' ? 7 : s.lifeStage === 'shrimplet' ? 22 : s.mood === 'thriving' ? 18 : 13;
       const step = Math.min(dist, baseSpeed * clampedDt);

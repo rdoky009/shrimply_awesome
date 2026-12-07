@@ -13,6 +13,7 @@ import {
   ALGAE_COLS,
   ALGAE_ROWS,
   JAR_RECT,
+  type ShrimpActivity,
   type TankVisualWorld,
   VIRTUAL_HEIGHT,
   VIRTUAL_WIDTH,
@@ -121,6 +122,29 @@ function drawJarBack(ctx: CanvasRenderingContext2D, tank: TankState, time: numbe
   }
 }
 
+function drawSpriteFrame(
+  ctx: CanvasRenderingContext2D,
+  image: HTMLImageElement,
+  frames: number | undefined,
+  frameDurationMs: number | undefined,
+  timeSeconds: number,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+): void {
+  const frameCount = Math.max(1, frames ?? 1);
+  if (frameCount === 1) {
+    ctx.drawImage(image, dx, dy, dw, dh);
+    return;
+  }
+  const durationSec = Math.max(0.05, (frameDurationMs ?? 220) / 1000);
+  const frameIdx = Math.floor(timeSeconds / durationSec) % frameCount;
+  const srcW = Math.floor(image.naturalWidth / frameCount) || dw;
+  const srcH = image.naturalHeight || dh;
+  ctx.drawImage(image, frameIdx * srcW, 0, srcW, srcH, dx, dy, dw, dh);
+}
+
 function drawDecorItem(
   ctx: CanvasRenderingContext2D,
   placed: PlacedDecor,
@@ -132,8 +156,8 @@ function drawDecorItem(
 
   const asset = spriteLoader.getAsset(def.assetKey);
   const sway =
-    def.category === 'plants' ? Math.round(Math.sin(time * 1.8 + placed.x * 0.1) * 1) : 0;
-  const x = Math.round(placed.x) + sway;
+    def.category === 'plants' ? Math.round(Math.sin(time * 1.8 + placed.x * 0.12) * 1) : 0;
+  const x = Math.round(placed.x);
   const y = Math.round(placed.y);
   const w = asset.spec.width;
   const h = asset.spec.height;
@@ -146,18 +170,29 @@ function drawDecorItem(
   }
 
   if (asset.image) {
-    ctx.drawImage(asset.image, x, y, w, h);
+    drawSpriteFrame(
+      ctx,
+      asset.image,
+      asset.spec.frames,
+      asset.spec.frameDurationMs,
+      time + placed.x * 0.05,
+      x + (def.category === 'plants' ? sway : 0),
+      y,
+      w,
+      h,
+    );
   } else {
     const { shape, color } = asset.spec.placeholder;
     ctx.fillStyle = color;
 
     if (shape === 'circle') {
-      // Pixel-crisp Marimo moss ball
-      ctx.fillRect(x + 2, y, w - 4, h);
-      ctx.fillRect(x, y + 2, w, h - 4);
-      ctx.fillRect(x + 1, y + 1, w - 2, h - 2);
+      // Pixel-crisp Marimo moss ball (gentle 1px bob/sway)
+      const cx = x + sway;
+      ctx.fillRect(cx + 2, y, w - 4, h);
+      ctx.fillRect(cx, y + 2, w, h - 4);
+      ctx.fillRect(cx + 1, y + 1, w - 2, h - 2);
       ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
-      ctx.fillRect(x + 3, y + 2, 3, 2);
+      ctx.fillRect(cx + 3, y + 2, 3, 2);
     } else if (shape === 'arch') {
       // Mini Torii Gate silhouette
       ctx.fillRect(x, y, w, 3);
@@ -165,10 +200,11 @@ function drawDecorItem(
       ctx.fillRect(x + 3, y + 3, 3, h - 3);
       ctx.fillRect(x + w - 6, y + 3, 3, h - 3);
     } else if (shape === 'plant') {
-      // Layered pixel plant fronds
-      ctx.fillRect(x + Math.floor(w / 2) - 1, y + 2, 2, h - 2);
-      ctx.fillRect(x + 1, y + 4, Math.floor(w / 2), 3);
-      ctx.fillRect(x + Math.floor(w / 2) - 1, y + 7, Math.floor(w / 2), 3);
+      // Layered pixel plant fronds: base rooted, upper fronds sway in current
+      ctx.fillRect(x + Math.floor(w / 2) - 1 + sway, y + 2, 2, Math.floor(h / 2));
+      ctx.fillRect(x + Math.floor(w / 2) - 1, y + Math.floor(h / 2), 2, Math.ceil(h / 2));
+      ctx.fillRect(x + 1 + sway, y + 4, Math.floor(w / 2), 3);
+      ctx.fillRect(x + Math.floor(w / 2) - 1 + sway, y + 7, Math.floor(w / 2), 3);
       ctx.fillRect(x + 2, y + 10, w - 4, h - 10);
     } else {
       // Hardscape / whimsical block
@@ -193,6 +229,8 @@ function drawShrimp(
   vx: number,
   vy: number,
   facing: 'left' | 'right',
+  activity: ShrimpActivity,
+  animPhase: number,
   sparkleActive: boolean,
   isSelected: boolean,
   time: number,
@@ -203,17 +241,39 @@ function drawShrimp(
   const asset = spriteLoader.getAsset(species.assetKey);
   const w = entity.lifeStage === 'shrimplet' ? 5 : asset.spec.width;
   const h = entity.lifeStage === 'shrimplet' ? 4 : asset.spec.height;
+  const swimBob = activity === 'swimming' ? Math.round(Math.sin(animPhase) * 1) : 0;
   const x = Math.round(vx);
-  const y = Math.round(vy);
+  const y = Math.round(vy) + swimBob;
+  const animStep = Math.floor(animPhase) % 2;
 
   if (asset.image) {
     ctx.save();
     if (facing === 'left') {
       ctx.translate(x + w, y);
       ctx.scale(-1, 1);
-      ctx.drawImage(asset.image, 0, 0, w, h);
+      drawSpriteFrame(
+        ctx,
+        asset.image,
+        asset.spec.frames,
+        asset.spec.frameDurationMs,
+        animPhase * 0.25,
+        0,
+        0,
+        w,
+        h,
+      );
     } else {
-      ctx.drawImage(asset.image, x, y, w, h);
+      drawSpriteFrame(
+        ctx,
+        asset.image,
+        asset.spec.frames,
+        asset.spec.frameDurationMs,
+        animPhase * 0.25,
+        x,
+        y,
+        w,
+        h,
+      );
     }
     ctx.restore();
   } else {
@@ -238,10 +298,19 @@ function drawShrimp(
     const eyeX = facing === 'right' ? x + w - 2 : x + 1;
     ctx.fillRect(eyeX, y + 1, 1, 1);
 
-    // Tiny antennae pixel
+    // Animated antennae pixel (nibbles when grazing)
     ctx.fillStyle = 'rgba(47, 62, 70, 0.45)';
     const antX = facing === 'right' ? x + w : x - 1;
-    ctx.fillRect(antX, y + 1, 1, 1);
+    const antY = activity === 'grazing' ? y + 1 + animStep : y + 1;
+    ctx.fillRect(antX, antY, 1, 1);
+
+    // Subtle 2-frame swimming legs / grazing pleopods under adult shrimp
+    if (entity.lifeStage === 'adult' && activity !== 'idle') {
+      ctx.fillStyle = 'rgba(47, 62, 70, 0.35)';
+      const legOffset = animStep;
+      ctx.fillRect(x + 2 + legOffset, y + h, 1, 1);
+      ctx.fillRect(x + w - 4 + legOffset, y + h, 1, 1);
+    }
   }
 
   // Berried indicator: 2-3 tiny gold 1px dots underneath
@@ -315,11 +384,16 @@ function drawAlgaeLayer(ctx: CanvasRenderingContext2D, world: TankVisualWorld): 
   }
 }
 
-function drawJarGlassHighlights(ctx: CanvasRenderingContext2D): void {
+function drawJarGlassHighlights(ctx: CanvasRenderingContext2D, time: number): void {
   // Subtle left & right glass specular reflections
   ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
   ctx.fillRect(JAR_RECT.x + 8, JAR_RECT.y + 12, 3, JAR_RECT.height - 26);
   ctx.fillRect(JAR_RECT.x + 13, JAR_RECT.y + 18, 1, JAR_RECT.height - 40);
+
+  // Soft sunlit shimmer traveling gently down the left glass edge
+  const glintY = JAR_RECT.y + 20 + Math.round(((Math.sin(time * 0.9) + 1) / 2) * (JAR_RECT.height - 56));
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+  ctx.fillRect(JAR_RECT.x + 8, glintY, 3, 10);
 
   ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
   ctx.fillRect(JAR_RECT.x + JAR_RECT.width - 11, JAR_RECT.y + 16, 2, JAR_RECT.height - 32);
@@ -393,6 +467,8 @@ export function renderTerrarium(
       vis.x,
       vis.y + vis.hopOffset,
       vis.facing,
+      vis.activity,
+      vis.animPhase,
       vis.sparkleTimer <= 0,
       opts.selectedShrimpId === s.id,
       world.timeSeconds,
@@ -409,7 +485,7 @@ export function renderTerrarium(
   drawAlgaeLayer(ctx, world);
 
   // Glass highlights on top
-  drawJarGlassHighlights(ctx);
+  drawJarGlassHighlights(ctx, world.timeSeconds);
 
   // Floating text feedback
   ctx.font = 'bold 8px monospace';

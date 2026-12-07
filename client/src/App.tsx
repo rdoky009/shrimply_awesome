@@ -25,6 +25,7 @@ import {
   registerUser,
 } from './api/client';
 import { spriteLoader } from './assets/SpriteLoader';
+import { cozyAudio } from './audio/cozyAudio';
 import { JournalModal } from './components/JournalModal';
 import { ShopModal } from './components/ShopModal';
 import { type ActiveTool, renderTerrarium } from './game/renderer';
@@ -103,6 +104,7 @@ export function App() {
   const [authBusy, setAuthBusy] = useState(false);
   const [showShop, setShowShop] = useState(false);
   const [showJournal, setShowJournal] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(false);
   const [decorTray, setDecorTray] = useState<string[]>(STARTER_DECOR_TRAY);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -283,9 +285,11 @@ export function App() {
       const res = applyPlayerAction(prev, { type: 'SCRAPE_ALGAE', amount: pending }, new Date().toISOString());
       for (const ev of res.events) {
         if (ev.type === 'algae_scrape_bonus') {
+          cozyAudio.playPearlChime();
           addFloatingText(worldRef.current, 160, 70, `+${ev.bonusPearls} Pearls!`, '#F2CC8F');
           setStatusMessage(`Sparkling glass! Earned +${ev.bonusPearls} bonus Pearls.`);
         } else if (ev.type === 'restoration_bonus') {
+          cozyAudio.playPearlChime();
           addFloatingText(worldRef.current, 160, 56, `Thriving! +${ev.bonusPearls}`, '#D8F3DC');
           setStatusMessage(`Your shrimp perked right up! +${ev.bonusPearls} restoration Pearls.`);
         }
@@ -303,13 +307,16 @@ export function App() {
 
     if (activeTool === 'scraper') {
       if (isInsideJar(vx, vy)) {
-        scrubAlgaeAt(worldRef.current, vx, vy);
+        if (scrubAlgaeAt(worldRef.current, vx, vy) > 0) {
+          cozyAudio.playScrape();
+        }
       }
       return;
     }
 
     if (activeTool === 'pitcher') {
       if (!isInsideJar(vx, vy)) return;
+      cozyAudio.playWaterPour();
       spawnWaterBubbles(worldRef.current, 20);
       setTank((prev) => {
         const res = applyPlayerAction(prev, { type: 'REFRESH_WATER' }, new Date().toISOString());
@@ -330,6 +337,7 @@ export function App() {
       if (tank.stats.foodLevel >= SIM_CONFIG.OVERFED_THRESHOLD) {
         setStatusMessage('The jar already has plenty of food! Wait a bit to avoid overfeeding.');
       }
+      cozyAudio.playFeedPlop();
       spawnFoodPellets(worldRef.current, vx);
       setTank((prev) => {
         const res = applyPlayerAction(prev, { type: 'FEED' }, new Date().toISOString());
@@ -361,6 +369,7 @@ export function App() {
     // 1. Check collectibles (Pearls)
     for (const c of tank.collectibles) {
       if (vx >= c.x - 4 && vx <= c.x + 9 && vy >= c.y - 4 && vy <= c.y + 9) {
+        cozyAudio.playPearlChime();
         setTank((prev) => {
           const res = applyPlayerAction(
             prev,
@@ -393,6 +402,7 @@ export function App() {
     // 3. Gentle glass tap makes thriving shrimp hop
     setSelectedShrimpId(null);
     if (isInsideJar(vx, vy)) {
+      cozyAudio.playGlassTap();
       tapGlass(worldRef.current, tank);
     }
   };
@@ -404,7 +414,9 @@ export function App() {
     if (!isPointerDownRef.current) return;
 
     if (activeTool === 'scraper' && isInsideJar(vx, vy)) {
-      scrubAlgaeAt(worldRef.current, vx, vy);
+      if (scrubAlgaeAt(worldRef.current, vx, vy) > 0) {
+        cozyAudio.playScrape();
+      }
     } else if (activeTool === 'decorate' && draggingDecorIdRef.current) {
       const targetId = draggingDecorIdRef.current;
       setTank((prev) => ({
@@ -646,6 +658,19 @@ export function App() {
           </button>
           <button type="button" className="btn-small" onClick={() => setShowJournal(true)}>
             Journal ({tank.discoveredSpecies.length})
+          </button>
+          <button
+            type="button"
+            className="btn-small"
+            onClick={() => {
+              const next = !soundEnabled;
+              setSoundEnabled(next);
+              cozyAudio.setEnabled(next);
+              if (next) cozyAudio.playPearlChime();
+            }}
+            title="Toggle cozy ambient bubbles and tool sounds"
+          >
+            {soundEnabled ? 'Sound: On' : 'Sound: Off'}
           </button>
           {user ? (
             <>
