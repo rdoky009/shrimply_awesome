@@ -87,3 +87,19 @@ Every user has a persistent **Shrimp Journal** tracking:
 - Discovered `speciesId` entries (silhouette until discovered).
 - First discovered timestamp.
 - Cute 1-sentence lore blurb + hint for undiscovered whimsical variants (e.g., *"Rumored to appear when a cozy teacup rests in well-fed water."*).
+
+---
+
+## 5. Shrimp Hats (Cosmetic Wardrobe)
+
+Players can purchase whimsical miniature hats in the Shop using Pearls and equip or swap them onto any shrimp via **Inspect / Collect** mode. Hats are cosmetic (no stat modifiers) and are stored as quantities in the player's wardrobe (`user_inventory`) when unassigned—taking a hat off or swapping hats returns the previous hat cleanly to the wardrobe.
+
+| ID (`hatId`) | Display Name | Style | Size (px) | Cost | Placeholder Colors |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `hat_leaf_sprout` | Tiny Leaf Cap | `leaf_cap` | `6 × 4` | 10 Pearls | `#52B788` / `#2D6A4F` |
+| `hat_cozy_beanie` | Cozy Knit Beanie | `beanie` | `6 × 4` | 12 Pearls | `#E07A5F` / `#F6F1E7` |
+| `hat_straw_sunhat` | Mini Sun Hat | `sun_hat` | `8 × 4` | 15 Pearls | `#E9C46A` / `#52796F` |
+| `hat_berry_beret` | Artist Beret | `beret` | `7 × 4` | 18 Pearls | `#9D0208` / `#370617` |
+| `hat_top_hat` | Dapper Top Hat | `top_hat` | `7 × 5` | 25 Pearls | `#2F3E46` / `#F2CC8F` |
+| `hat_wizard_cap` | Starry Wizard Hat | `wizard` | `8 × 6` | 35 Pearls | `#3A0CA3` / `#F2CC8F` |
+| `hat_mini_crown` | Tiny Pearl Crown | `crown` | `6 × 4` | 50 Pearls | `#F4A261` / `#F8F9FA` |

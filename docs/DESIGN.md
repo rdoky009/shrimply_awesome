@@ -22,6 +22,7 @@ Placeholders should be immediately readable and charming on their own, while mat
 | :--- | :--- | :--- | :--- |
 | **Adult Shrimp** | `10 × 6` px (or `12 × 8` px) | Solid colored rectangle/square using the species' `placeholder.color` + 1px dark eye dot on the facing side. | **Thriving:** Full color + occasional 1px white sparkle.<br>**Sulking:** 50% desaturated tint + hides near decor + tiny `...` pixel bubble.<br>**Berried:** 2–3 tiny yellow/gold 1px dots underneath. |
 | **Shrimplet** | `5 × 4` px | Mini colored square in species color. | Moves with cute quick hops. |
+| **Shrimp Hats** | `6×4` to `8×6` px | Miniature pixel silhouettes (leaf cap, beanie, sun hat, beret, top hat, wizard hat, crown) seated above the shrimp's head. | Desaturates slightly when the wearing shrimp is sulking; flips with shrimp facing. |
 | **Food Pellet** | `3 × 3` px | Warm brown pixel dot (`#8D5B4C`) that sinks gently to the substrate and shrinks as shrimp graze it. | Shrimp steer toward active pellets. |
 | **Molt / Pearl** | `5 × 5` px | Pale iridescent square/diamond (`#F8F9FA` with `#A8DADC` glint) resting on substrate. | Subtle 2-frame pulse so players spot and click it. |
 | **Plants & Decor** | `10×10` to `24×20` px | Distinct colored silhouettes (circle for Marimo moss ball, layered rects for driftwood/torii) using catalog colors. | Subtle 1px sway for plants. |
@@ -36,9 +37,9 @@ The UI should feel like a warm, uncluttered desk nook—never a spreadsheet or d
 
 ### Layout
 - **Centerpiece:** The pixel-art terrarium canvas takes 70–80% of the viewport.
-- **Top Bar (Minimal):** Tank name, Jar Tier badge, Pearl counter, and quick buttons for **Shop** and **Shrimp Journal** (plus account/logout menu).
+- **Top Bar (Minimal):** Tank name, Jar Tier badge, Mood badge, Pearl counter, quick buttons for **Shop**, **Shrimp Journal**, **Sound** toggle, account/cloud sync controls, and a **`+12h Preview`** button to preview real-time catch-up locally.
 - **Bottom Tool Dock (Tactile Caretaking):**
-  1. **Inspect / Hand (Default):** Click shrimp to see nickname/mood/species; click Pearls/Molts to collect; gently tap glass to make thriving shrimp hop.
+  1. **Inspect / Hand (Default):** Click shrimp to see nickname/mood/species and equip or swap **Shrimp Hats** from your wardrobe; click Pearls/Molts to collect; gently tap glass to make thriving shrimp hop.
   2. **Algae Scraper:** Cursor becomes a tiny pixel squeegee; click-and-drag across the jar glass to scrub algae cells off in real time.
   3. **Water Pitcher:** Click the jar to pour a refreshing stream of pixel water bubbles, boosting `waterClarity`.
   4. **Food Pinch:** Click near the water surface to drop 3–4 sinking pellets, boosting `foodLevel` (with a gentle visual warning if already full so players avoid overfeeding).

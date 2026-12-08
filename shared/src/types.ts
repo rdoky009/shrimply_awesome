@@ -6,6 +6,7 @@ export type ShrimpTier = 'starter' | 'common' | 'uncommon' | 'rare' | 'whimsical
 export type DecorCategory = 'plants' | 'hardscape' | 'whimsical';
 export type DecorLayer = 'background' | 'midground' | 'surface';
 export type HatStyle = 'top_hat' | 'sun_hat' | 'beret' | 'crown' | 'wizard' | 'beanie' | 'leaf_cap';
+export type ShopPurchaseKind = 'shrimp' | 'decor' | 'jar' | 'hat';
 
 export interface ShrimpSpeciesDef {
   speciesId: string;
@@ -138,6 +139,10 @@ export interface TankState {
   lastSimulatedAt: string;
   /** Set of discovered speciesIds (persisted in journal). */
   discoveredSpecies: string[];
+  /** First discovery ISO-8601 UTC timestamp per speciesId. */
+  discoveredAt: Record<string, string>;
+  /** Unplaced owned decor items in the player's inventory (decorId -> available quantity). */
+  ownedDecor: Record<string, number>;
   /** Unassigned hats in the player's wardrobe (hatId -> available quantity). */
   ownedHats: Record<string, number>;
 }
@@ -162,4 +167,12 @@ export type TankAction =
   | { type: 'REFRESH_WATER'; amount?: number }
   | { type: 'SCRAPE_ALGAE'; amount: number }
   | { type: 'COLLECT_PEARL'; collectibleId: string }
-  | { type: 'EQUIP_HAT'; shrimpId: string; hatId: string | null };
+  | { type: 'EQUIP_HAT'; shrimpId: string; hatId: string | null }
+  | { type: 'PLACE_DECOR'; decorId: string; x: number; y: number; placedDecorId?: string }
+  | { type: 'MOVE_DECOR'; placedDecorId: string; x: number; y: number }
+  | { type: 'FLIP_DECOR'; placedDecorId: string }
+  | { type: 'REMOVE_DECOR'; placedDecorId: string };
+
+export type ShopPurchaseResult =
+  | { ok: true; state: TankState; events: SimulationEvent[] }
+  | { ok: false; error: string };

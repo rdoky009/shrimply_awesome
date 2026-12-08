@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { createStarterTank } from '@shrimply/shared';
+import { SIM_CONFIG, createStarterTank } from '@shrimply/shared';
 import { getPool } from '../db/pool.js';
 import {
   clearSessionCookie,
@@ -43,9 +43,9 @@ authRouter.post('/register', async (req, res) => {
       pearls: number;
     }>(
       `INSERT INTO users (email, username, password_hash, pearls)
-       VALUES ($1, $2, $3, 20)
+       VALUES ($1, $2, $3, $4)
        RETURNING id, email, username, pearls`,
-      [normalizedEmail, normalizedUsername, passwordHash],
+      [normalizedEmail, normalizedUsername, passwordHash, SIM_CONFIG.STARTING_PEARLS],
     );
     const user = userRes.rows[0]!;
 
@@ -106,6 +106,21 @@ authRouter.post('/register', async (req, res) => {
          ON CONFLICT DO NOTHING`,
         [user.id, speciesId],
       );
+    }
+
+    const starterInventory = {
+      ...starter.ownedDecor,
+      ...starter.ownedHats,
+    };
+    for (const [itemId, quantity] of Object.entries(starterInventory)) {
+      if (quantity > 0) {
+        await client.query(
+          `INSERT INTO user_inventory (user_id, item_id, quantity)
+           VALUES ($1, $2, $3)
+           ON CONFLICT (user_id, item_id) DO UPDATE SET quantity = EXCLUDED.quantity`,
+          [user.id, itemId, quantity],
+        );
+      }
     }
 
     await client.query('COMMIT');

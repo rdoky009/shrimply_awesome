@@ -5,6 +5,7 @@ import {
   JAR_BY_ID,
   JAR_CATALOG,
   SHRIMP_CATALOG,
+  type ShopPurchaseKind,
   type TankState,
 } from '@shrimply/shared';
 
@@ -13,7 +14,7 @@ export type ShopTab = 'shrimp' | 'decor' | 'hats' | 'jars';
 interface ShopModalProps {
   tank: TankState;
   initialTab?: ShopTab;
-  onBuy: (kind: 'shrimp' | 'decor' | 'jar' | 'hat', itemId: string) => Promise<void>;
+  onBuy: (kind: ShopPurchaseKind, itemId: string) => Promise<void>;
   onClose: () => void;
 }
 
@@ -26,7 +27,7 @@ export function ShopModal({ tank, initialTab = 'shrimp', onBuy, onClose }: ShopM
   const currentTier = currentJar?.tier ?? 1;
   const maxShrimp = currentJar?.maxShrimp ?? 6;
 
-  const handlePurchase = async (kind: 'shrimp' | 'decor' | 'jar' | 'hat', itemId: string) => {
+  const handlePurchase = async (kind: ShopPurchaseKind, itemId: string) => {
     setError(null);
     setBusyId(itemId);
     try {
@@ -129,6 +130,9 @@ export function ShopModal({ tank, initialTab = 'shrimp', onBuy, onClose }: ShopM
 
           {tab === 'decor' &&
             DECOR_CATALOG.map((d) => {
+              const inInventory = tank.ownedDecor[d.decorId] ?? 0;
+              const placedCount = tank.placedDecor.filter((p) => p.decorId === d.decorId).length;
+              const totalOwned = inInventory + placedCount;
               const disabled = tank.pearls < d.shopPrice || busyId === d.decorId;
               return (
                 <div key={d.decorId} className="catalog-card">
@@ -138,6 +142,7 @@ export function ShopModal({ tank, initialTab = 'shrimp', onBuy, onClose }: ShopM
                       style={{ backgroundColor: d.placeholderColor }}
                     />
                     <strong>{d.displayName}</strong>
+                    {totalOwned > 0 && <span className="badge">Owned: {totalOwned}</span>}
                   </div>
                   <p className="catalog-desc">
                     {d.description} (+{d.comfortBonus} comfort

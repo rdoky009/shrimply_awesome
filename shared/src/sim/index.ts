@@ -10,5 +10,6 @@ export {
   getEligibleWhimsicalSpecies,
   simulateElapsedTime,
   applyPlayerAction,
+  applyShopPurchase,
   createStarterTank,
 } from './engine.js';

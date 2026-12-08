@@ -1,9 +1,10 @@
 import type pg from 'pg';
 import {
   DECOR_BY_ID,
+  DECOR_CATALOG,
   HAT_BY_ID,
   HAT_CATALOG,
-  JAR_BY_ID,
+  SHRIMP_BY_ID,
   applyPlayerAction,
   computeComfortScore,
   computeTankWellness,
@@ -17,13 +18,6 @@ import {
   type TankState,
 } from '@shrimply/shared';
 import { getPool } from '../db/pool.js';
-
-export type ServerTankActionPayload =
-  | TankAction
-  | { type: 'PLACE_DECOR'; decorId: string; x: number; y: number }
-  | { type: 'MOVE_DECOR'; placedDecorId: string; x: number; y: number }
-  | { type: 'FLIP_DECOR'; placedDecorId: string }
-  | { type: 'REMOVE_DECOR'; placedDecorId: string };
 
 interface TankRow {
   id: string;
@@ -72,7 +66,7 @@ interface CollectibleRow {
   created_at: Date;
 }
 
-async function loadTankState(
+export async function loadTankState(
   client: pg.PoolClient,
   userId: string,
   tankId?: string,
@@ -98,8 +92,8 @@ async function loadTankState(
       `SELECT * FROM tank_collectibles WHERE tank_id = $1 ORDER BY created_at ASC`,
       [row.id],
     ),
-    client.query<{ species_id: string }>(
-      `SELECT species_id FROM journal_entries WHERE user_id = $1`,
+    client.query<{ species_id: string; discovered_at: Date }>(
+      `SELECT species_id, discovered_at FROM journal_entries WHERE user_id = $1`,
       [userId],
     ),
     client.query<{ item_id: string; quantity: number }>(
@@ -108,11 +102,22 @@ async function loadTankState(
     ),
   ]);
 
+  const ownedDecor: Record<string, number> = {};
   const ownedHats: Record<string, number> = {};
   for (const inv of invRes.rows) {
-    if (HAT_BY_ID[inv.item_id] && inv.quantity > 0) {
+    if (inv.quantity <= 0) continue;
+    if (DECOR_BY_ID[inv.item_id]) {
+      ownedDecor[inv.item_id] = inv.quantity;
+    } else if (HAT_BY_ID[inv.item_id]) {
       ownedHats[inv.item_id] = inv.quantity;
     }
+  }
+
+  const discoveredSpecies: string[] = [];
+  const discoveredAt: Record<string, string> = {};
+  for (const j of journalRes.rows) {
+    discoveredSpecies.push(j.species_id);
+    discoveredAt[j.species_id] = j.discovered_at.toISOString();
   }
 
   const placedDecor: PlacedDecor[] = decorRes.rows.map((d) => ({
@@ -140,7 +145,7 @@ async function loadTankState(
     name: s.nickname ?? undefined,
     lifeStage: s.life_stage,
     ageSeconds: s.age_seconds,
-    mood: tankMood,
+    mood: getMoodFromWellness(tankWellness, SHRIMP_BY_ID[s.species_id]?.sulkingResilience ?? 0),
     isBerried: s.is_berried,
     berriedRemainingSeconds: s.berried_remaining_seconds,
     x: s.x,
@@ -175,12 +180,47 @@ async function loadTankState(
     breedingAccumulatorSeconds: row.breeding_accumulator_seconds,
     lastWaterRefreshAt: row.last_water_refresh_at ? row.last_water_refresh_at.toISOString() : null,
     lastSimulatedAt: row.last_simulated_at.toISOString(),
-    discoveredSpecies: journalRes.rows.map((j) => j.species_id),
+    discoveredSpecies,
+    discoveredAt,
+    ownedDecor,
     ownedHats,
   };
 }
 
-async function persistTankState(
+async function syncUserInventory(
+  client: pg.PoolClient,
+  userId: string,
+  ownedDecor: Record<string, number>,
+  ownedHats: Record<string, number>,
+): Promise<void> {
+  const knownItemIds = [
+    ...DECOR_CATALOG.map((d) => d.decorId),
+    ...HAT_CATALOG.map((h) => h.hatId),
+  ];
+  await client.query(
+    `DELETE FROM user_inventory WHERE user_id = $1 AND item_id = ANY($2::text[])`,
+    [userId, knownItemIds],
+  );
+
+  for (const [decorId, quantity] of Object.entries(ownedDecor)) {
+    if (DECOR_BY_ID[decorId] && quantity > 0) {
+      await client.query(
+        `INSERT INTO user_inventory (user_id, item_id, quantity) VALUES ($1, $2, $3)`,
+        [userId, decorId, quantity],
+      );
+    }
+  }
+  for (const [hatId, quantity] of Object.entries(ownedHats)) {
+    if (HAT_BY_ID[hatId] && quantity > 0) {
+      await client.query(
+        `INSERT INTO user_inventory (user_id, item_id, quantity) VALUES ($1, $2, $3)`,
+        [userId, hatId, quantity],
+      );
+    }
+  }
+}
+
+export async function persistTankState(
   client: pg.PoolClient,
   userId: string,
   state: TankState,
@@ -195,8 +235,9 @@ async function persistTankState(
          molt_accumulator_seconds = $6,
          breeding_accumulator_seconds = $7,
          last_water_refresh_at = $8,
-         last_simulated_at = $9
-     WHERE id = $10`,
+         last_simulated_at = $9,
+         jar_tier_id = $10
+     WHERE id = $11`,
     [
       state.stats.waterClarity,
       state.stats.foodLevel,
@@ -207,6 +248,7 @@ async function persistTankState(
       state.breedingAccumulatorSeconds,
       state.lastWaterRefreshAt,
       state.lastSimulatedAt,
+      state.jarId,
       state.id,
     ],
   );
@@ -268,6 +310,40 @@ async function persistTankState(
     }
   }
 
+  // Sync placed_decor preserving existing UUIDs
+  const existingDecorRes = await client.query<{ id: string }>(
+    `SELECT id FROM placed_decor WHERE tank_id = $1`,
+    [state.id],
+  );
+  const existingDecorIds = new Set(existingDecorRes.rows.map((r) => r.id));
+  const keptDecorIds = new Set(state.placedDecor.map((d) => d.id));
+
+  for (const oldId of existingDecorIds) {
+    if (!keptDecorIds.has(oldId)) {
+      await client.query(`DELETE FROM placed_decor WHERE id = $1 AND tank_id = $2`, [
+        oldId,
+        state.id,
+      ]);
+    }
+  }
+
+  for (const d of state.placedDecor) {
+    if (existingDecorIds.has(d.id)) {
+      await client.query(
+        `UPDATE placed_decor SET x = $1, y = $2, layer = $3, flipped = $4 WHERE id = $5`,
+        [Math.round(d.x), Math.round(d.y), d.layer, d.flipped, d.id],
+      );
+    } else {
+      const inserted = await client.query<{ id: string }>(
+        `INSERT INTO placed_decor (tank_id, item_id, x, y, layer, flipped)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING id`,
+        [state.id, d.decorId, Math.round(d.x), Math.round(d.y), d.layer, d.flipped],
+      );
+      d.id = inserted.rows[0]!.id;
+    }
+  }
+
   // Sync collectibles cleanly
   await client.query(`DELETE FROM tank_collectibles WHERE tank_id = $1`, [state.id]);
   for (const c of state.collectibles) {
@@ -280,31 +356,18 @@ async function persistTankState(
     c.id = inserted.rows[0]!.id;
   }
 
-  // Sync discovered species into journal
+  // Sync discovered species into journal with timestamp
   for (const speciesId of state.discoveredSpecies) {
     await client.query(
-      `INSERT INTO journal_entries (user_id, species_id)
-       VALUES ($1, $2)
+      `INSERT INTO journal_entries (user_id, species_id, discovered_at)
+       VALUES ($1, $2, COALESCE($3::timestamptz, now()))
        ON CONFLICT DO NOTHING`,
-      [userId, speciesId],
+      [userId, speciesId, state.discoveredAt[speciesId] ?? null],
     );
   }
 
-  // Sync unassigned hat inventory
-  const hatIds = HAT_CATALOG.map((h) => h.hatId);
-  await client.query(
-    `DELETE FROM user_inventory WHERE user_id = $1 AND item_id = ANY($2::text[])`,
-    [userId, hatIds],
-  );
-  for (const [hatId, quantity] of Object.entries(state.ownedHats)) {
-    if (HAT_BY_ID[hatId] && quantity > 0) {
-      await client.query(
-        `INSERT INTO user_inventory (user_id, item_id, quantity)
-         VALUES ($1, $2, $3)`,
-        [userId, hatId, quantity],
-      );
-    }
-  }
+  // Sync unplaced decor & unassigned hat inventory
+  await syncUserInventory(client, userId, state.ownedDecor, state.ownedHats);
 }
 
 export async function getActiveTankWithCatchUp(userId: string): Promise<{
@@ -342,7 +405,7 @@ export async function getActiveTankWithCatchUp(userId: string): Promise<{
 export async function performTankAction(
   userId: string,
   tankId: string,
-  payload: ServerTankActionPayload,
+  payload: TankAction,
 ): Promise<{ tank: TankState; events: SimulationEvent[] } | null> {
   const client = await getPool().connect();
   try {
@@ -355,76 +418,9 @@ export async function performTankAction(
 
     const nowIso = new Date().toISOString();
     const caughtUp = simulateElapsedTime(loaded, nowIso);
-    let nextState = caughtUp.state;
-    const events: SimulationEvent[] = [...caughtUp.events];
-
-    if (
-      payload.type === 'FEED' ||
-      payload.type === 'REFRESH_WATER' ||
-      payload.type === 'SCRAPE_ALGAE' ||
-      payload.type === 'COLLECT_PEARL' ||
-      payload.type === 'EQUIP_HAT'
-    ) {
-      const actionRes = applyPlayerAction(nextState, payload, nowIso);
-      nextState = actionRes.state;
-      events.push(...actionRes.events);
-    } else if (payload.type === 'PLACE_DECOR') {
-      const def = DECOR_BY_ID[payload.decorId];
-      const jar = JAR_BY_ID[nextState.jarId];
-      if (def && jar && nextState.placedDecor.length < jar.maxDecorSlots) {
-        const inserted = await client.query<{ id: string }>(
-          `INSERT INTO placed_decor (tank_id, item_id, x, y, layer, flipped)
-           VALUES ($1, $2, $3, $4, $5, false)
-           RETURNING id`,
-          [nextState.id, def.decorId, Math.round(payload.x), Math.round(payload.y), def.layer],
-        );
-        nextState.placedDecor.push({
-          id: inserted.rows[0]!.id,
-          decorId: def.decorId,
-          x: Math.round(payload.x),
-          y: Math.round(payload.y),
-          layer: def.layer,
-          flipped: false,
-        });
-        nextState.stats.comfortScore = computeComfortScore(
-          nextState.placedDecor,
-          nextState.shrimp.length,
-          nextState.jarId,
-        );
-      }
-    } else if (payload.type === 'MOVE_DECOR') {
-      await client.query(
-        `UPDATE placed_decor SET x = $1, y = $2 WHERE id = $3 AND tank_id = $4`,
-        [Math.round(payload.x), Math.round(payload.y), payload.placedDecorId, nextState.id],
-      );
-      nextState.placedDecor = nextState.placedDecor.map((d) =>
-        d.id === payload.placedDecorId
-          ? { ...d, x: Math.round(payload.x), y: Math.round(payload.y) }
-          : d,
-      );
-    } else if (payload.type === 'FLIP_DECOR') {
-      await client.query(
-        `UPDATE placed_decor SET flipped = NOT flipped WHERE id = $1 AND tank_id = $2`,
-        [payload.placedDecorId, nextState.id],
-      );
-      nextState.placedDecor = nextState.placedDecor.map((d) =>
-        d.id === payload.placedDecorId ? { ...d, flipped: !d.flipped } : d,
-      );
-    } else if (payload.type === 'REMOVE_DECOR') {
-      await client.query(`DELETE FROM placed_decor WHERE id = $1 AND tank_id = $2`, [
-        payload.placedDecorId,
-        nextState.id,
-      ]);
-      nextState.placedDecor = nextState.placedDecor.filter((d) => d.id !== payload.placedDecorId);
-      nextState.stats.comfortScore = computeComfortScore(
-        nextState.placedDecor,
-        nextState.shrimp.length,
-        nextState.jarId,
-      );
-    }
-
-    nextState.tankWellness = computeTankWellness(nextState.stats);
-    nextState.tankMood = getMoodFromWellness(nextState.tankWellness);
+    const actionRes = applyPlayerAction(caughtUp.state, payload, nowIso);
+    const nextState = actionRes.state;
+    const events: SimulationEvent[] = [...caughtUp.events, ...actionRes.events];
 
     await persistTankState(client, userId, nextState);
     await client.query('COMMIT');

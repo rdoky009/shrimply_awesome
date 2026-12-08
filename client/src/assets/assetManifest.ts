@@ -50,7 +50,7 @@ function buildManifest(): Record<string, AssetSpec> {
     let shape: PlaceholderShape = 'rect';
     if (decor.decorId === 'marimo_moss_ball') {
       shape = 'circle';
-    } else if (decor.decorId === 'mini_torii_gate') {
+    } else if (decor.decorId === 'mini_torii') {
       shape = 'arch';
     } else if (decor.category === 'plants') {
       shape = 'plant';

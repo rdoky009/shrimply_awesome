@@ -1,4 +1,9 @@
-import type { SimulationEvent, TankAction, TankState } from '@shrimply/shared';
+import type {
+  ShopPurchaseKind,
+  SimulationEvent,
+  TankAction,
+  TankState,
+} from '@shrimply/shared';
 
 const API_BASE =
   (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:3001';
@@ -9,13 +14,6 @@ export interface AuthUser {
   username: string;
   pearls: number;
 }
-
-export type ClientTankAction =
-  | TankAction
-  | { type: 'PLACE_DECOR'; decorId: string; x: number; y: number }
-  | { type: 'MOVE_DECOR'; placedDecorId: string; x: number; y: number }
-  | { type: 'FLIP_DECOR'; placedDecorId: string }
-  | { type: 'REMOVE_DECOR'; placedDecorId: string };
 
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -73,7 +71,7 @@ export async function getActiveTank(): Promise<{
 
 export async function postTankAction(
   tankId: string,
-  action: ClientTankAction,
+  action: TankAction,
 ): Promise<{ tank: TankState; events: SimulationEvent[] }> {
   return apiRequest(`/api/tanks/${encodeURIComponent(tankId)}/actions`, {
     method: 'POST',
@@ -82,9 +80,9 @@ export async function postTankAction(
 }
 
 export async function buyShopItem(params: {
-  kind: 'shrimp' | 'decor' | 'jar' | 'hat';
+  kind: ShopPurchaseKind;
   itemId: string;
-}): Promise<{ ok: boolean; tank: TankState | null }> {
+}): Promise<{ ok: boolean; tank: TankState | null; events?: SimulationEvent[] }> {
   return apiRequest('/api/shop/buy', {
     method: 'POST',
     body: JSON.stringify(params),

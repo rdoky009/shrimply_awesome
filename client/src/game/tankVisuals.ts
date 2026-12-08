@@ -1,4 +1,4 @@
-import { DECOR_BY_ID, type ShrimpEntity, type TankState } from '@shrimply/shared';
+import { DECOR_BY_ID, HAT_BY_ID, type ShrimpEntity, type TankState } from '@shrimply/shared';
 
 export const VIRTUAL_WIDTH = 320;
 export const VIRTUAL_HEIGHT = 200;
@@ -254,6 +254,24 @@ export function tapGlass(world: TankVisualWorld, tank: TankState): void {
       }
     }
   }
+}
+
+export function hitTestShrimp(
+  tank: TankState,
+  world: TankVisualWorld,
+  vx: number,
+  vy: number,
+): ShrimpEntity | null {
+  for (const s of tank.shrimp) {
+    const vis = world.shrimp.get(s.id);
+    if (!vis) continue;
+    const hatH = s.hatId ? (HAT_BY_ID[s.hatId]?.height ?? 0) : 0;
+    const sy = vis.y + vis.hopOffset;
+    if (vx >= vis.x - 3 && vx <= vis.x + 14 && vy >= sy - 3 - hatH && vy <= sy + 10) {
+      return s;
+    }
+  }
+  return null;
 }
 
 /**

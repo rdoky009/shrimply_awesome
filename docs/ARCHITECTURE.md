@@ -22,10 +22,11 @@ shrimply_awesome/
 │   ├── DESIGN.md
 │   └── ROADMAP.md
 ├── package.json              # npm/pnpm workspaces root
+├── docker-compose.yml        # Local PostgreSQL 16 service for development
 ├── shared/                   # Pure TS (no DOM, no Express)
 │   └── src/
 │       ├── types/            # Tank, Shrimp, Decor, Action, API DTOs
-│       ├── catalog/          # shrimp.ts, decor.ts, jars.ts
+│       ├── catalog/          # shrimp.ts, decor.ts, hats.ts, jars.ts
 │       └── sim/              # catchup.ts, wellness.ts, breeding.ts, constants.ts
 ├── server/                   # Node + Express + Postgres
 │   ├── migrations/           # Versioned SQL migrations
@@ -61,9 +62,12 @@ Because the tank evolves 24/7 in real time across devices:
    - Client runs `requestAnimationFrame` at 60fps for smooth pixel-art shrimp movement, bobbing plants, sinking food pellets, and shimmer particles.
    - Client runs a lightweight 1Hz local tick using the same `shared/sim` math so stat meters and algae update smoothly without polling.
 3. **On Player Care Action (`POST /api/tanks/:tankId/actions`):**
-   - Player performs an action (`REFRESH_WATER`, `FEED`, `SCRAPE_ALGAE`, `COLLECT_PEARL`, `PLACE_DECOR`, `MOVE_DECOR`, `REMOVE_DECOR`, `UPGRADE_JAR`).
+   - Player performs an action (`REFRESH_WATER`, `FEED`, `SCRAPE_ALGAE`, `COLLECT_PEARL`, `PLACE_DECOR`, `MOVE_DECOR`, `FLIP_DECOR`, `REMOVE_DECOR`, `EQUIP_HAT`).
    - Client applies an optimistic visual effect (e.g., food pellets drop, algae wipes away immediately) and sends the action to Express.
    - Server runs catch-up to `now`, validates and applies the action in a Postgres transaction, updates `last_simulated_at`, and returns the updated canonical snapshot.
+
+### Local PostgreSQL Setup
+- For local development, `docker-compose.yml` provisions a `postgres:16-alpine` instance (`shrimply_awesome` database on port `5432`) via `docker compose up -d` before running `npm run migrate`.
 
 ---
 
@@ -106,6 +110,7 @@ CREATE TABLE shrimp (
   life_stage      TEXT NOT NULL DEFAULT 'adult', -- 'shrimplet' | 'adult'
   is_berried      BOOLEAN NOT NULL DEFAULT FALSE,
   berried_until   TIMESTAMPTZ,
+  hat_id          TEXT,                       -- optional equipped hat from shared/catalog/hats.ts
   born_at         TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -120,7 +125,7 @@ CREATE TABLE placed_decor (
   flipped         BOOLEAN NOT NULL DEFAULT FALSE
 );
 
--- Unplaced Owned Decor Inventory
+-- Unplaced Owned Decor & Unassigned Hat Wardrobe Inventory
 CREATE TABLE user_inventory (
   user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   item_id         TEXT NOT NULL,
@@ -159,9 +164,9 @@ CREATE TABLE journal_entries (
 | `POST /api/auth/logout` | Clear session cookie. |
 | `GET /api/auth/me` | Return current user profile & Pearl balance. |
 | `GET /api/tanks/active` | Catch up and return the user's active tank snapshot. |
-| `POST /api/tanks/:tankId/actions` | Apply a caretaking or decor action (`FEED`, `REFRESH_WATER`, `SCRAPE_ALGAE`, `COLLECT_PEARL`, `PLACE_DECOR`, `MOVE_DECOR`, `REMOVE_DECOR`, `UPGRADE_JAR`). |
+| `POST /api/tanks/:tankId/actions` | Apply a caretaking, decor, or hat action (`FEED`, `REFRESH_WATER`, `SCRAPE_ALGAE`, `COLLECT_PEARL`, `PLACE_DECOR`, `MOVE_DECOR`, `FLIP_DECOR`, `REMOVE_DECOR`, `EQUIP_HAT`). |
 | `GET /api/shop` | Return catalog items, jar upgrades, and user unlock status. |
-| `POST /api/shop/buy` | Purchase shrimp or decor item with Pearls. |
+| `POST /api/shop/buy` | Purchase shrimp, decor, hats, or jar upgrades with Pearls. |
 | `GET /api/journal` | Return discovered species and hints for undiscovered whimsical morphs. |
 
 *(Post-MVP adds `GET /api/tanks` for multi-tank switching and `GET /api/visit/:shareSlug` for friend tank visits.)*

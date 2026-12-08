@@ -1,6 +1,8 @@
 import { getDecorItem, getHatItem, getJarTier, getShrimpSpecies } from '../catalog/index.js';
 import type {
   PlacedDecor,
+  ShopPurchaseKind,
+  ShopPurchaseResult,
   ShrimpEntity,
   ShrimpMood,
   SimulationEvent,
@@ -182,6 +184,8 @@ function cloneState(state: TankState): TankState {
     placedDecor: state.placedDecor.map((d) => ({ ...d })),
     collectibles: state.collectibles.map((c) => ({ ...c })),
     discoveredSpecies: [...state.discoveredSpecies],
+    discoveredAt: { ...(state.discoveredAt ?? {}) },
+    ownedDecor: { ...(state.ownedDecor ?? {}) },
     ownedHats: { ...(state.ownedHats ?? {}) },
   };
 }
@@ -189,10 +193,12 @@ function cloneState(state: TankState): TankState {
 function recordDiscovery(
   state: TankState,
   speciesId: string,
+  nowIso: string,
   events: SimulationEvent[],
 ): void {
   if (state.discoveredSpecies.includes(speciesId)) return;
   state.discoveredSpecies.push(speciesId);
+  state.discoveredAt[speciesId] = nowIso;
   const def = getShrimpSpecies(speciesId);
   const bonusPearls = def?.discoveryBonusPearls ?? 10;
   state.pearls += bonusPearls;
@@ -330,7 +336,7 @@ function advanceSingleStep(
               speciesId: hatchSpeciesId,
               isWhimsical,
             });
-            recordDiscovery(state, hatchSpeciesId, events);
+            recordDiscovery(state, hatchSpeciesId, stepTimestampIso, events);
           }
         }
       }
@@ -555,10 +561,153 @@ export function applyPlayerAction(
       targetShrimp.hatId = nextHatId;
       break;
     }
+    case 'PLACE_DECOR': {
+      const def = getDecorItem(action.decorId);
+      const jar = getJarTier(state.jarId);
+      if (!def || !jar || state.placedDecor.length >= jar.maxDecorSlots) break;
+
+      const available = state.ownedDecor[action.decorId] ?? 0;
+      if (available <= 0) break;
+
+      if (available <= 1) {
+        delete state.ownedDecor[action.decorId];
+      } else {
+        state.ownedDecor[action.decorId] = available - 1;
+      }
+
+      const id =
+        action.placedDecorId ??
+        `decor_${state.id}_${state.placedDecor.length + 1}_${Date.parse(nowIso) || 0}`;
+      state.placedDecor.push({
+        id,
+        decorId: def.decorId,
+        x: Math.round(action.x),
+        y: Math.round(action.y),
+        layer: def.layer,
+        flipped: false,
+      });
+      break;
+    }
+    case 'MOVE_DECOR': {
+      const target = state.placedDecor.find((d) => d.id === action.placedDecorId);
+      if (target) {
+        target.x = Math.round(action.x);
+        target.y = Math.round(action.y);
+      }
+      break;
+    }
+    case 'FLIP_DECOR': {
+      const target = state.placedDecor.find((d) => d.id === action.placedDecorId);
+      if (target) {
+        target.flipped = !target.flipped;
+      }
+      break;
+    }
+    case 'REMOVE_DECOR': {
+      const idx = state.placedDecor.findIndex((d) => d.id === action.placedDecorId);
+      if (idx !== -1) {
+        const [removed] = state.placedDecor.splice(idx, 1);
+        if (removed && getDecorItem(removed.decorId)) {
+          state.ownedDecor[removed.decorId] = (state.ownedDecor[removed.decorId] ?? 0) + 1;
+        }
+      }
+      break;
+    }
   }
 
   refreshDerivedTankState(state, events);
   return { state, events };
+}
+
+/**
+ * Pure, deterministic shop purchase validator & state transition shared by server and offline client.
+ */
+export function applyShopPurchase(
+  inputState: TankState,
+  purchase: { kind: ShopPurchaseKind; itemId: string },
+  nowIso: string,
+): ShopPurchaseResult {
+  const state = cloneState(inputState);
+  const events: SimulationEvent[] = [];
+  const currentJar = getJarTier(state.jarId);
+  const currentTier = currentJar?.tier ?? 1;
+
+  switch (purchase.kind) {
+    case 'shrimp': {
+      const species = getShrimpSpecies(purchase.itemId);
+      if (!species || species.shopPrice === null) {
+        return { ok: false, error: 'This shrimp species cannot be purchased directly' };
+      }
+      if (currentTier < species.requiredJarTier) {
+        return { ok: false, error: `Requires Jar Tier ${species.requiredJarTier}` };
+      }
+      if (state.pearls < species.shopPrice) {
+        return { ok: false, error: 'Not enough Pearls' };
+      }
+      if (currentJar && state.shrimp.length >= currentJar.maxShrimp) {
+        return { ok: false, error: 'Your jar is at full shrimp capacity — upgrade your jar!' };
+      }
+
+      state.pearls -= species.shopPrice;
+      const newShrimp: ShrimpEntity = {
+        id: `shrimp_${state.id}_${state.shrimp.length + 1}_${Date.parse(nowIso) || 0}`,
+        speciesId: species.speciesId,
+        lifeStage: 'adult',
+        ageSeconds: SIM_CONFIG.SHRIMPLET_MATURITY_SECONDS,
+        mood: state.tankMood,
+        isBerried: false,
+        berriedRemainingSeconds: 0,
+        x: 150,
+        y: 125,
+        facing: 'right',
+        hatId: null,
+      };
+      state.shrimp.push(newShrimp);
+      recordDiscovery(state, species.speciesId, nowIso, events);
+      refreshDerivedTankState(state, events);
+      return { ok: true, state, events };
+    }
+    case 'decor': {
+      const decor = getDecorItem(purchase.itemId);
+      if (!decor) {
+        return { ok: false, error: 'Unknown decor item' };
+      }
+      if (state.pearls < decor.shopPrice) {
+        return { ok: false, error: 'Not enough Pearls' };
+      }
+      state.pearls -= decor.shopPrice;
+      state.ownedDecor[decor.decorId] = (state.ownedDecor[decor.decorId] ?? 0) + 1;
+      return { ok: true, state, events };
+    }
+    case 'hat': {
+      const hat = getHatItem(purchase.itemId);
+      if (!hat) {
+        return { ok: false, error: 'Unknown hat item' };
+      }
+      if (state.pearls < hat.shopPrice) {
+        return { ok: false, error: 'Not enough Pearls' };
+      }
+      state.pearls -= hat.shopPrice;
+      state.ownedHats[hat.hatId] = (state.ownedHats[hat.hatId] ?? 0) + 1;
+      return { ok: true, state, events };
+    }
+    case 'jar': {
+      const targetJar = getJarTier(purchase.itemId);
+      if (!targetJar) {
+        return { ok: false, error: 'Unknown jar tier' };
+      }
+      if (targetJar.tier <= currentTier) {
+        return { ok: false, error: 'You already own this jar tier or higher' };
+      }
+      if (state.pearls < targetJar.unlockCost) {
+        return { ok: false, error: 'Not enough Pearls' };
+      }
+      state.pearls -= targetJar.unlockCost;
+      state.jarId = targetJar.jarId;
+      refreshDerivedTankState(state, events);
+      return { ok: true, state, events };
+    }
+  }
 }
 
 export function createStarterTank(params: {
@@ -647,7 +796,7 @@ export function createStarterTank(params: {
     shrimp: starterShrimp,
     placedDecor: starterDecor,
     collectibles: [],
-    pearls: 20,
+    pearls: SIM_CONFIG.STARTING_PEARLS,
     hadThickAlgae: false,
     wasSulking: false,
     moltAccumulatorSeconds: 0,
@@ -655,6 +804,8 @@ export function createStarterTank(params: {
     lastWaterRefreshAt: null,
     lastSimulatedAt: nowIso,
     discoveredSpecies: ['red_cherry'],
+    discoveredAt: { red_cherry: nowIso },
+    ownedDecor: { java_moss_clump: 1 },
     ownedHats: {},
   };
 }

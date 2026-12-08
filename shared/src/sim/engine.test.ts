@@ -6,6 +6,7 @@ import {
   SHRIMP_CATALOG,
   SIM_CONFIG,
   applyPlayerAction,
+  applyShopPurchase,
   computeAlgaeHealth,
   computeComfortScore,
   computeFoodSatisfaction,
@@ -230,5 +231,114 @@ describe('pure simulation engine', () => {
       BASE_TIME,
     ).state;
     expect(invalid.shrimp[0]!.hatId).toBeNull();
+  });
+
+  it('initializes starter tank with 50 pearls, owned decor, and red_cherry discovery timestamp', () => {
+    const starter = createStarterTank({ id: 'tank-init', nowIso: BASE_TIME });
+    expect(starter.pearls).toBe(50);
+    expect(starter.ownedDecor).toEqual({ java_moss_clump: 1 });
+    expect(starter.discoveredAt.red_cherry).toBe(BASE_TIME);
+  });
+
+  it('enforces ownedDecor inventory on PLACE_DECOR, MOVE_DECOR, FLIP_DECOR, and REMOVE_DECOR', () => {
+    const starter = createStarterTank({ id: 'tank-decor', nowIso: BASE_TIME });
+    const baseComfort = starter.stats.comfortScore;
+
+    // Cannot place unowned decor
+    const unowned = applyPlayerAction(
+      starter,
+      { type: 'PLACE_DECOR', decorId: 'mini_torii', x: 100, y: 120 },
+      BASE_TIME,
+    ).state;
+    expect(unowned.placedDecor).toHaveLength(starter.placedDecor.length);
+
+    // Place owned java_moss_clump
+    const placed = applyPlayerAction(
+      starter,
+      { type: 'PLACE_DECOR', decorId: 'java_moss_clump', x: 110, y: 130, placedDecorId: 'd_new' },
+      BASE_TIME,
+    ).state;
+    expect(placed.ownedDecor.java_moss_clump).toBeUndefined();
+    expect(placed.placedDecor.some((d) => d.id === 'd_new')).toBe(true);
+    expect(placed.stats.comfortScore).toBeGreaterThan(baseComfort);
+
+    // Move & flip
+    const moved = applyPlayerAction(
+      placed,
+      { type: 'MOVE_DECOR', placedDecorId: 'd_new', x: 145, y: 128 },
+      BASE_TIME,
+    ).state;
+    const flipped = applyPlayerAction(
+      moved,
+      { type: 'FLIP_DECOR', placedDecorId: 'd_new' },
+      BASE_TIME,
+    ).state;
+    const item = flipped.placedDecor.find((d) => d.id === 'd_new')!;
+    expect(item.x).toBe(145);
+    expect(item.y).toBe(128);
+    expect(item.flipped).toBe(true);
+
+    // Stow back into inventory
+    const removed = applyPlayerAction(
+      flipped,
+      { type: 'REMOVE_DECOR', placedDecorId: 'd_new' },
+      BASE_TIME,
+    ).state;
+    expect(removed.placedDecor.some((d) => d.id === 'd_new')).toBe(false);
+    expect(removed.ownedDecor.java_moss_clump).toBe(1);
+    expect(removed.stats.comfortScore).toBe(baseComfort);
+  });
+
+  it('applies shop purchases cleanly and awards one-time shrimp discovery bonus', () => {
+    const starter = createStarterTank({ id: 'tank-shop', nowIso: BASE_TIME });
+    starter.pearls = 500;
+
+    // Shrimp purchase awards discovery bonus once and records discoveredAt
+    const buyYellow = applyShopPurchase(
+      starter,
+      { kind: 'shrimp', itemId: 'yellow_neon' },
+      BASE_TIME,
+    );
+    expect(buyYellow.ok).toBe(true);
+    if (!buyYellow.ok) return;
+    expect(buyYellow.events.some((e) => e.type === 'species_discovered')).toBe(true);
+    expect(buyYellow.state.discoveredAt.yellow_neon).toBe(BASE_TIME);
+    // Yellow Neon costs 35 and awards +15 discovery bonus
+    expect(buyYellow.state.pearls).toBe(500 - 35 + 15);
+
+    // Buying a second Yellow Neon does NOT award discovery bonus again
+    const buyYellow2 = applyShopPurchase(
+      buyYellow.state,
+      { kind: 'shrimp', itemId: 'yellow_neon' },
+      addSeconds(BASE_TIME, 10),
+    );
+    expect(buyYellow2.ok).toBe(true);
+    if (!buyYellow2.ok) return;
+    expect(buyYellow2.events.some((e) => e.type === 'species_discovered')).toBe(false);
+    expect(buyYellow2.state.pearls).toBe(buyYellow.state.pearls - 35);
+
+    // Enforces jar tier requirement
+    const buyCrystal = applyShopPurchase(
+      buyYellow2.state,
+      { kind: 'shrimp', itemId: 'crystal_red' },
+      BASE_TIME,
+    );
+    expect(buyCrystal.ok).toBe(false);
+
+    // Decor, hat, and jar purchases
+    const buyDecor = applyShopPurchase(buyYellow2.state, { kind: 'decor', itemId: 'mini_torii' }, BASE_TIME);
+    expect(buyDecor.ok).toBe(true);
+    if (!buyDecor.ok) return;
+    expect(buyDecor.state.ownedDecor.mini_torii).toBe(1);
+
+    const buyHat = applyShopPurchase(buyDecor.state, { kind: 'hat', itemId: 'hat_top_hat' }, BASE_TIME);
+    expect(buyHat.ok).toBe(true);
+    if (!buyHat.ok) return;
+    expect(buyHat.state.ownedHats.hat_top_hat).toBe(1);
+
+    const buyJar = applyShopPurchase(buyHat.state, { kind: 'jar', itemId: 'apothecary_jar' }, BASE_TIME);
+    expect(buyJar.ok).toBe(true);
+    if (!buyJar.ok) return;
+    expect(buyJar.state.jarId).toBe('apothecary_jar');
   });
 });

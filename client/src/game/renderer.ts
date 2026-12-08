@@ -14,11 +14,13 @@ import {
   ALGAE_CELL_SIZE,
   ALGAE_COLS,
   ALGAE_ROWS,
+  type FoodPellet,
   JAR_RECT,
-  type ShrimpActivity,
+  type ShrimpVisualState,
   type TankVisualWorld,
   VIRTUAL_HEIGHT,
   VIRTUAL_WIDTH,
+  hitTestShrimp,
 } from './tankVisuals';
 
 export type ActiveTool = 'inspect' | 'scraper' | 'pitcher' | 'food' | 'decorate';
@@ -70,35 +72,59 @@ function drawBackdrop(ctx: CanvasRenderingContext2D): void {
 
 function drawJarBack(ctx: CanvasRenderingContext2D, tank: TankState, time: number): void {
   const jarDef = JAR_BY_ID[tank.jarId];
-  const rimColor = jarDef?.placeholderColor ?? '#C7D3D4';
+  const jarAsset = spriteLoader.getAsset(jarDef?.assetKey ?? 'jar_mason_jar');
+  const rimColor = jarAsset.spec.placeholder.color;
 
-  // Cork / lid lip at top
-  ctx.fillStyle = '#B68D65';
-  ctx.fillRect(JAR_RECT.x + 28, JAR_RECT.y - 6, JAR_RECT.width - 56, 8);
-  ctx.fillStyle = '#9C734B';
-  ctx.fillRect(JAR_RECT.x + 28, JAR_RECT.y, JAR_RECT.width - 56, 2);
-
-  // Outer glass wall frame
-  ctx.fillStyle = rimColor;
-  ctx.fillRect(JAR_RECT.x, JAR_RECT.y + 4, JAR_RECT.width, JAR_RECT.height - 4);
-  ctx.fillRect(JAR_RECT.x + 12, JAR_RECT.y + 1, JAR_RECT.width - 24, 5);
-
-  // Air gap above water
-  ctx.fillStyle = '#F3F7F5';
-  ctx.fillRect(JAR_RECT.waterX, JAR_RECT.y + 8, JAR_RECT.waterWidth, JAR_RECT.waterY - (JAR_RECT.y + 8));
-
-  // Water body (shifts from crystal pale cyan to murky olive-amber as clarity drops)
   const clarity = Math.max(0, Math.min(100, tank.stats.waterClarity)) / 100;
   const r = Math.round(138 + (205 - 138) * clarity);
   const g = Math.round(134 + (235 - 134) * clarity);
   const b = Math.round(96 + (232 - 96) * clarity);
-  ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
-  ctx.fillRect(
-    JAR_RECT.waterX,
-    JAR_RECT.waterY,
-    JAR_RECT.waterWidth,
-    JAR_RECT.substrateY - JAR_RECT.waterY,
-  );
+
+  if (jarAsset.image) {
+    drawSpriteFrame(
+      ctx,
+      jarAsset.image,
+      jarAsset.spec.frames,
+      jarAsset.spec.frameDurationMs,
+      time,
+      JAR_RECT.x,
+      JAR_RECT.y,
+      JAR_RECT.width,
+      JAR_RECT.height,
+    );
+    // Water clarity overlay (semi-transparent so custom jar pixel art shows through)
+    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.55)`;
+    ctx.fillRect(
+      JAR_RECT.waterX,
+      JAR_RECT.waterY,
+      JAR_RECT.waterWidth,
+      JAR_RECT.substrateY - JAR_RECT.waterY,
+    );
+  } else {
+    // Cork / lid lip at top
+    ctx.fillStyle = '#B68D65';
+    ctx.fillRect(JAR_RECT.x + 28, JAR_RECT.y - 6, JAR_RECT.width - 56, 8);
+    ctx.fillStyle = '#9C734B';
+    ctx.fillRect(JAR_RECT.x + 28, JAR_RECT.y, JAR_RECT.width - 56, 2);
+
+    // Outer glass wall frame
+    ctx.fillStyle = rimColor;
+    ctx.fillRect(JAR_RECT.x, JAR_RECT.y + 4, JAR_RECT.width, JAR_RECT.height - 4);
+    ctx.fillRect(JAR_RECT.x + 12, JAR_RECT.y + 1, JAR_RECT.width - 24, 5);
+
+    // Air gap above water
+    ctx.fillStyle = '#F3F7F5';
+    ctx.fillRect(JAR_RECT.waterX, JAR_RECT.y + 8, JAR_RECT.waterWidth, JAR_RECT.waterY - (JAR_RECT.y + 8));
+
+    // Water body (shifts from crystal pale cyan to murky olive-amber as clarity drops)
+    ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+    ctx.fillRect(
+      JAR_RECT.waterX,
+      JAR_RECT.waterY,
+      JAR_RECT.waterWidth,
+      JAR_RECT.substrateY - JAR_RECT.waterY,
+    );
+  }
 
   // Gentle animated water surface shimmer line
   const shimmerOffset = Math.round(Math.sin(time * 2) * 2);
@@ -108,19 +134,21 @@ function drawJarBack(ctx: CanvasRenderingContext2D, tank: TankState, time: numbe
   ctx.fillRect(JAR_RECT.waterX + 18 + shimmerOffset, JAR_RECT.waterY, 26, 1);
   ctx.fillRect(JAR_RECT.waterX + 96 - shimmerOffset, JAR_RECT.waterY, 18, 1);
 
-  // Substrate / aquasoil bed
-  ctx.fillStyle = '#5C4B42';
-  ctx.fillRect(
-    JAR_RECT.waterX,
-    JAR_RECT.substrateY,
-    JAR_RECT.waterWidth,
-    JAR_RECT.y + JAR_RECT.height - 4 - JAR_RECT.substrateY,
-  );
-  // Substrate pebble texture
-  ctx.fillStyle = '#735F54';
-  for (let px = JAR_RECT.waterX + 3; px < JAR_RECT.waterX + JAR_RECT.waterWidth - 4; px += 7) {
-    ctx.fillRect(px, JAR_RECT.substrateY + 2, 3, 2);
-    ctx.fillRect(px + 3, JAR_RECT.substrateY + 6, 2, 2);
+  if (!jarAsset.image) {
+    // Substrate / aquasoil bed
+    ctx.fillStyle = '#5C4B42';
+    ctx.fillRect(
+      JAR_RECT.waterX,
+      JAR_RECT.substrateY,
+      JAR_RECT.waterWidth,
+      JAR_RECT.y + JAR_RECT.height - 4 - JAR_RECT.substrateY,
+    );
+    // Substrate pebble texture
+    ctx.fillStyle = '#735F54';
+    for (let px = JAR_RECT.waterX + 3; px < JAR_RECT.waterX + JAR_RECT.waterWidth - 4; px += 7) {
+      ctx.fillRect(px, JAR_RECT.substrateY + 2, 3, 2);
+      ctx.fillRect(px + 3, JAR_RECT.substrateY + 6, 2, 2);
+    }
   }
 }
 
@@ -367,12 +395,7 @@ function drawShrimpHat(
 function drawShrimp(
   ctx: CanvasRenderingContext2D,
   entity: ShrimpEntity,
-  vx: number,
-  vy: number,
-  facing: 'left' | 'right',
-  activity: ShrimpActivity,
-  animPhase: number,
-  sparkleActive: boolean,
+  vis: ShrimpVisualState,
   isSelected: boolean,
   isHovered: boolean,
   time: number,
@@ -380,12 +403,14 @@ function drawShrimp(
   const species = SHRIMP_BY_ID[entity.speciesId];
   if (!species) return;
 
+  const { facing, activity, animPhase } = vis;
+  const sparkleActive = vis.sparkleTimer <= 0;
   const asset = spriteLoader.getAsset(species.assetKey);
   const w = entity.lifeStage === 'shrimplet' ? 5 : asset.spec.width;
   const h = entity.lifeStage === 'shrimplet' ? 4 : asset.spec.height;
   const swimBob = activity === 'swimming' ? Math.round(Math.sin(animPhase) * 1) : 0;
-  const x = Math.round(vx);
-  const y = Math.round(vy) + swimBob;
+  const x = Math.round(vis.x);
+  const y = Math.round(vis.y + vis.hopOffset) + swimBob;
   const animStep = Math.floor(animPhase) % 2;
 
   if (asset.image) {
@@ -503,19 +528,16 @@ function drawShrimp(
 function drawShrimpHoverName(
   ctx: CanvasRenderingContext2D,
   entity: ShrimpEntity,
-  vx: number,
-  vy: number,
-  activity: ShrimpActivity,
-  animPhase: number,
+  vis: ShrimpVisualState,
 ): void {
   const species = SHRIMP_BY_ID[entity.speciesId];
   const label = entity.name?.trim() || species?.displayName || entity.speciesId;
   const asset = species ? spriteLoader.getAsset(species.assetKey) : null;
   const w = entity.lifeStage === 'shrimplet' ? 5 : (asset?.spec.width ?? 10);
   const hatH = entity.hatId ? (HAT_BY_ID[entity.hatId]?.height ?? 0) : 0;
-  const swimBob = activity === 'swimming' ? Math.round(Math.sin(animPhase) * 1) : 0;
-  const x = Math.round(vx);
-  const y = Math.round(vy) + swimBob;
+  const swimBob = vis.activity === 'swimming' ? Math.round(Math.sin(vis.animPhase) * 1) : 0;
+  const x = Math.round(vis.x);
+  const y = Math.round(vis.y + vis.hopOffset) + swimBob;
 
   const tagH = PIXEL_FONT_HEIGHT + 4;
   const clearance = hatH + (entity.mood === 'sulking' ? 7 : 3);
@@ -529,19 +551,62 @@ function drawShrimpHoverName(
 }
 
 function drawCollectible(ctx: CanvasRenderingContext2D, item: TankCollectible, time: number): void {
+  const asset = spriteLoader.getAsset('item_molt_pearl');
   const x = Math.round(item.x);
   const y = Math.round(item.y);
-  const pulse = Math.floor(time * 2.5) % 2 === 0;
 
+  if (asset.image) {
+    drawSpriteFrame(
+      ctx,
+      asset.image,
+      asset.spec.frames,
+      asset.spec.frameDurationMs,
+      time,
+      x,
+      y,
+      asset.spec.width,
+      asset.spec.height,
+    );
+    return;
+  }
+
+  const pulse = Math.floor(time * 2.5) % 2 === 0;
   // 5x5 pale iridescent diamond
-  ctx.fillStyle = '#F8F9FA';
+  ctx.fillStyle = asset.spec.placeholder.color;
   ctx.fillRect(x + 2, y, 1, 5);
   ctx.fillRect(x + 1, y + 1, 3, 3);
   ctx.fillRect(x, y + 2, 5, 1);
 
-  ctx.fillStyle = pulse ? '#A8DADC' : '#F2CC8F';
+  ctx.fillStyle = pulse ? (asset.spec.placeholder.accentColor ?? '#A8DADC') : '#F2CC8F';
   ctx.fillRect(x + 2, y + 1, 1, 1);
   ctx.fillRect(x + 1, y + 2, 1, 1);
+}
+
+function drawFoodPellet(ctx: CanvasRenderingContext2D, pellet: FoodPellet, time: number): void {
+  const asset = spriteLoader.getAsset('item_food_pellet');
+  const x = Math.round(pellet.x);
+  const y = Math.round(pellet.y);
+
+  if (asset.image) {
+    const scale = Math.max(1, pellet.size) / 3;
+    const dw = Math.max(1, Math.round(asset.spec.width * scale));
+    const dh = Math.max(1, Math.round(asset.spec.height * scale));
+    drawSpriteFrame(
+      ctx,
+      asset.image,
+      asset.spec.frames,
+      asset.spec.frameDurationMs,
+      time,
+      x,
+      y,
+      dw,
+      dh,
+    );
+    return;
+  }
+
+  ctx.fillStyle = asset.spec.placeholder.color;
+  ctx.fillRect(x, y, pellet.size, pellet.size);
 }
 
 function drawAlgaeLayer(ctx: CanvasRenderingContext2D, world: TankVisualWorld): void {
@@ -596,8 +661,23 @@ function drawToolCursor(ctx: CanvasRenderingContext2D, opts: RenderOptions): voi
     ctx.fillStyle = '#2F3E46';
     ctx.fillRect(x - 1, y + 1, 2, 5);
   } else if (opts.activeTool === 'food') {
-    ctx.fillStyle = '#8D5B4C';
-    ctx.fillRect(x - 1, y - 1, 3, 3);
+    const pelletAsset = spriteLoader.getAsset('item_food_pellet');
+    if (pelletAsset.image) {
+      drawSpriteFrame(
+        ctx,
+        pelletAsset.image,
+        pelletAsset.spec.frames,
+        pelletAsset.spec.frameDurationMs,
+        0,
+        x - 1,
+        y - 1,
+        pelletAsset.spec.width,
+        pelletAsset.spec.height,
+      );
+    } else {
+      ctx.fillStyle = pelletAsset.spec.placeholder.color;
+      ctx.fillRect(x - 1, y - 1, pelletAsset.spec.width, pelletAsset.spec.height);
+    }
   }
 }
 
@@ -633,25 +713,14 @@ export function renderTerrarium(
 
   // Food pellets
   for (const p of world.pellets) {
-    ctx.fillStyle = '#8D5B4C';
-    ctx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size);
+    drawFoodPellet(ctx, p, world.timeSeconds);
   }
 
   // Shrimp hover hit-test (only active in Inspect / Collect mode)
-  let hoveredShrimp: ShrimpEntity | null = null;
-  if (opts.activeTool === 'inspect' && opts.cursor.inside) {
-    const { x: cx, y: cy } = opts.cursor;
-    for (const s of tank.shrimp) {
-      const vis = world.shrimp.get(s.id);
-      if (!vis) continue;
-      const hatH = s.hatId ? (HAT_BY_ID[s.hatId]?.height ?? 0) : 0;
-      const sy = vis.y + vis.hopOffset;
-      if (cx >= vis.x - 3 && cx <= vis.x + 14 && cy >= sy - 3 - hatH && cy <= sy + 10) {
-        hoveredShrimp = s;
-        break;
-      }
-    }
-  }
+  const hoveredShrimp =
+    opts.activeTool === 'inspect' && opts.cursor.inside
+      ? hitTestShrimp(tank, world, opts.cursor.x, opts.cursor.y)
+      : null;
 
   // Shrimp
   for (const s of tank.shrimp) {
@@ -660,12 +729,7 @@ export function renderTerrarium(
     drawShrimp(
       ctx,
       s,
-      vis.x,
-      vis.y + vis.hopOffset,
-      vis.facing,
-      vis.activity,
-      vis.animPhase,
-      vis.sparkleTimer <= 0,
+      vis,
       opts.selectedShrimpId === s.id,
       hoveredShrimp?.id === s.id,
       world.timeSeconds,
@@ -688,14 +752,7 @@ export function renderTerrarium(
   if (hoveredShrimp) {
     const vis = world.shrimp.get(hoveredShrimp.id);
     if (vis) {
-      drawShrimpHoverName(
-        ctx,
-        hoveredShrimp,
-        vis.x,
-        vis.y + vis.hopOffset,
-        vis.activity,
-        vis.animPhase,
-      );
+      drawShrimpHoverName(ctx, hoveredShrimp, vis);
     }
   }
 
