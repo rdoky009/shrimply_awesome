@@ -7,6 +7,7 @@ import {
   SIM_CONFIG,
   applyPlayerAction,
   applyShopPurchase,
+  clampPlacedDecorList,
   createStarterTank,
   simulateElapsedTime,
   type ShopPurchaseKind,
@@ -39,23 +40,28 @@ import {
   VIRTUAL_WIDTH,
   addFloatingText,
   createTankVisualWorld,
+  getDefaultDecorPlacement,
+  reconcileAlgaeGrid,
   syncAlgaeGridToLevel,
 } from './game/tankVisuals';
 import { useTerrariumCanvas } from './hooks/useTerrariumCanvas';
 import './styles.css';
 
+function normalizeTank(tankState: TankState): TankState {
+  return {
+    ...tankState,
+    placedDecor: clampPlacedDecorList(tankState.placedDecor),
+  };
+}
+
 function createLocalPreviewTank(): TankState {
-  const starter = createStarterTank({
-    id: 'local_starter_tank',
-    name: 'Sunlit Desk Jar',
-    nowIso: new Date().toISOString(),
-  });
-  // Seat starter decor cleanly on the jar's substrate floor
-  starter.placedDecor = starter.placedDecor.map((d) => {
-    const def = DECOR_BY_ID[d.decorId];
-    const h = def?.height ?? 14;
-    return { ...d, y: Math.min(d.y, JAR_RECT.substrateY - h + 2) };
-  });
+  const starter = normalizeTank(
+    createStarterTank({
+      id: 'local_starter_tank',
+      name: 'Sunlit Desk Jar',
+      nowIso: new Date().toISOString(),
+    }),
+  );
   // Start with a little algae and 1 collectible pearl so tools are immediately fun to try
   starter.stats.algaeLevel = 32;
   starter.collectibles.push({
@@ -85,15 +91,9 @@ export function App() {
   const [soundEnabled, setSoundEnabled] = useState(false);
 
   const tankRef = useRef<TankState>(tank);
-  const activeToolRef = useRef<ActiveTool>(activeTool);
-  const selectedShrimpRef = useRef<string | null>(selectedShrimpId);
-  const selectedDecorRef = useRef<string | null>(selectedDecorId);
   const worldRef = useRef(createTankVisualWorld(tank));
 
   tankRef.current = tank;
-  activeToolRef.current = activeTool;
-  selectedShrimpRef.current = selectedShrimpId;
-  selectedDecorRef.current = selectedDecorId;
 
   // Preload any author-supplied sprites
   useEffect(() => {
@@ -140,12 +140,7 @@ export function App() {
 
   const loadCloudTank = useCallback(async () => {
     const res = await getActiveTank();
-    const clampedDecor = res.tank.placedDecor.map((d) => {
-      const def = DECOR_BY_ID[d.decorId];
-      const h = def?.height ?? 14;
-      return { ...d, y: Math.min(d.y, JAR_RECT.substrateY - h + 2) };
-    });
-    const syncedTank = { ...res.tank, placedDecor: clampedDecor };
+    const syncedTank = normalizeTank(res.tank);
     setTank(syncedTank);
     syncAlgaeGridToLevel(worldRef.current, syncedTank.stats.algaeLevel);
     announceSimEvents(res.events);
@@ -172,76 +167,60 @@ export function App() {
     };
   }, [loadCloudTank]);
 
+  const syncActionToCloud = useCallback(
+    async (action: TankAction): Promise<TankState | null> => {
+      if (!user) return null;
+      try {
+        const res = await postTankAction(tankRef.current.id, action);
+        const syncedTank = normalizeTank(res.tank);
+        setTank(syncedTank);
+        reconcileAlgaeGrid(worldRef.current, syncedTank.stats.algaeLevel);
+        if (res.events.length > 0) {
+          announceSimEvents(res.events);
+        }
+        return syncedTank;
+      } catch (err) {
+        console.warn('[cloud-sync]', err);
+        return null;
+      }
+    },
+    [announceSimEvents, user],
+  );
+
   const {
     canvasRef,
     scale,
-    isPointerDownRef,
     handlePointerDown,
     handlePointerMove,
     handlePointerUp,
     handlePointerLeave,
   } = useTerrariumCanvas({
     tank,
-    tankRef,
     worldRef,
     activeTool,
-    activeToolRef,
-    selectedShrimpRef,
-    selectedDecorRef,
+    selectedShrimpId,
+    selectedDecorId,
     setTank,
     setSelectedShrimpId,
     setSelectedDecorId,
     setStatusMessage,
-    syncActionToCloud: async (action) => syncActionToCloud(action),
+    syncActionToCloud,
     announceSimEvents,
   });
 
-  const syncActionToCloud = useCallback(
-    async (action: TankAction): Promise<TankState | null> => {
-      if (!user) return null;
-      try {
-        const res = await postTankAction(tankRef.current.id, action);
-        setTank(res.tank);
-        const isActivelyScraping =
-          isPointerDownRef.current && activeToolRef.current === 'scraper';
-        if (!isActivelyScraping) {
-          const effectiveAlgae = Math.max(
-            0,
-            res.tank.stats.algaeLevel - worldRef.current.pendingAlgaeScrape,
-          );
-          syncAlgaeGridToLevel(worldRef.current, effectiveAlgae);
-        }
-        if (res.events.length > 0) {
-          announceSimEvents(res.events);
-        }
-        return res.tank;
-      } catch (err) {
-        console.warn('[cloud-sync]', err);
-        return null;
-      }
-    },
-    [announceSimEvents, isPointerDownRef, user],
-  );
-
-  // Periodic local real-time simulation tick (every 10 seconds)
+  // Lightweight 1Hz local real-time simulation tick
   useEffect(() => {
     const interval = window.setInterval(() => {
-      setTank((prev) => {
-        const res = simulateElapsedTime(prev, new Date().toISOString());
-        const isActivelyScraping =
-          isPointerDownRef.current && activeToolRef.current === 'scraper';
-        if (!isActivelyScraping) {
-          const effectiveAlgae = Math.max(
-            0,
-            res.state.stats.algaeLevel - worldRef.current.pendingAlgaeScrape,
-          );
-          syncAlgaeGridToLevel(worldRef.current, effectiveAlgae);
-        }
-        return res.state;
-      });
-    }, 10_000);
+      const res = simulateElapsedTime(tankRef.current, new Date().toISOString());
+      tankRef.current = res.state;
+      setTank(res.state);
+      reconcileAlgaeGrid(worldRef.current, res.state.stats.algaeLevel);
+      if (res.events.length > 0) {
+        announceSimEvents(res.events);
+      }
+    }, 1_000);
     return () => window.clearInterval(interval);
-  }, [isPointerDownRef]);
+  }, [announceSimEvents]);
 
   const handleTimeSkip = (hours: number) => {
     setTank((prev) => {
@@ -257,28 +236,53 @@ export function App() {
     });
   };
 
+  const announceShopPurchase = (
+    kind: ShopPurchaseKind,
+    itemId: string,
+    events: SimulationEvent[],
+  ) => {
+    if (events.length > 0) {
+      announceSimEvents(events);
+    }
+
+    switch (kind) {
+      case 'shrimp': {
+        if (!events.some((e) => e.type === 'species_discovered')) {
+          const sp = SHRIMP_BY_ID[itemId];
+          setStatusMessage(`Welcomed a new ${sp?.displayName ?? itemId} to your jar!`);
+        }
+        break;
+      }
+      case 'decor': {
+        const d = DECOR_BY_ID[itemId];
+        setStatusMessage(`Bought ${d?.displayName ?? itemId}! Switch to Decorate mode to place it.`);
+        break;
+      }
+      case 'hat': {
+        const hat = HAT_BY_ID[itemId];
+        cozyAudio.playPearlChime();
+        setStatusMessage(
+          `Bought ${hat?.displayName ?? itemId}! Click any shrimp in Inspect mode to dress them up.`,
+        );
+        break;
+      }
+      case 'jar': {
+        const j = JAR_BY_ID[itemId];
+        setStatusMessage(`Upgraded to ${j?.displayName ?? itemId}!`);
+        break;
+      }
+    }
+  };
+
   const handleShopBuy = async (kind: ShopPurchaseKind, itemId: string) => {
     if (user) {
       const res = await buyShopItem({ kind, itemId });
       if (res.tank) {
-        setTank(res.tank);
-        syncAlgaeGridToLevel(worldRef.current, res.tank.stats.algaeLevel);
+        const syncedTank = normalizeTank(res.tank);
+        setTank(syncedTank);
+        syncAlgaeGridToLevel(worldRef.current, syncedTank.stats.algaeLevel);
       }
-      if (res.events && res.events.length > 0) {
-        announceSimEvents(res.events);
-      }
-      if (kind === 'hat') {
-        const hat = HAT_BY_ID[itemId];
-        cozyAudio.playPearlChime();
-        setStatusMessage(
-          `Bought ${hat?.displayName ?? 'a shrimp hat'}! Click a shrimp in Inspect mode to dress them up.`,
-        );
-      } else if (kind === 'decor') {
-        const d = DECOR_BY_ID[itemId];
-        setStatusMessage(`Bought ${d?.displayName ?? 'decor'}! Switch to Decorate mode to place it.`);
-      } else if (!res.events?.some((e) => e.type === 'species_discovered')) {
-        setStatusMessage('Purchase complete!');
-      }
+      announceShopPurchase(kind, itemId, res.events ?? []);
       return;
     }
 
@@ -289,28 +293,7 @@ export function App() {
     }
 
     setTank(res.state);
-    if (res.events.length > 0) {
-      announceSimEvents(res.events);
-    }
-
-    if (kind === 'shrimp') {
-      const sp = SHRIMP_BY_ID[itemId];
-      if (!res.events.some((e) => e.type === 'species_discovered')) {
-        setStatusMessage(`Welcomed a new ${sp?.displayName ?? itemId} to your jar!`);
-      }
-    } else if (kind === 'decor') {
-      const d = DECOR_BY_ID[itemId];
-      setStatusMessage(`Bought ${d?.displayName ?? itemId}! Switch to Decorate mode to place it.`);
-    } else if (kind === 'hat') {
-      const hat = HAT_BY_ID[itemId];
-      cozyAudio.playPearlChime();
-      setStatusMessage(
-        `Bought ${hat?.displayName ?? itemId}! Click any shrimp in Inspect mode to put it on them.`,
-      );
-    } else if (kind === 'jar') {
-      const j = JAR_BY_ID[itemId];
-      setStatusMessage(`Upgraded to ${j?.displayName ?? itemId}!`);
-    }
+    announceShopPurchase(kind, itemId, res.events);
   };
 
   const handleEquipHat = (shrimpId: string, hatId: string | null) => {
@@ -357,10 +340,12 @@ export function App() {
       return;
     }
 
+    const placement = getDefaultDecorPlacement(decorId);
+    if (!placement) return;
+
     const previousIds = new Set(currentTank.placedDecor.map((d) => d.id));
     const tempId = `decor_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const x = Math.round(JAR_RECT.waterX + 20 + Math.random() * (JAR_RECT.waterWidth - def.width - 40));
-    const y = JAR_RECT.substrateY - def.height + 1;
+    const { x, y } = placement;
 
     setTank((prev) => {
       const res = applyPlayerAction(

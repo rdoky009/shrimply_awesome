@@ -5,8 +5,11 @@ import {
   JAR_CATALOG,
   SHRIMP_CATALOG,
   SIM_CONFIG,
+  TANK_WATER_BOUNDS,
   applyPlayerAction,
   applyShopPurchase,
+  clampCollectiblePosition,
+  clampPlacedDecorList,
   computeAlgaeHealth,
   computeComfortScore,
   computeFoodSatisfaction,
@@ -340,5 +343,116 @@ describe('pure simulation engine', () => {
     expect(buyJar.ok).toBe(true);
     if (!buyJar.ok) return;
     expect(buyJar.state.jarId).toBe('apothecary_jar');
+  });
+
+  it('clamps decor placement/movement within jar bounds and guards against non-finite inputs and colliding IDs', () => {
+    const starter = createStarterTank({ id: 'tank-bounds', nowIso: BASE_TIME });
+    starter.ownedDecor = { java_moss_clump: 2, duckweed_float: 1 };
+
+    // Non-finite coords do not place or mutate inventory
+    const badPlace = applyPlayerAction(
+      starter,
+      { type: 'PLACE_DECOR', decorId: 'java_moss_clump', x: Number.NaN, y: 100 },
+      BASE_TIME,
+    ).state;
+    expect(badPlace.placedDecor).toHaveLength(starter.placedDecor.length);
+    expect(badPlace.ownedDecor.java_moss_clump).toBe(2);
+
+    // Out-of-bounds placement clamps into jar bounds; colliding placedDecorId is ignored
+    const existingId = starter.placedDecor[0]!.id;
+    const clampedPlace = applyPlayerAction(
+      starter,
+      { type: 'PLACE_DECOR', decorId: 'java_moss_clump', x: -500, y: 9999, placedDecorId: existingId },
+      BASE_TIME,
+    ).state;
+    expect(clampedPlace.placedDecor).toHaveLength(starter.placedDecor.length + 1);
+    const addedMoss = clampedPlace.placedDecor[clampedPlace.placedDecor.length - 1]!;
+    expect(addedMoss.id).not.toBe(existingId);
+    expect(addedMoss.x).toBe(TANK_WATER_BOUNDS.waterX + 2);
+    expect(addedMoss.y).toBe(TANK_WATER_BOUNDS.substrateY - 12 + 2);
+
+    // Surface decor (duckweed_float) clamps to surface layer bounds
+    const surfacePlace = applyPlayerAction(
+      clampedPlace,
+      { type: 'PLACE_DECOR', decorId: 'duckweed_float', x: 9999, y: 9999 },
+      BASE_TIME,
+    ).state;
+    const addedDuckweed = surfacePlace.placedDecor.find((d) => d.decorId === 'duckweed_float')!;
+    expect(addedDuckweed.x).toBe(
+      TANK_WATER_BOUNDS.waterX + TANK_WATER_BOUNDS.waterWidth - 20 - 2,
+    );
+    expect(addedDuckweed.y).toBe(TANK_WATER_BOUNDS.waterY + 2);
+
+    // Non-finite MOVE_DECOR leaves coords untouched; out-of-bounds MOVE_DECOR clamps
+    const badMove = applyPlayerAction(
+      surfacePlace,
+      { type: 'MOVE_DECOR', placedDecorId: addedDuckweed.id, x: Number.POSITIVE_INFINITY, y: 42 },
+      BASE_TIME,
+    ).state;
+    expect(badMove.placedDecor.find((d) => d.id === addedDuckweed.id)!.x).toBe(addedDuckweed.x);
+
+    const clampedMove = applyPlayerAction(
+      surfacePlace,
+      { type: 'MOVE_DECOR', placedDecorId: addedDuckweed.id, x: 0, y: 0 },
+      BASE_TIME,
+    ).state;
+    const movedDuckweed = clampedMove.placedDecor.find((d) => d.id === addedDuckweed.id)!;
+    expect(movedDuckweed.x).toBe(TANK_WATER_BOUNDS.waterX + 2);
+    expect(movedDuckweed.y).toBe(TANK_WATER_BOUNDS.waterY - 2);
+
+    // Non-finite amounts on FEED / REFRESH_WATER / SCRAPE_ALGAE do not produce NaN stats
+    const afterFeed = applyPlayerAction(starter, { type: 'FEED', amount: Number.NaN }, BASE_TIME).state;
+    const afterWater = applyPlayerAction(afterFeed, { type: 'REFRESH_WATER', amount: Number.NaN }, BASE_TIME).state;
+    const afterScrape = applyPlayerAction(afterWater, { type: 'SCRAPE_ALGAE', amount: Number.NaN }, BASE_TIME).state;
+    expect(Number.isFinite(afterScrape.stats.foodLevel)).toBe(true);
+    expect(Number.isFinite(afterScrape.stats.waterClarity)).toBe(true);
+    expect(Number.isFinite(afterScrape.stats.algaeLevel)).toBe(true);
+  });
+
+  it('spawns pearls inside substrate bounds and clamps legacy decor and collectibles', () => {
+    const starter = createStarterTank({ id: 'tank_bounds', nowIso: BASE_TIME });
+    const simulated = simulateElapsedTime(starter, addSeconds(BASE_TIME, 24 * 3600), 42).state;
+    expect(simulated.collectibles.length).toBeGreaterThan(0);
+    for (const pearl of simulated.collectibles) {
+      expect(pearl.x).toBeGreaterThanOrEqual(TANK_WATER_BOUNDS.waterX + 8);
+      expect(pearl.x).toBeLessThanOrEqual(
+        TANK_WATER_BOUNDS.waterX + TANK_WATER_BOUNDS.waterWidth - 13,
+      );
+      expect(pearl.y).toBeGreaterThanOrEqual(TANK_WATER_BOUNDS.substrateY - 5);
+      expect(pearl.y).toBeLessThanOrEqual(TANK_WATER_BOUNDS.substrateY + 2);
+    }
+
+    const clampedPearl = clampCollectiblePosition(-50, 999);
+    expect(clampedPearl).toEqual({
+      x: TANK_WATER_BOUNDS.waterX + 8,
+      y: TANK_WATER_BOUNDS.substrateY + 2,
+    });
+
+    const clampedDecor = clampPlacedDecorList([
+      {
+        id: 'legacy_1',
+        decorId: 'marimo_moss_ball',
+        x: -100,
+        y: 500,
+        layer: 'midground',
+        flipped: false,
+      },
+      {
+        id: 'legacy_unknown',
+        decorId: 'removed_item',
+        x: 999,
+        y: -50,
+        layer: 'midground',
+        flipped: false,
+      },
+    ]);
+    expect(clampedDecor[0]).toMatchObject({
+      x: TANK_WATER_BOUNDS.waterX + 2,
+      y: TANK_WATER_BOUNDS.substrateY - 12 + 2,
+    });
+    expect(clampedDecor[1]).toMatchObject({
+      x: TANK_WATER_BOUNDS.waterX + TANK_WATER_BOUNDS.waterWidth - 16 - 2,
+      y: TANK_WATER_BOUNDS.waterY + 6,
+    });
   });
 });

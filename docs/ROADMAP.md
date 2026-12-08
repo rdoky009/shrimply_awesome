@@ -66,6 +66,7 @@ This roadmap breaks development into small, verifiable milestones so each phase 
 - Drop in custom hand-drawn pixel-art PNGs into `client/public/assets/` and map them in `assetManifest.ts` (zero simulation changes needed).
 - Add multi-frame shrimp swim/graze animations, plant sway, and jar glass highlights.
 - Add optional toggleable cozy soundscape (gentle bubbles, soft scraper sound, pearl chime).
+- Add cosmetic Shrimp Hats & inspect-mode wardrobe dressing.
 
 ---
 

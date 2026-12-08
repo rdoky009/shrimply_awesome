@@ -6,6 +6,8 @@ import {
   HAT_CATALOG,
   SHRIMP_BY_ID,
   applyPlayerAction,
+  clampCollectiblePosition,
+  clampPlacedDecor,
   computeComfortScore,
   computeTankWellness,
   getMoodFromWellness,
@@ -120,14 +122,16 @@ export async function loadTankState(
     discoveredAt[j.species_id] = j.discovered_at.toISOString();
   }
 
-  const placedDecor: PlacedDecor[] = decorRes.rows.map((d) => ({
-    id: d.id,
-    decorId: d.item_id,
-    x: d.x,
-    y: d.y,
-    layer: d.layer,
-    flipped: d.flipped,
-  }));
+  const placedDecor: PlacedDecor[] = decorRes.rows.map((d) =>
+    clampPlacedDecor({
+      id: d.id,
+      decorId: d.item_id,
+      x: d.x,
+      y: d.y,
+      layer: d.layer,
+      flipped: d.flipped,
+    }),
+  );
 
   const comfortScore = computeComfortScore(placedDecor, shrimpRes.rows.length, row.jar_tier_id);
   const stats = {
@@ -154,14 +158,17 @@ export async function loadTankState(
     hatId: s.hat_id ?? null,
   }));
 
-  const collectibles: TankCollectible[] = collectiblesRes.rows.map((c) => ({
-    id: c.id,
-    kind: c.kind,
-    pearlValue: c.pearl_value,
-    x: c.x,
-    y: c.y,
-    spawnedAt: c.created_at.toISOString(),
-  }));
+  const collectibles: TankCollectible[] = collectiblesRes.rows.map((c) => {
+    const pos = clampCollectiblePosition(c.x, c.y);
+    return {
+      id: c.id,
+      kind: c.kind,
+      pearlValue: c.pearl_value,
+      x: pos.x,
+      y: pos.y,
+      spawnedAt: c.created_at.toISOString(),
+    };
+  });
 
   return {
     id: row.id,
@@ -202,21 +209,16 @@ async function syncUserInventory(
     [userId, knownItemIds],
   );
 
-  for (const [decorId, quantity] of Object.entries(ownedDecor)) {
-    if (DECOR_BY_ID[decorId] && quantity > 0) {
-      await client.query(
-        `INSERT INTO user_inventory (user_id, item_id, quantity) VALUES ($1, $2, $3)`,
-        [userId, decorId, quantity],
-      );
-    }
-  }
-  for (const [hatId, quantity] of Object.entries(ownedHats)) {
-    if (HAT_BY_ID[hatId] && quantity > 0) {
-      await client.query(
-        `INSERT INTO user_inventory (user_id, item_id, quantity) VALUES ($1, $2, $3)`,
-        [userId, hatId, quantity],
-      );
-    }
+  const inventoryEntries: Array<[string, number]> = [
+    ...Object.entries(ownedDecor).filter(([id, qty]) => Boolean(DECOR_BY_ID[id]) && qty > 0),
+    ...Object.entries(ownedHats).filter(([id, qty]) => Boolean(HAT_BY_ID[id]) && qty > 0),
+  ];
+
+  for (const [itemId, quantity] of inventoryEntries) {
+    await client.query(
+      `INSERT INTO user_inventory (user_id, item_id, quantity) VALUES ($1, $2, $3)`,
+      [userId, itemId, quantity],
+    );
   }
 }
 
@@ -327,8 +329,10 @@ export async function persistTankState(
     }
   }
 
+  const updatedDecorIds = new Set<string>();
   for (const d of state.placedDecor) {
-    if (existingDecorIds.has(d.id)) {
+    if (existingDecorIds.has(d.id) && !updatedDecorIds.has(d.id)) {
+      updatedDecorIds.add(d.id);
       await client.query(
         `UPDATE placed_decor SET x = $1, y = $2, layer = $3, flipped = $4 WHERE id = $5`,
         [Math.round(d.x), Math.round(d.y), d.layer, d.flipped, d.id],
@@ -370,30 +374,42 @@ export async function persistTankState(
   await syncUserInventory(client, userId, state.ownedDecor, state.ownedHats);
 }
 
-export async function getActiveTankWithCatchUp(userId: string): Promise<{
-  tank: TankState;
-  events: SimulationEvent[];
-  elapsedSeconds: number;
-} | null> {
+export type CaughtUpTankTxOutcome<T> =
+  | { commit: true; nextState: TankState; result: T }
+  | { commit: false; result: T };
+
+/**
+ * Runs a locked Postgres transaction that loads the user's tank, catches it up to `nowIso`,
+ * invokes `handler`, and persists + commits if `commit: true`.
+ */
+export async function withCaughtUpTankTransaction<T>(
+  userId: string,
+  options: { tankId?: string },
+  handler: (ctx: {
+    caughtUp: ReturnType<typeof simulateElapsedTime>;
+    nowIso: string;
+  }) => Promise<CaughtUpTankTxOutcome<T>> | CaughtUpTankTxOutcome<T>,
+): Promise<T | null> {
   const client = await getPool().connect();
   try {
     await client.query('BEGIN');
-    const state = await loadTankState(client, userId);
-    if (!state) {
+    const loaded = await loadTankState(client, userId, options.tankId);
+    if (!loaded) {
       await client.query('ROLLBACK');
       return null;
     }
 
     const nowIso = new Date().toISOString();
-    const simResult = simulateElapsedTime(state, nowIso);
-    await persistTankState(client, userId, simResult.state);
-    await client.query('COMMIT');
+    const caughtUp = simulateElapsedTime(loaded, nowIso);
+    const outcome = await handler({ caughtUp, nowIso });
+    if (!outcome.commit) {
+      await client.query('ROLLBACK');
+      return outcome.result;
+    }
 
-    return {
-      tank: simResult.state,
-      events: simResult.events,
-      elapsedSeconds: simResult.elapsedSeconds,
-    };
+    await persistTankState(client, userId, outcome.nextState);
+    await client.query('COMMIT');
+    return outcome.result;
   } catch (err) {
     await client.query('ROLLBACK');
     throw err;
@@ -402,34 +418,36 @@ export async function getActiveTankWithCatchUp(userId: string): Promise<{
   }
 }
 
+export async function getActiveTankWithCatchUp(userId: string): Promise<{
+  tank: TankState;
+  events: SimulationEvent[];
+  elapsedSeconds: number;
+} | null> {
+  return withCaughtUpTankTransaction(userId, {}, ({ caughtUp }) => ({
+    commit: true,
+    nextState: caughtUp.state,
+    result: {
+      tank: caughtUp.state,
+      events: caughtUp.events,
+      elapsedSeconds: caughtUp.elapsedSeconds,
+    },
+  }));
+}
+
 export async function performTankAction(
   userId: string,
   tankId: string,
   payload: TankAction,
 ): Promise<{ tank: TankState; events: SimulationEvent[] } | null> {
-  const client = await getPool().connect();
-  try {
-    await client.query('BEGIN');
-    const loaded = await loadTankState(client, userId, tankId);
-    if (!loaded) {
-      await client.query('ROLLBACK');
-      return null;
-    }
-
-    const nowIso = new Date().toISOString();
-    const caughtUp = simulateElapsedTime(loaded, nowIso);
+  return withCaughtUpTankTransaction(userId, { tankId }, ({ caughtUp, nowIso }) => {
     const actionRes = applyPlayerAction(caughtUp.state, payload, nowIso);
-    const nextState = actionRes.state;
-    const events: SimulationEvent[] = [...caughtUp.events, ...actionRes.events];
-
-    await persistTankState(client, userId, nextState);
-    await client.query('COMMIT');
-
-    return { tank: nextState, events };
-  } catch (err) {
-    await client.query('ROLLBACK');
-    throw err;
-  } finally {
-    client.release();
-  }
+    return {
+      commit: true,
+      nextState: actionRes.state,
+      result: {
+        tank: actionRes.state,
+        events: [...caughtUp.events, ...actionRes.events],
+      },
+    };
+  });
 }

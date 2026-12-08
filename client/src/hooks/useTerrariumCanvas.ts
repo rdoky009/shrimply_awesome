@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  DECOR_BY_ID,
   SHRIMP_BY_ID,
   SIM_CONFIG,
   applyPlayerAction,
@@ -16,7 +15,11 @@ import {
   VIRTUAL_HEIGHT,
   VIRTUAL_WIDTH,
   addFloatingText,
+  clampDecorDragPosition,
+  hitTestCollectible,
+  hitTestDecor,
   hitTestShrimp,
+  isInsideJar,
   scrubAlgaeAt,
   spawnFoodPellets,
   spawnWaterBubbles,
@@ -29,26 +32,15 @@ function computeIntegerScale(): number {
   const maxW = Math.max(320, window.innerWidth - 48);
   const maxH = Math.max(200, window.innerHeight - 310);
   const scale = Math.floor(Math.min(maxW / VIRTUAL_WIDTH, maxH / VIRTUAL_HEIGHT));
-  return Math.max(1, Math.min(3, scale));
-}
-
-function isInsideJar(vx: number, vy: number): boolean {
-  return (
-    vx >= JAR_RECT.waterX &&
-    vx <= JAR_RECT.waterX + JAR_RECT.waterWidth &&
-    vy >= JAR_RECT.waterY - 6 &&
-    vy <= JAR_RECT.substrateY + 8
-  );
+  return Math.max(1, Math.min(4, scale));
 }
 
 interface UseTerrariumCanvasParams {
   tank: TankState;
-  tankRef: React.MutableRefObject<TankState>;
   worldRef: React.MutableRefObject<TankVisualWorld>;
   activeTool: ActiveTool;
-  activeToolRef: React.MutableRefObject<ActiveTool>;
-  selectedShrimpRef: React.MutableRefObject<string | null>;
-  selectedDecorRef: React.MutableRefObject<string | null>;
+  selectedShrimpId: string | null;
+  selectedDecorId: string | null;
   setTank: React.Dispatch<React.SetStateAction<TankState>>;
   setSelectedShrimpId: React.Dispatch<React.SetStateAction<string | null>>;
   setSelectedDecorId: React.Dispatch<React.SetStateAction<string | null>>;
@@ -59,12 +51,10 @@ interface UseTerrariumCanvasParams {
 
 export function useTerrariumCanvas({
   tank,
-  tankRef,
   worldRef,
   activeTool,
-  activeToolRef,
-  selectedShrimpRef,
-  selectedDecorRef,
+  selectedShrimpId,
+  selectedDecorId,
   setTank,
   setSelectedShrimpId,
   setSelectedDecorId,
@@ -78,6 +68,16 @@ export function useTerrariumCanvas({
   const isPointerDownRef = useRef(false);
   const draggingDecorIdRef = useRef<string | null>(null);
 
+  const tankRef = useRef(tank);
+  const activeToolRef = useRef(activeTool);
+  const selectedShrimpRef = useRef(selectedShrimpId);
+  const selectedDecorRef = useRef(selectedDecorId);
+
+  tankRef.current = tank;
+  activeToolRef.current = activeTool;
+  selectedShrimpRef.current = selectedShrimpId;
+  selectedDecorRef.current = selectedDecorId;
+
   // Keep integer canvas scaling responsive on window resize
   useEffect(() => {
     const onResize = () => setScale(computeIntegerScale());
@@ -89,6 +89,13 @@ export function useTerrariumCanvas({
   useEffect(() => {
     syncVisualWorldWithTank(worldRef.current, tank);
   }, [tank, worldRef]);
+
+  // Clear scraping flag if tool switches away from scraper mid-stroke
+  useEffect(() => {
+    if (activeTool !== 'scraper') {
+      worldRef.current.isScraping = false;
+    }
+  }, [activeTool, worldRef]);
 
   // Smooth 60fps animation loop for shrimp AI, bubbles, pellets, and Canvas 2D rendering
   useEffect(() => {
@@ -117,7 +124,7 @@ export function useTerrariumCanvas({
 
     rafId = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(rafId);
-  }, [activeToolRef, selectedDecorRef, selectedShrimpRef, tankRef, worldRef]);
+  }, [worldRef]);
 
   const toVirtualCoords = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -148,6 +155,7 @@ export function useTerrariumCanvas({
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
     isPointerDownRef.current = true;
+    worldRef.current.isScraping = activeTool === 'scraper';
     const { vx, vy } = toVirtualCoords(e);
     cursorRef.current = { x: vx, y: vy, inside: true };
     const currentTank = tankRef.current;
@@ -190,6 +198,9 @@ export function useTerrariumCanvas({
       setTank((prev) => {
         const res = applyPlayerAction(prev, { type: 'FEED' }, new Date().toISOString());
         addFloatingText(worldRef.current, vx, JAR_RECT.waterY + 4, 'Yum!', '#F2CC8F');
+        if (res.events.length > 0) {
+          announceSimEvents(res.events);
+        }
         return res.state;
       });
       void syncActionToCloud({ type: 'FEED' });
@@ -197,38 +208,38 @@ export function useTerrariumCanvas({
     }
 
     if (activeTool === 'decorate') {
-      for (let i = currentTank.placedDecor.length - 1; i >= 0; i--) {
-        const d = currentTank.placedDecor[i]!;
-        const def = DECOR_BY_ID[d.decorId];
-        const w = def?.width ?? 16;
-        const h = def?.height ?? 16;
-        if (vx >= d.x - 2 && vx <= d.x + w + 2 && vy >= d.y - 2 && vy <= d.y + h + 2) {
-          setSelectedDecorId(d.id);
-          draggingDecorIdRef.current = d.id;
-          return;
-        }
+      const hitDecor = hitTestDecor(currentTank, vx, vy);
+      if (hitDecor) {
+        setSelectedDecorId(hitDecor.id);
+        draggingDecorIdRef.current = hitDecor.id;
+        return;
       }
       setSelectedDecorId(null);
       return;
     }
 
     // Default: Inspect / Collect
-    for (const c of currentTank.collectibles) {
-      if (vx >= c.x - 4 && vx <= c.x + 9 && vy >= c.y - 4 && vy <= c.y + 9) {
-        cozyAudio.playPearlChime();
-        setTank((prev) => {
-          const res = applyPlayerAction(
-            prev,
-            { type: 'COLLECT_PEARL', collectibleId: c.id },
-            new Date().toISOString(),
-          );
-          addFloatingText(worldRef.current, c.x + 2, c.y - 4, `+${c.pearlValue} Pearls`, '#F2CC8F');
-          setStatusMessage(`Collected a shimmering pearl (+${c.pearlValue} Pearls)!`);
-          return res.state;
-        });
-        void syncActionToCloud({ type: 'COLLECT_PEARL', collectibleId: c.id });
-        return;
-      }
+    const hitPearl = hitTestCollectible(currentTank, vx, vy);
+    if (hitPearl) {
+      cozyAudio.playPearlChime();
+      setTank((prev) => {
+        const res = applyPlayerAction(
+          prev,
+          { type: 'COLLECT_PEARL', collectibleId: hitPearl.id },
+          new Date().toISOString(),
+        );
+        addFloatingText(
+          worldRef.current,
+          hitPearl.x + 2,
+          hitPearl.y - 4,
+          `+${hitPearl.pearlValue} Pearls`,
+          '#F2CC8F',
+        );
+        setStatusMessage(`Collected a shimmering pearl (+${hitPearl.pearlValue} Pearls)!`);
+        return res.state;
+      });
+      void syncActionToCloud({ type: 'COLLECT_PEARL', collectibleId: hitPearl.id });
+      return;
     }
 
     const hitShrimp = hitTestShrimp(currentTank, worldRef.current, vx, vy);
@@ -262,17 +273,7 @@ export function useTerrariumCanvas({
       const targetId = draggingDecorIdRef.current;
       const target = tankRef.current.placedDecor.find((d) => d.id === targetId);
       if (!target) return;
-      const def = DECOR_BY_ID[target.decorId];
-      const w = def?.width ?? 16;
-      const h = def?.height ?? 16;
-      const nx = Math.max(
-        JAR_RECT.waterX + 2,
-        Math.min(JAR_RECT.waterX + JAR_RECT.waterWidth - w - 2, Math.round(vx - w / 2)),
-      );
-      const ny = Math.max(
-        JAR_RECT.waterY + 6,
-        Math.min(JAR_RECT.substrateY - h + 2, Math.round(vy - h / 2)),
-      );
+      const { x: nx, y: ny } = clampDecorDragPosition(target.decorId, vx, vy);
       setTank(
         (prev) =>
           applyPlayerAction(
@@ -300,6 +301,7 @@ export function useTerrariumCanvas({
       }
     }
     isPointerDownRef.current = false;
+    worldRef.current.isScraping = false;
     draggingDecorIdRef.current = null;
   };
 
@@ -311,7 +313,6 @@ export function useTerrariumCanvas({
   return {
     canvasRef,
     scale,
-    isPointerDownRef,
     handlePointerDown,
     handlePointerMove,
     handlePointerUp,

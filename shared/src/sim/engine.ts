@@ -1,5 +1,7 @@
 import { getDecorItem, getHatItem, getJarTier, getShrimpSpecies } from '../catalog/index.js';
 import type {
+  DecorItemDef,
+  DecorLayer,
   PlacedDecor,
   ShopPurchaseKind,
   ShopPurchaseResult,
@@ -12,11 +14,70 @@ import type {
   TankState,
   TankStats,
 } from '../types.js';
-import { SIM_CONFIG } from './constants.js';
+import { DEFAULT_DECOR_DIMENSIONS, SIM_CONFIG, TANK_WATER_BOUNDS } from './constants.js';
 import { createRng, hashStringToSeed, type SeededRng } from './rng.js';
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
+}
+
+/** Clamps a decor item's virtual-pixel position inside the jar's valid bounds for its layer. */
+export function clampDecorPosition(
+  decorDef: Pick<DecorItemDef, 'width' | 'height' | 'layer'>,
+  x: number,
+  y: number,
+): { x: number; y: number } {
+  const minX = TANK_WATER_BOUNDS.waterX + 2;
+  const maxX = Math.max(
+    minX,
+    TANK_WATER_BOUNDS.waterX + TANK_WATER_BOUNDS.waterWidth - decorDef.width - 2,
+  );
+  const minY =
+    decorDef.layer === 'surface' ? TANK_WATER_BOUNDS.waterY - 2 : TANK_WATER_BOUNDS.waterY + 6;
+  const maxY =
+    decorDef.layer === 'surface'
+      ? TANK_WATER_BOUNDS.waterY + 2
+      : Math.max(minY, TANK_WATER_BOUNDS.substrateY - decorDef.height + 2);
+
+  return {
+    x: Math.round(clamp(x, minX, maxX)),
+    y: Math.round(clamp(y, minY, maxY)),
+  };
+}
+
+/** Returns the catalog footprint for a decor ID, falling back to default dimensions for unknown IDs. */
+export function getDecorFootprint(
+  decorId: string,
+  fallbackLayer: DecorLayer = 'midground',
+): Pick<DecorItemDef, 'width' | 'height' | 'layer'> {
+  return getDecorItem(decorId) ?? { ...DEFAULT_DECOR_DIMENSIONS, layer: fallbackLayer };
+}
+
+/** Clamps a placed decor item's coordinates into valid jar bounds for its layer. */
+export function clampPlacedDecor(placed: PlacedDecor): PlacedDecor {
+  const clamped = clampDecorPosition(
+    getDecorFootprint(placed.decorId, placed.layer),
+    placed.x,
+    placed.y,
+  );
+  return { ...placed, x: clamped.x, y: clamped.y };
+}
+
+/** Clamps every placed decor item in a list into valid jar bounds. */
+export function clampPlacedDecorList(placedDecor: readonly PlacedDecor[]): PlacedDecor[] {
+  return placedDecor.map(clampPlacedDecor);
+}
+
+/** Clamps a 5x5 molt pearl collectible onto the substrate inside the jar glass. */
+export function clampCollectiblePosition(x: number, y: number): { x: number; y: number } {
+  const minX = TANK_WATER_BOUNDS.waterX + 8;
+  const maxX = TANK_WATER_BOUNDS.waterX + TANK_WATER_BOUNDS.waterWidth - 13;
+  const minY = TANK_WATER_BOUNDS.substrateY - 5;
+  const maxY = TANK_WATER_BOUNDS.substrateY + 2;
+  return {
+    x: Math.round(clamp(x, minX, maxX)),
+    y: Math.round(clamp(y, minY, maxY)),
+  };
 }
 
 export function computeComfortScore(
@@ -364,12 +425,19 @@ function advanceSingleStep(
         const chance = SIM_CONFIG.BASE_MOLT_CHANCE_PER_SHRIMP_PER_HOUR * moodMultiplier;
         if (rng.next() < chance) {
           const collectibleId = `pearl_${state.id}_${Math.floor(rng.next() * 1e9)}`;
+          const pos = clampCollectiblePosition(
+            rng.range(
+              TANK_WATER_BOUNDS.waterX + 8,
+              TANK_WATER_BOUNDS.waterX + TANK_WATER_BOUNDS.waterWidth - 13,
+            ),
+            rng.range(TANK_WATER_BOUNDS.substrateY - 5, TANK_WATER_BOUNDS.substrateY + 2),
+          );
           const collectible: TankCollectible = {
             id: collectibleId,
             kind: 'molt_pearl',
             pearlValue: SIM_CONFIG.BASE_PEARL_VALUE,
-            x: Math.round(rng.range(70, 250)),
-            y: Math.round(rng.range(155, 178)),
+            x: pos.x,
+            y: pos.y,
             spawnedAt: stepTimestampIso,
           };
           state.collectibles.push(collectible);
@@ -495,11 +563,13 @@ export function applyPlayerAction(
 
   switch (action.type) {
     case 'FEED': {
+      if (action.amount !== undefined && !Number.isFinite(action.amount)) break;
       const amount = action.amount ?? SIM_CONFIG.DEFAULT_FEED_AMOUNT;
       state.stats.foodLevel = clamp(state.stats.foodLevel + Math.max(0, amount), 0, 100);
       break;
     }
     case 'REFRESH_WATER': {
+      if (action.amount !== undefined && !Number.isFinite(action.amount)) break;
       const nowMs = Date.parse(nowIso);
       const lastRefreshMs = state.lastWaterRefreshAt ? Date.parse(state.lastWaterRefreshAt) : 0;
       const elapsedSinceRefresh = (nowMs - lastRefreshMs) / 1000;
@@ -511,6 +581,7 @@ export function applyPlayerAction(
       break;
     }
     case 'SCRAPE_ALGAE': {
+      if (!Number.isFinite(action.amount)) break;
       const scrapeAmount = Math.max(0, action.amount);
       const before = state.stats.algaeLevel;
       state.stats.algaeLevel = clamp(state.stats.algaeLevel - scrapeAmount, 0, 100);
@@ -562,6 +633,7 @@ export function applyPlayerAction(
       break;
     }
     case 'PLACE_DECOR': {
+      if (!Number.isFinite(action.x) || !Number.isFinite(action.y)) break;
       const def = getDecorItem(action.decorId);
       const jar = getJarTier(state.jarId);
       if (!def || !jar || state.placedDecor.length >= jar.maxDecorSlots) break;
@@ -575,24 +647,40 @@ export function applyPlayerAction(
         state.ownedDecor[action.decorId] = available - 1;
       }
 
-      const id =
-        action.placedDecorId ??
-        `decor_${state.id}_${state.placedDecor.length + 1}_${Date.parse(nowIso) || 0}`;
+      const existingIds = new Set(state.placedDecor.map((d) => d.id));
+      const requestedId =
+        typeof action.placedDecorId === 'string' && action.placedDecorId.length > 0
+          ? action.placedDecorId
+          : undefined;
+      const baseId = `decor_${state.id}_${state.placedDecor.length + 1}_${Date.parse(nowIso) || 0}`;
+      let id = requestedId && !existingIds.has(requestedId) ? requestedId : baseId;
+      let suffix = 1;
+      while (existingIds.has(id)) {
+        id = `${baseId}_${suffix++}`;
+      }
+
+      const clamped = clampDecorPosition(def, action.x, action.y);
       state.placedDecor.push({
         id,
         decorId: def.decorId,
-        x: Math.round(action.x),
-        y: Math.round(action.y),
+        x: clamped.x,
+        y: clamped.y,
         layer: def.layer,
         flipped: false,
       });
       break;
     }
     case 'MOVE_DECOR': {
+      if (!Number.isFinite(action.x) || !Number.isFinite(action.y)) break;
       const target = state.placedDecor.find((d) => d.id === action.placedDecorId);
       if (target) {
-        target.x = Math.round(action.x);
-        target.y = Math.round(action.y);
+        const clamped = clampDecorPosition(
+          getDecorFootprint(target.decorId, target.layer),
+          action.x,
+          action.y,
+        );
+        target.x = clamped.x;
+        target.y = clamped.y;
       }
       break;
     }
@@ -763,7 +851,7 @@ export function createStarterTank(params: {
       id: `${id}_decor_1`,
       decorId: 'marimo_moss_ball',
       x: 120,
-      y: 165,
+      y: 136,
       layer: 'midground',
       flipped: false,
     },
@@ -771,7 +859,7 @@ export function createStarterTank(params: {
       id: `${id}_decor_2`,
       decorId: 'river_pebbles',
       x: 185,
-      y: 170,
+      y: 138,
       layer: 'midground',
       flipped: false,
     },

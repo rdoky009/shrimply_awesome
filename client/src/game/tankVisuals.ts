@@ -1,4 +1,15 @@
-import { DECOR_BY_ID, HAT_BY_ID, type ShrimpEntity, type TankState } from '@shrimply/shared';
+import {
+  DECOR_BY_ID,
+  HAT_BY_ID,
+  TANK_WATER_BOUNDS,
+  clampDecorPosition,
+  getDecorFootprint,
+  type DecorLayer,
+  type PlacedDecor,
+  type ShrimpEntity,
+  type TankCollectible,
+  type TankState,
+} from '@shrimply/shared';
 
 export const VIRTUAL_WIDTH = 320;
 export const VIRTUAL_HEIGHT = 200;
@@ -9,13 +20,8 @@ export const JAR_RECT = {
   y: 28,
   width: 180,
   height: 136,
-  /** Inner water region inside the glass walls. */
-  waterX: 76,
-  waterY: 42,
-  waterWidth: 168,
   waterHeight: 108,
-  /** Y coordinate of the gravel/substrate floor. */
-  substrateY: 146,
+  ...TANK_WATER_BOUNDS,
 } as const;
 
 export const ALGAE_CELL_SIZE = 8;
@@ -73,6 +79,8 @@ export interface TankVisualWorld {
   algaeGrid: number[];
   /** Accumulated scraped algae waiting to be flushed to simulation. */
   pendingAlgaeScrape: number;
+  /** True while the user is actively dragging the algae scraper across the glass. */
+  isScraping: boolean;
   timeSeconds: number;
 }
 
@@ -111,6 +119,7 @@ export function createTankVisualWorld(tank: TankState): TankVisualWorld {
     floatingTexts: [],
     algaeGrid: new Array<number>(ALGAE_COLS * ALGAE_ROWS).fill(0),
     pendingAlgaeScrape: 0,
+    isScraping: false,
     timeSeconds: 0,
   };
 
@@ -194,6 +203,13 @@ export function syncAlgaeGridToLevel(world: TankVisualWorld, algaeLevel: number)
   }
 }
 
+/** Reconciles the visual algae grid with simulation/server state unless the player is actively scraping. */
+export function reconcileAlgaeGrid(world: TankVisualWorld, serverAlgaeLevel: number): void {
+  if (world.isScraping) return;
+  const effectiveAlgae = Math.max(0, serverAlgaeLevel - world.pendingAlgaeScrape);
+  syncAlgaeGridToLevel(world, effectiveAlgae);
+}
+
 export function spawnFoodPellets(world: TankVisualWorld, clickX: number): void {
   const clampedX = clamp(
     clickX,
@@ -254,6 +270,58 @@ export function tapGlass(world: TankVisualWorld, tank: TankState): void {
       }
     }
   }
+}
+
+export function isInsideJar(vx: number, vy: number): boolean {
+  return (
+    vx >= JAR_RECT.waterX &&
+    vx <= JAR_RECT.waterX + JAR_RECT.waterWidth &&
+    vy >= JAR_RECT.waterY - 6 &&
+    vy <= JAR_RECT.substrateY + 8
+  );
+}
+
+const DECOR_HIT_LAYERS: readonly DecorLayer[] = ['surface', 'midground', 'background'];
+
+export function hitTestDecor(tank: TankState, vx: number, vy: number): PlacedDecor | null {
+  for (const layer of DECOR_HIT_LAYERS) {
+    for (let i = tank.placedDecor.length - 1; i >= 0; i--) {
+      const d = tank.placedDecor[i]!;
+      if (d.layer !== layer) continue;
+      const { width: w, height: h } = getDecorFootprint(d.decorId, d.layer);
+      if (vx >= d.x - 2 && vx <= d.x + w + 2 && vy >= d.y - 2 && vy <= d.y + h + 2) {
+        return d;
+      }
+    }
+  }
+  return null;
+}
+
+export function hitTestCollectible(tank: TankState, vx: number, vy: number): TankCollectible | null {
+  for (const c of tank.collectibles) {
+    if (vx >= c.x - 4 && vx <= c.x + 9 && vy >= c.y - 4 && vy <= c.y + 9) {
+      return c;
+    }
+  }
+  return null;
+}
+
+export function clampDecorDragPosition(
+  decorId: string,
+  vx: number,
+  vy: number,
+): { x: number; y: number } {
+  const footprint = getDecorFootprint(decorId);
+  return clampDecorPosition(footprint, vx - footprint.width / 2, vy - footprint.height / 2);
+}
+
+export function getDefaultDecorPlacement(decorId: string): { x: number; y: number } | null {
+  const def = DECOR_BY_ID[decorId];
+  if (!def) return null;
+  const randSpan = Math.max(0, JAR_RECT.waterWidth - def.width - 40);
+  const rawX = JAR_RECT.waterX + 20 + Math.random() * randSpan;
+  const rawY = def.layer === 'surface' ? JAR_RECT.waterY - 1 : JAR_RECT.substrateY - def.height + 1;
+  return clampDecorPosition(def, rawX, rawY);
 }
 
 export function hitTestShrimp(

@@ -59,18 +59,20 @@ export function TopBar({
             </button>
           </>
         ) : (
-          <button type="button" className="btn-small" onClick={onOpenAuth}>
-            Cloud Sync / Sign In
-          </button>
+          <>
+            <button type="button" className="btn-small" onClick={onOpenAuth}>
+              Cloud Sync / Sign In
+            </button>
+            <button
+              type="button"
+              className="btn-small"
+              onClick={() => onTimeSkip(12)}
+              title="Preview 12 hours of real-time catch-up"
+            >
+              +12h Preview
+            </button>
+          </>
         )}
-        <button
-          type="button"
-          className="btn-small"
-          onClick={() => onTimeSkip(12)}
-          title="Preview 12 hours of real-time catch-up"
-        >
-          +12h Preview
-        </button>
       </div>
     </header>
   );

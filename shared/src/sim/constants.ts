@@ -69,3 +69,17 @@ export const SIM_CONFIG = {
   FINE_STEP_CUTOFF_SECONDS: 7 * 24 * 3600, // Use 1-min steps up to 7 days
   FAST_FORWARD_CUTOFF_SECONDS: 30 * 24 * 3600, // Analytical fast-forward beyond 30 days
 } as const;
+
+/** Logical water & substrate bounds inside the jar in virtual pixels. */
+export const TANK_WATER_BOUNDS = {
+  waterX: 76,
+  waterY: 42,
+  waterWidth: 168,
+  substrateY: 146,
+} as const;
+
+/** Default virtual-pixel footprint when a placed decor ID is missing from the catalog. */
+export const DEFAULT_DECOR_DIMENSIONS = {
+  width: 16,
+  height: 16,
+} as const;

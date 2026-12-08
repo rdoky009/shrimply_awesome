@@ -37,7 +37,7 @@ The UI should feel like a warm, uncluttered desk nook—never a spreadsheet or d
 
 ### Layout
 - **Centerpiece:** The pixel-art terrarium canvas takes 70–80% of the viewport.
-- **Top Bar (Minimal):** Tank name, Jar Tier badge, Mood badge, Pearl counter, quick buttons for **Shop**, **Shrimp Journal**, **Sound** toggle, account/cloud sync controls, and a **`+12h Preview`** button to preview real-time catch-up locally.
+- **Top Bar (Minimal):** Tank name, Jar Tier badge, Mood badge, Pearl counter, quick buttons for **Shop**, **Shrimp Journal**, **Sound** toggle, account/cloud sync controls, and a **`+12h Preview`** button (shown in local preview mode only) to preview real-time catch-up locally.
 - **Bottom Tool Dock (Tactile Caretaking):**
   1. **Inspect / Hand (Default):** Click shrimp to see nickname/mood/species and equip or swap **Shrimp Hats** from your wardrobe; click Pearls/Molts to collect; gently tap glass to make thriving shrimp hop.
   2. **Algae Scraper:** Cursor becomes a tiny pixel squeegee; click-and-drag across the jar glass to scrub algae cells off in real time.

@@ -1,6 +1,7 @@
 import { DECOR_CATALOG, HAT_CATALOG, JAR_CATALOG, SHRIMP_CATALOG } from '@shrimply/shared';
+import { JAR_RECT } from '../game/tankVisuals';
 
-export type PlaceholderShape = 'rect' | 'circle' | 'diamond' | 'arch' | 'jar' | 'plant';
+export type PlaceholderShape = 'rect' | 'circle' | 'diamond' | 'arch' | 'jar' | 'plant' | 'surface_plant';
 
 export interface AssetSpec {
   key: string;
@@ -48,7 +49,11 @@ function buildManifest(): Record<string, AssetSpec> {
   // Decor items from shared catalog
   for (const decor of DECOR_CATALOG) {
     let shape: PlaceholderShape = 'rect';
-    if (decor.decorId === 'marimo_moss_ball') {
+    let accentColor: string | undefined;
+    if (decor.layer === 'surface') {
+      shape = 'surface_plant';
+      accentColor = '#2D6A4F';
+    } else if (decor.decorId === 'marimo_moss_ball') {
       shape = 'circle';
     } else if (decor.decorId === 'mini_torii') {
       shape = 'arch';
@@ -63,6 +68,7 @@ function buildManifest(): Record<string, AssetSpec> {
       placeholder: {
         shape,
         color: decor.placeholderColor,
+        ...(accentColor ? { accentColor } : {}),
       },
     };
   }
@@ -71,8 +77,8 @@ function buildManifest(): Record<string, AssetSpec> {
   for (const jar of JAR_CATALOG) {
     manifest[jar.assetKey] = {
       key: jar.assetKey,
-      width: 180,
-      height: 132,
+      width: JAR_RECT.width,
+      height: JAR_RECT.height,
       placeholder: {
         shape: 'jar',
         color: jar.placeholderColor,
@@ -113,6 +119,17 @@ function buildManifest(): Record<string, AssetSpec> {
       shape: 'diamond',
       color: '#F8F9FA',
       accentColor: '#A8DADC',
+    },
+  };
+
+  manifest['tool_algae_scraper'] = {
+    key: 'tool_algae_scraper',
+    width: 12,
+    height: 8,
+    placeholder: {
+      shape: 'rect',
+      color: '#E07A5F',
+      accentColor: '#2F3E46',
     },
   };
 

@@ -4,13 +4,12 @@ import {
   JAR_CATALOG,
   SHRIMP_CATALOG,
   applyShopPurchase,
-  simulateElapsedTime,
   type ShopPurchaseKind,
   type SimulationEvent,
   type TankState,
 } from '@shrimply/shared';
 import { getPool } from '../db/pool.js';
-import { loadTankState, persistTankState } from './tankService.js';
+import { withCaughtUpTankTransaction } from './tankService.js';
 
 export async function getShopOverview(userId: string) {
   const [userRes, tankRes, invRes, journalRes] = await Promise.all([
@@ -55,36 +54,29 @@ export async function purchaseShopItem(
   kind: ShopPurchaseKind,
   itemId: string,
 ): Promise<PurchaseServiceResult> {
-  const client = await getPool().connect();
-  try {
-    await client.query('BEGIN');
-    const loaded = await loadTankState(client, userId);
-    if (!loaded) {
-      await client.query('ROLLBACK');
-      return { ok: false, status: 404, error: 'No active tank found' };
-    }
+  const result = await withCaughtUpTankTransaction<PurchaseServiceResult>(
+    userId,
+    {},
+    ({ caughtUp, nowIso }) => {
+      const purchaseRes = applyShopPurchase(caughtUp.state, { kind, itemId }, nowIso);
+      if (!purchaseRes.ok) {
+        return {
+          commit: false,
+          result: { ok: false, status: 400, error: purchaseRes.error },
+        };
+      }
+      return {
+        commit: true,
+        nextState: purchaseRes.state,
+        result: {
+          ok: true,
+          status: 200,
+          tank: purchaseRes.state,
+          events: [...caughtUp.events, ...purchaseRes.events],
+        },
+      };
+    },
+  );
 
-    const nowIso = new Date().toISOString();
-    const caughtUp = simulateElapsedTime(loaded, nowIso);
-    const purchaseRes = applyShopPurchase(caughtUp.state, { kind, itemId }, nowIso);
-    if (!purchaseRes.ok) {
-      await client.query('ROLLBACK');
-      return { ok: false, status: 400, error: purchaseRes.error };
-    }
-
-    await persistTankState(client, userId, purchaseRes.state);
-    await client.query('COMMIT');
-
-    return {
-      ok: true,
-      status: 200,
-      tank: purchaseRes.state,
-      events: [...caughtUp.events, ...purchaseRes.events],
-    };
-  } catch (err) {
-    await client.query('ROLLBACK');
-    throw err;
-  } finally {
-    client.release();
-  }
+  return result ?? { ok: false, status: 404, error: 'No active tank found' };
 }

@@ -54,10 +54,13 @@ The experience sits at the intersection of a **Tamagotchi-style living pet** and
 - Breeding (berried state -> shrimplets) and **Shrimp Journal** discovery log.
 - Placeholder-first pixel-art renderer with swappable asset manifest.
 
+### Implemented Post-MVP Polish (Milestone 5+)
+- **Toggleable cozy soundscape:** Optional gentle water, scraping, feed plop, and pearl chimes.
+- **Cosmetic Shrimp Hats:** Purchasable hats in the shop that can be equipped, swapped, and stored in Inspect mode.
+
 ### Out of Scope for MVP (Planned for Post-MVP)
 - **Multiple tanks per user** (DB schema supports it from day one; UI comes in a later milestone).
 - **Visiting friends' tanks** (read-only/treat-dropping social visits via shareable link; `is_public` & `share_slug` reserved in DB).
-- Sound effects & ambient lo-fi audio toggle (planned as a polish milestone).
 - Trading/gifting shrimp between players.
 - Native mobile apps (web-first, responsive layout).
 
