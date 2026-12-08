@@ -21,7 +21,7 @@ Three pillars are tracked as **tank-level environment stats** (`waterClarity`, `
 
 - **Uniform Starting Food:** Starter, newly bought, and newly hatched shrimp all start at `foodLevel = 65`.
 - **Persisted Pellets:** Dropping food (`FEED`) creates a first-class `TankPellet` in `TankState` (and `tank_pellets` in PostgreSQL) with `bitesRemaining = 3` (`+10` food per bite), up to an active cap of `24` pellets (`SIM_CONFIG.MAX_PELLETS`) in the jar at once so the floor stays tidy.
-- **Fullness & Sharing:** Shrimp ignore pellets at `foodLevel >= 85`. Hungry shrimp (`< 85`) swim to pellets, nibble bite-by-bite (`EAT_PELLET`), and stop mid-pellet upon reaching `100`, leaving any remaining bites for other hungry shrimp.
+- **Fullness & Sharing:** Shrimp ignore pellets at `foodLevel >= 85`. Hungry shrimp (`< 85`) swim to pellets, nibble bite-by-bite (`EAT_PELLET`), and stop mid-pellet upon reaching `100`, leaving any remaining bites for other hungry shrimp. Only the shrimp actively nibbling a pellet (`lastEatenByShrimpId`) may continue past `85` up to `100`, and fresh pellets require a brief sink/graze window (`PELLET_MIN_EAT_AGE_SECONDS`) before bites are accepted.
 - **2-Hour Spoilage Window:** Uneaten pellets stay edible for ~2 hours (`PELLET_SPOIL_SECONDS`). Any pellet still remaining at 2 hours spoils and dissolves into the water, lowering `waterClarity` and raising `algaeLevel` proportional to its remaining bites (replacing the old jar-level overfeeding penalty).
 
 ---
@@ -40,8 +40,8 @@ The terrarium runs continuously in real time using UTC timestamps:
 - **100% Recoverable, Zero Death:** Shrimp **never** die, disappear, or lose levels/unlocks. A few satisfying minutes of scraping the glass, refreshing the water, and dropping food pellets brings the colony right back to vibrant health.
 - **Deterministic Step Integration:** To avoid floating-point drift between 1-second live ticks and multi-day offline catch-up, offline catch-up integrates in fixed discrete steps (e.g., 1-minute or 5-minute buckets, capped at a reasonable max iteration count with analytical fast-forward for very long absences like >30 days).
 - **Live vs. Offline Pellet Handling:**
-  - During **live 1Hz ticks**, `simulateElapsedTime` decays each shrimp's `foodLevel` and expires/spoils any pellets that reach 2 hours old, while leaving fresh pellets for the client's visual shrimp AI to swim to and eat via `EAT_PELLET`.
-  - During **offline catch-up / time-skip**, `simulateElapsedTime` deterministically feeds hungry shrimp (`< 85`, hungriest first, stopping at `100`) from available edible pellets step-by-step before any leftover pellets spoil at 2 hours.
+  - During **live 1Hz ticks** and live action syncs (`POST /api/tanks/:tankId/actions`, `POST /api/shop/buy`), `simulateElapsedTime(..., { autoEatPellets: false })` decays each shrimp's `foodLevel` and expires/spoils any pellets that reach 2 hours old, while leaving fresh pellets for the client's visual shrimp AI to swim to and eat via `EAT_PELLET`.
+  - During **offline catch-up (`GET /api/tanks/active`) / time-skip**, `simulateElapsedTime(..., { autoEatPellets: true })` deterministically feeds hungry shrimp (`< 85`, hungriest first, stopping at `100`) from available edible pellets step-by-step before any leftover pellets spoil at 2 hours.
 
 ### Baseline Decay Rates (Tunable Constants in `shared/sim/constants.ts`)
 
@@ -67,7 +67,7 @@ Each shrimp computes its own **individual wellness** score (`0 – 100`) from th
 
 | Mood | Wellness Range | Visual & Behavioral Signals | Economy & Breeding Impact |
 | :--- | :--- | :--- | :--- |
-| **Thriving** | `75 – 100` | Full vibrant colors, occasional shimmer particles, active swimming/grazing, swarms food pellets. | **1.5x** molt/pearl rate; eligible to become **berried** (breed); unlocks rare whimsical morph triggers. |
+| **Thriving** | `75 – 100` | Full vibrant colors, occasional shimmer particles, active swimming/grazing, eagerly swims to food pellets when hungry. | **1.5x** molt/pearl rate; eligible to become **berried** (breed); unlocks rare whimsical morph triggers. |
 | **Content** | `40 – 74` | Normal colors, calm cruising and grazing. | **1.0x** molt/pearl rate; low breeding chance. |
 | **Sulking** | `0 – 39` | Desaturated/dull tint, retreats into moss/decor hiding spots, slow movement, occasional tiny `"..."` or sleepy bubble emote. | **0x** breeding; molt/pearl drops pause until cared for. **Never dies.** |
 

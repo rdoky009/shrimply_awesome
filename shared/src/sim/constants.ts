@@ -1,5 +1,7 @@
 export const SIM_CONFIG = {
   /** Per-shrimp food & pellet constants. */
+  MIN_SHRIMP_FOOD_LEVEL: 0,
+  MAX_SHRIMP_FOOD_LEVEL: 100,
   STARTING_SHRIMP_FOOD_LEVEL: 65,
   ADULT_FOOD_DECAY_PER_HOUR: 2.5,
   SHRIMPLET_FOOD_DECAY_PER_HOUR: 3.5,
@@ -8,11 +10,10 @@ export const SIM_CONFIG = {
   PELLET_INITIAL_BITES: 3,
   PELLET_FOOD_PER_BITE: 10,
   MAX_PELLETS: 24,
+  PELLET_MIN_EAT_AGE_SECONDS: 0.4,
   PELLET_SPOIL_SECONDS: 2 * 3600,
   PELLET_SPOIL_CLARITY_PENALTY_PER_BITE: 2.0,
   PELLET_SPOIL_ALGAE_BONUS_PER_BITE: 1.5,
-  /** Short live ticks (< 60s) leave fresh pellets for client visual AI; longer catch-ups auto-eat. */
-  PELLET_AUTO_EAT_ELAPSED_THRESHOLD_SECONDS: 60,
 
   /** Base hourly environment rates (tunable in one place). */
   WATER_CLARITY_DECAY_PER_HOUR: 1.2,

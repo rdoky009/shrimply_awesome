@@ -59,6 +59,7 @@ interface PelletRow {
   y: number;
   bites_remaining: number;
   spawned_at: Date;
+  last_eaten_by_shrimp_id: string | null;
 }
 
 interface DecorRow {
@@ -198,6 +199,7 @@ export async function loadTankState(
       y: pos.y,
       bitesRemaining: p.bites_remaining,
       spawnedAt: p.spawned_at.toISOString(),
+      lastEatenByShrimpId: p.last_eaten_by_shrimp_id ?? null,
     };
   });
 
@@ -254,6 +256,40 @@ async function syncUserInventory(
   }
 }
 
+async function syncTankRowsById<T extends { id: string }>(
+  client: pg.PoolClient,
+  tankId: string,
+  table: 'placed_decor' | 'tank_pellets',
+  items: T[],
+  ops: {
+    update: (item: T) => Promise<void>;
+    insert: (item: T) => Promise<string>;
+  },
+): Promise<void> {
+  const existingRes = await client.query<{ id: string }>(
+    `SELECT id FROM ${table} WHERE tank_id = $1`,
+    [tankId],
+  );
+  const existingIds = new Set(existingRes.rows.map((r) => r.id));
+  const keptIds = new Set(items.map((item) => item.id));
+
+  for (const oldId of existingIds) {
+    if (!keptIds.has(oldId)) {
+      await client.query(`DELETE FROM ${table} WHERE id = $1 AND tank_id = $2`, [oldId, tankId]);
+    }
+  }
+
+  const syncedIds = new Set<string>();
+  for (const item of items) {
+    if (existingIds.has(item.id) && !syncedIds.has(item.id)) {
+      syncedIds.add(item.id);
+      await ops.update(item);
+    } else {
+      item.id = await ops.insert(item);
+    }
+  }
+}
+
 export async function persistTankState(
   client: pg.PoolClient,
   userId: string,
@@ -293,6 +329,7 @@ export async function persistTankState(
     [state.id],
   );
   const existingIds = new Set(existingShrimpRes.rows.map((r) => r.id));
+  const shrimpIdRemap = new Map<string, string>();
 
   for (const s of state.shrimp) {
     if (existingIds.has(s.id)) {
@@ -322,6 +359,7 @@ export async function persistTankState(
         ],
       );
     } else {
+      const oldId = s.id;
       const inserted = await client.query<{ id: string }>(
         `INSERT INTO shrimp (tank_id, species_id, nickname, life_stage, age_seconds, food_level, is_berried, berried_remaining_seconds, x, y, facing, hat_id)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
@@ -342,44 +380,36 @@ export async function persistTankState(
         ],
       );
       s.id = inserted.rows[0]!.id;
+      shrimpIdRemap.set(oldId, s.id);
+    }
+  }
+
+  const persistedShrimpIds = new Set(state.shrimp.map((s) => s.id));
+  for (const p of state.pellets) {
+    if (p.lastEatenByShrimpId) {
+      const mapped = shrimpIdRemap.get(p.lastEatenByShrimpId) ?? p.lastEatenByShrimpId;
+      p.lastEatenByShrimpId = persistedShrimpIds.has(mapped) ? mapped : null;
     }
   }
 
   // Sync placed_decor preserving existing UUIDs
-  const existingDecorRes = await client.query<{ id: string }>(
-    `SELECT id FROM placed_decor WHERE tank_id = $1`,
-    [state.id],
-  );
-  const existingDecorIds = new Set(existingDecorRes.rows.map((r) => r.id));
-  const keptDecorIds = new Set(state.placedDecor.map((d) => d.id));
-
-  for (const oldId of existingDecorIds) {
-    if (!keptDecorIds.has(oldId)) {
-      await client.query(`DELETE FROM placed_decor WHERE id = $1 AND tank_id = $2`, [
-        oldId,
-        state.id,
-      ]);
-    }
-  }
-
-  const updatedDecorIds = new Set<string>();
-  for (const d of state.placedDecor) {
-    if (existingDecorIds.has(d.id) && !updatedDecorIds.has(d.id)) {
-      updatedDecorIds.add(d.id);
+  await syncTankRowsById(client, state.id, 'placed_decor', state.placedDecor, {
+    update: async (d) => {
       await client.query(
         `UPDATE placed_decor SET x = $1, y = $2, layer = $3, flipped = $4 WHERE id = $5`,
         [Math.round(d.x), Math.round(d.y), d.layer, d.flipped, d.id],
       );
-    } else {
+    },
+    insert: async (d) => {
       const inserted = await client.query<{ id: string }>(
         `INSERT INTO placed_decor (tank_id, item_id, x, y, layer, flipped)
          VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING id`,
         [state.id, d.decorId, Math.round(d.x), Math.round(d.y), d.layer, d.flipped],
       );
-      d.id = inserted.rows[0]!.id;
-    }
-  }
+      return inserted.rows[0]!.id;
+    },
+  });
 
   // Sync collectibles cleanly
   await client.query(`DELETE FROM tank_collectibles WHERE tank_id = $1`, [state.id]);
@@ -394,40 +424,23 @@ export async function persistTankState(
   }
 
   // Sync tank_pellets preserving existing UUIDs
-  const existingPelletsRes = await client.query<{ id: string }>(
-    `SELECT id FROM tank_pellets WHERE tank_id = $1`,
-    [state.id],
-  );
-  const existingPelletIds = new Set(existingPelletsRes.rows.map((r) => r.id));
-  const keptPelletIds = new Set(state.pellets.map((p) => p.id));
-
-  for (const oldId of existingPelletIds) {
-    if (!keptPelletIds.has(oldId)) {
-      await client.query(`DELETE FROM tank_pellets WHERE id = $1 AND tank_id = $2`, [
-        oldId,
-        state.id,
-      ]);
-    }
-  }
-
-  const updatedPelletIds = new Set<string>();
-  for (const p of state.pellets) {
-    if (existingPelletIds.has(p.id) && !updatedPelletIds.has(p.id)) {
-      updatedPelletIds.add(p.id);
+  await syncTankRowsById(client, state.id, 'tank_pellets', state.pellets, {
+    update: async (p) => {
       await client.query(
-        `UPDATE tank_pellets SET x = $1, y = $2, bites_remaining = $3 WHERE id = $4`,
-        [p.x, p.y, p.bitesRemaining, p.id],
+        `UPDATE tank_pellets SET x = $1, y = $2, bites_remaining = $3, last_eaten_by_shrimp_id = $4 WHERE id = $5`,
+        [p.x, p.y, p.bitesRemaining, p.lastEatenByShrimpId ?? null, p.id],
       );
-    } else {
+    },
+    insert: async (p) => {
       const inserted = await client.query<{ id: string }>(
-        `INSERT INTO tank_pellets (tank_id, x, y, bites_remaining, spawned_at)
-         VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO tank_pellets (tank_id, x, y, bites_remaining, spawned_at, last_eaten_by_shrimp_id)
+         VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING id`,
-        [state.id, p.x, p.y, p.bitesRemaining, p.spawnedAt],
+        [state.id, p.x, p.y, p.bitesRemaining, p.spawnedAt, p.lastEatenByShrimpId ?? null],
       );
-      p.id = inserted.rows[0]!.id;
-    }
-  }
+      return inserted.rows[0]!.id;
+    },
+  });
 
   // Sync discovered species into journal with timestamp
   for (const speciesId of state.discoveredSpecies) {
@@ -453,7 +466,7 @@ export type CaughtUpTankTxOutcome<T> =
  */
 export async function withCaughtUpTankTransaction<T>(
   userId: string,
-  options: { tankId?: string },
+  options: { tankId?: string; autoEatPellets?: boolean },
   handler: (ctx: {
     caughtUp: ReturnType<typeof simulateElapsedTime>;
     nowIso: string;
@@ -469,7 +482,9 @@ export async function withCaughtUpTankTransaction<T>(
     }
 
     const nowIso = new Date().toISOString();
-    const caughtUp = simulateElapsedTime(loaded, nowIso);
+    const caughtUp = simulateElapsedTime(loaded, nowIso, {
+      autoEatPellets: options.autoEatPellets ?? true,
+    });
     const outcome = await handler({ caughtUp, nowIso });
     if (!outcome.commit) {
       await client.query('ROLLBACK');
@@ -508,15 +523,19 @@ export async function performTankAction(
   tankId: string,
   payload: TankAction,
 ): Promise<{ tank: TankState; events: SimulationEvent[] } | null> {
-  return withCaughtUpTankTransaction(userId, { tankId }, ({ caughtUp, nowIso }) => {
-    const actionRes = applyPlayerAction(caughtUp.state, payload, nowIso);
-    return {
-      commit: true,
-      nextState: actionRes.state,
-      result: {
-        tank: actionRes.state,
-        events: [...caughtUp.events, ...actionRes.events],
-      },
-    };
-  });
+  return withCaughtUpTankTransaction(
+    userId,
+    { tankId, autoEatPellets: false },
+    ({ caughtUp, nowIso }) => {
+      const actionRes = applyPlayerAction(caughtUp.state, payload, nowIso);
+      return {
+        commit: true,
+        nextState: actionRes.state,
+        result: {
+          tank: actionRes.state,
+          events: [...caughtUp.events, ...actionRes.events],
+        },
+      };
+    },
+  );
 }

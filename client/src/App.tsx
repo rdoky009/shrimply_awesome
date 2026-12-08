@@ -46,6 +46,7 @@ import {
   syncVisualWorldWithTank,
 } from './game/tankVisuals';
 import { useCloudTankSync } from './hooks/useCloudTankSync';
+import { usePreviewClock } from './hooks/usePreviewClock';
 import { useTerrariumCanvas } from './hooks/useTerrariumCanvas';
 import './styles.css';
 
@@ -94,16 +95,10 @@ export function App() {
 
   const tankRef = useRef<TankState>(tank);
   const worldRef = useRef(createTankVisualWorld(tank));
-  const previewOffsetMsRef = useRef(0);
 
   tankRef.current = tank;
 
-  const getSimNowIso = useCallback(() => {
-    const candidateMs = Date.now() + previewOffsetMsRef.current;
-    const lastSimMs = Date.parse(tankRef.current.lastSimulatedAt);
-    const effectiveMs = Number.isFinite(lastSimMs) ? Math.max(candidateMs, lastSimMs) : candidateMs;
-    return new Date(effectiveMs).toISOString();
-  }, []);
+  const { getSimNowIso, resetPreviewClock, advancePreviewClock } = usePreviewClock(tankRef);
 
   // Preload any author-supplied sprites
   useEffect(() => {
@@ -148,19 +143,26 @@ export function App() {
     }
   }, []);
 
+  const runtime = useMemo(
+    () => ({
+      tankRef,
+      worldRef,
+      setTank,
+      announceSimEvents,
+    }),
+    [announceSimEvents],
+  );
+
   const { syncActionToCloud, resetCloudSync, setKnownServerPellets } = useCloudTankSync({
     user,
-    tankRef,
-    worldRef,
-    setTank,
+    runtime,
     normalizeTank,
-    announceSimEvents,
   });
 
   const loadCloudTank = useCallback(async () => {
     const res = await getActiveTank();
     const syncedTank = normalizeTank(res.tank);
-    previewOffsetMsRef.current = 0;
+    resetPreviewClock();
     resetCloudSync(syncedTank.pellets);
     tankRef.current = syncedTank;
     setTank(syncedTank);
@@ -170,7 +172,7 @@ export function App() {
       const mins = Math.round(res.elapsedSeconds / 60);
       setStatusMessage(`Cloud synced! Caught up ${mins} min of real-time tank life.`);
     }
-  }, [announceSimEvents, resetCloudSync]);
+  }, [announceSimEvents, resetCloudSync, resetPreviewClock]);
 
   // Check for existing cloud session on startup
   useEffect(() => {
@@ -217,7 +219,7 @@ export function App() {
       for (const bite of bites) {
         const res = applyPlayerAction(
           nextState,
-          { type: 'EAT_PELLET', pelletId: bite.pelletId, shrimpId: bite.shrimpId, bites: 1 },
+          { type: 'EAT_PELLET', pelletId: bite.pelletId, shrimpId: bite.shrimpId },
           nowIso,
         );
         nextState = res.state;
@@ -235,7 +237,6 @@ export function App() {
           type: 'EAT_PELLET',
           pelletId: bite.pelletId,
           shrimpId: bite.shrimpId,
-          bites: 1,
         });
       }
     },
@@ -251,17 +252,14 @@ export function App() {
     handlePointerLeave,
   } = useTerrariumCanvas({
     tank,
-    tankRef,
-    worldRef,
+    runtime,
     activeTool,
     selectedShrimpId,
     selectedDecorId,
-    setTank,
     setSelectedShrimpId,
     setSelectedDecorId,
     setStatusMessage,
     syncActionToCloud,
-    announceSimEvents,
     onFeedPellet: handleFeedPellet,
     onPelletBites: handlePelletBites,
     getNowIso: getSimNowIso,
@@ -270,7 +268,7 @@ export function App() {
   // Lightweight 1Hz local real-time simulation tick
   useEffect(() => {
     const interval = window.setInterval(() => {
-      const res = simulateElapsedTime(tankRef.current, getSimNowIso());
+      const res = simulateElapsedTime(tankRef.current, getSimNowIso(), { autoEatPellets: false });
       tankRef.current = res.state;
       setTank(res.state);
       reconcileAlgaeGrid(worldRef.current, res.state.stats.algaeLevel);
@@ -282,18 +280,13 @@ export function App() {
   }, [announceSimEvents, getSimNowIso]);
 
   const handleTimeSkip = (hours: number) => {
+    if (user) return;
     if (hours > 0) {
       clearTransientCrumbs(worldRef.current);
     }
     const prev = tankRef.current;
-    const baseMs = Math.max(
-      Date.now() + previewOffsetMsRef.current,
-      Date.parse(prev.lastSimulatedAt) || Date.now(),
-    );
-    const targetMs = baseMs + hours * 3600 * 1000;
-    previewOffsetMsRef.current = targetMs - Date.now();
-    const futureIso = new Date(targetMs).toISOString();
-    const res = simulateElapsedTime(prev, futureIso);
+    const futureIso = advancePreviewClock(hours);
+    const res = simulateElapsedTime(prev, futureIso, { autoEatPellets: true });
     tankRef.current = res.state;
     setTank(res.state);
     syncVisualWorldWithTank(worldRef.current, res.state);
@@ -479,7 +472,7 @@ export function App() {
 
   const handleLogout = async () => {
     const freshLocalTank = createLocalPreviewTank();
-    previewOffsetMsRef.current = 0;
+    resetPreviewClock();
     resetCloudSync([]);
     setUser(null);
     setSelectedShrimpId(null);

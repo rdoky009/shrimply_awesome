@@ -62,7 +62,7 @@ Because the tank evolves 24/7 in real time across devices:
    - Client runs `requestAnimationFrame` at 60fps for smooth pixel-art shrimp movement, bobbing plants, sinking food pellets, and shimmer particles.
    - Client runs a lightweight 1Hz local tick using the same `shared/sim` math so stat meters and algae update smoothly without polling.
 3. **On Player Care Action (`POST /api/tanks/:tankId/actions`):**
-   - Player performs an action (`REFRESH_WATER`, `FEED`, `EAT_PELLET`, `SCRAPE_ALGAE`, `COLLECT_PEARL`, `PLACE_DECOR`, `MOVE_DECOR`, `FLIP_DECOR`, `REMOVE_DECOR`, `EQUIP_HAT`). `FEED` spawns a persisted pellet in the jar; when hungry shrimp visually nibble pellets on the canvas, the client syncs `EAT_PELLET` with the bites consumed.
+   - Player performs an action (`REFRESH_WATER`, `FEED`, `EAT_PELLET`, `SCRAPE_ALGAE`, `COLLECT_PEARL`, `PLACE_DECOR`, `MOVE_DECOR`, `FLIP_DECOR`, `REMOVE_DECOR`, `EQUIP_HAT`). `FEED` spawns a persisted pellet in the jar; when hungry shrimp visually nibble pellets on the canvas, the client syncs `EAT_PELLET` for each bite consumed.
    - Client applies an optimistic visual effect (e.g., food pellets drop, algae wipes away immediately) and sends the action to Express.
    - Server runs catch-up to `now`, validates and applies the action in a Postgres transaction, updates `last_simulated_at`, and returns the updated canonical snapshot.
 
@@ -116,12 +116,13 @@ CREATE TABLE shrimp (
 
 -- Persisted Food Pellets sitting/sinking in a Tank
 CREATE TABLE tank_pellets (
-  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  tank_id         UUID NOT NULL REFERENCES tanks(id) ON DELETE CASCADE,
-  x               REAL NOT NULL,
-  y               REAL NOT NULL,
-  bites_remaining INTEGER NOT NULL DEFAULT 3 CHECK (bites_remaining > 0),
-  spawned_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+  id                      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tank_id                 UUID NOT NULL REFERENCES tanks(id) ON DELETE CASCADE,
+  x                       REAL NOT NULL,
+  y                       REAL NOT NULL,
+  bites_remaining         INTEGER NOT NULL DEFAULT 3 CHECK (bites_remaining > 0),
+  spawned_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_eaten_by_shrimp_id UUID REFERENCES shrimp(id) ON DELETE SET NULL
 );
 
 -- Placed Decor / Plants inside a Tank

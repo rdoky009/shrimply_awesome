@@ -13,7 +13,7 @@ import {
 } from '@shrimply/shared';
 import { spriteLoader, type LoadedAsset } from '../assets/SpriteLoader';
 import { PIXEL_FONT_HEIGHT, drawPixelTag } from './pixelFont';
-import { getShrimpFoodColor } from './shrimpFood';
+import { clampShrimpFoodLevel, getShrimpFoodPresentation } from './shrimpFood';
 import {
   ALGAE_CELL_SIZE,
   ALGAE_COLS,
@@ -542,9 +542,9 @@ function drawShrimpFoodBar(
   const barX = Math.max(2, Math.min(VIRTUAL_WIDTH - barW - 2, x + Math.floor(w / 2) - 5));
   const barY = Math.max(2, y - hatH - 5);
 
-  const foodPct = Math.max(0, Math.min(100, entity.foodLevel));
-  const fillW = Math.round((foodPct / 100) * 8);
-  const fillColor = getShrimpFoodColor(entity.foodLevel);
+  const foodPct = clampShrimpFoodLevel(entity.foodLevel);
+  const fillW = Math.round((foodPct / SIM_CONFIG.MAX_SHRIMP_FOOD_LEVEL) * 8);
+  const fillColor = getShrimpFoodPresentation(entity.foodLevel).color;
 
   ctx.fillStyle = '#2F3E46';
   ctx.fillRect(barX, barY, barW, barH);

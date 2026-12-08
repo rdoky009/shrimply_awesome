@@ -56,7 +56,7 @@ export async function purchaseShopItem(
 ): Promise<PurchaseServiceResult> {
   const result = await withCaughtUpTankTransaction<PurchaseServiceResult>(
     userId,
-    {},
+    { autoEatPellets: false },
     ({ caughtUp, nowIso }) => {
       const purchaseRes = applyShopPurchase(caughtUp.state, { kind, itemId }, nowIso);
       if (!purchaseRes.ok) {

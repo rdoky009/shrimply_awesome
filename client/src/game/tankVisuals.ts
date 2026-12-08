@@ -198,7 +198,7 @@ export function syncVisualWorldWithTank(world: TankVisualWorld, tank: TankState)
   const nextPellets: FoodPellet[] = [];
   let hadNewPellet = false;
 
-  for (const p of tank.pellets ?? []) {
+  for (const p of tank.pellets) {
     if (p.bitesRemaining <= 0) continue;
     activePelletIds.add(p.id);
     const existing = existingPellets.get(p.id);
@@ -694,7 +694,7 @@ export function stepVisualWorld(
       ? (world.pellets.find((p) => p.id === vis.targetPelletId) ?? null)
       : null;
 
-    if (targetedPellet && (s.foodLevel >= 100 || targetedPellet.bitesRemaining <= 0)) {
+    if (targetedPellet && (s.foodLevel >= SIM_CONFIG.MAX_SHRIMP_FOOD_LEVEL || targetedPellet.bitesRemaining <= 0)) {
       targetedPellet = null;
       vis.targetPelletId = null;
       vis.grazeTimer = 0;
@@ -749,7 +749,10 @@ export function stepVisualWorld(
             targetedPellet.y,
           );
 
-          const projectedFood = Math.min(100, s.foodLevel + SIM_CONFIG.PELLET_FOOD_PER_BITE);
+          const projectedFood = Math.min(
+            SIM_CONFIG.MAX_SHRIMP_FOOD_LEVEL,
+            s.foodLevel + SIM_CONFIG.PELLET_FOOD_PER_BITE,
+          );
           if (targetedPellet.bitesRemaining <= 0) {
             const idx = world.pellets.indexOf(targetedPellet);
             if (idx !== -1) {
@@ -763,7 +766,7 @@ export function stepVisualWorld(
               world.pellets.length > 0 && projectedFood < SIM_CONFIG.SHRIMP_HUNGRY_THRESHOLD
                 ? randRange(0.15, 0.4)
                 : pickIdlePause(s);
-          } else if (projectedFood >= 100) {
+          } else if (projectedFood >= SIM_CONFIG.MAX_SHRIMP_FOOD_LEVEL) {
             // Shrimp is now full mid-pellet: leave remaining bites for other hungry shrimp
             vis.targetPelletId = null;
             vis.grazeTimer = 0;

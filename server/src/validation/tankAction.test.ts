@@ -13,14 +13,6 @@ describe('parseTankAction', () => {
       pelletId: 'pel1',
       shrimpId: 's1',
     });
-    expect(
-      parseTankAction({ type: 'EAT_PELLET', pelletId: 'pel1', shrimpId: 's1', bites: 2 }),
-    ).toEqual({
-      type: 'EAT_PELLET',
-      pelletId: 'pel1',
-      shrimpId: 's1',
-      bites: 2,
-    });
     expect(parseTankAction({ type: 'REFRESH_WATER' })).toEqual({ type: 'REFRESH_WATER' });
     expect(parseTankAction({ type: 'SCRAPE_ALGAE', amount: 15 })).toEqual({
       type: 'SCRAPE_ALGAE',
@@ -78,6 +70,7 @@ describe('parseTankAction', () => {
     expect(parseTankAction({ type: 'FEED', x: Number.POSITIVE_INFINITY })).toBeNull();
     expect(parseTankAction({ type: 'EAT_PELLET', pelletId: '', shrimpId: 's1' })).toBeNull();
     expect(parseTankAction({ type: 'EAT_PELLET', pelletId: 'p1', shrimpId: '' })).toBeNull();
+    expect(parseTankAction({ type: 'EAT_PELLET', pelletId: 'p1', shrimpId: 's1', bites: 1 })).toBeNull();
     expect(parseTankAction({ type: 'EAT_PELLET', pelletId: 'p1', shrimpId: 's1', bites: 0 })).toBeNull();
     expect(parseTankAction({ type: 'EAT_PELLET', pelletId: 'p1', shrimpId: 's1', bites: 4 })).toBeNull();
     expect(parseTankAction({ type: 'EAT_PELLET', pelletId: 'p1', shrimpId: 's1', bites: 1.5 })).toBeNull();

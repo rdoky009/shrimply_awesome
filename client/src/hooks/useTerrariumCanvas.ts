@@ -4,7 +4,6 @@ import {
   SIM_CONFIG,
   applyPlayerAction,
   clampPelletPosition,
-  type SimulationEvent,
   type TankAction,
   type TankState,
 } from '@shrimply/shared';
@@ -13,7 +12,6 @@ import { type ActiveTool, renderTerrarium } from '../game/renderer';
 import {
   JAR_RECT,
   type PelletBiteEvent,
-  type TankVisualWorld,
   VIRTUAL_HEIGHT,
   VIRTUAL_WIDTH,
   addFloatingText,
@@ -28,6 +26,7 @@ import {
   syncVisualWorldWithTank,
   tapGlass,
 } from '../game/tankVisuals';
+import type { TankRuntime } from './tankRuntime';
 
 function computeIntegerScale(): number {
   const maxW = Math.max(320, window.innerWidth - 48);
@@ -38,17 +37,14 @@ function computeIntegerScale(): number {
 
 interface UseTerrariumCanvasParams {
   tank: TankState;
-  tankRef: React.MutableRefObject<TankState>;
-  worldRef: React.MutableRefObject<TankVisualWorld>;
+  runtime: TankRuntime;
   activeTool: ActiveTool;
   selectedShrimpId: string | null;
   selectedDecorId: string | null;
-  setTank: React.Dispatch<React.SetStateAction<TankState>>;
   setSelectedShrimpId: React.Dispatch<React.SetStateAction<string | null>>;
   setSelectedDecorId: React.Dispatch<React.SetStateAction<string | null>>;
   setStatusMessage: React.Dispatch<React.SetStateAction<string>>;
   syncActionToCloud: (action: TankAction) => Promise<TankState | null>;
-  announceSimEvents: (events: SimulationEvent[]) => void;
   onFeedPellet: (x: number, tempPelletId: string) => void;
   onPelletBites: (bites: PelletBiteEvent[]) => void;
   getNowIso: () => string;
@@ -56,21 +52,19 @@ interface UseTerrariumCanvasParams {
 
 export function useTerrariumCanvas({
   tank,
-  tankRef,
-  worldRef,
+  runtime,
   activeTool,
   selectedShrimpId,
   selectedDecorId,
-  setTank,
   setSelectedShrimpId,
   setSelectedDecorId,
   setStatusMessage,
   syncActionToCloud,
-  announceSimEvents,
   onFeedPellet,
   onPelletBites,
   getNowIso,
 }: UseTerrariumCanvasParams) {
+  const { tankRef, worldRef, setTank, announceSimEvents } = runtime;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [scale, setScale] = useState<number>(() => computeIntegerScale());
   const cursorRef = useRef({ x: 0, y: 0, inside: false });
@@ -218,7 +212,7 @@ export function useTerrariumCanvas({
       } else {
         setStatusMessage('Dropped a sinking food pellet!');
       }
-      const clamped = clampPelletPosition(vx);
+      const clamped = clampPelletPosition(vx, JAR_RECT.waterY + 2);
       const tempPelletId = `pellet_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       cozyAudio.playFeedPlop();
       addFloatingText(worldRef.current, clamped.x, JAR_RECT.waterY + 4, 'Plop!', '#F2CC8F');

@@ -1,41 +1,28 @@
 import { useCallback, useRef } from 'react';
-import type { SimulationEvent, TankAction, TankPellet, TankState } from '@shrimply/shared';
+import type { TankAction, TankPellet, TankState } from '@shrimply/shared';
 import { type AuthUser, postTankAction } from '../api/client';
-import {
-  type TankVisualWorld,
-  reconcileAlgaeGrid,
-  remapVisualPelletId,
-} from '../game/tankVisuals';
+import { createPelletSyncTracker } from '../game/pelletSyncTracker';
+import { reconcileAlgaeGrid, remapVisualPelletId } from '../game/tankVisuals';
+import type { TankRuntime } from './tankRuntime';
 
 interface UseCloudTankSyncParams {
   user: AuthUser | null;
-  tankRef: React.MutableRefObject<TankState>;
-  worldRef: React.MutableRefObject<TankVisualWorld>;
-  setTank: React.Dispatch<React.SetStateAction<TankState>>;
+  runtime: TankRuntime;
   normalizeTank: (tankState: TankState) => TankState;
-  announceSimEvents: (events: SimulationEvent[]) => void;
 }
 
-export function useCloudTankSync({
-  user,
-  tankRef,
-  worldRef,
-  setTank,
-  normalizeTank,
-  announceSimEvents,
-}: UseCloudTankSyncParams) {
+export function useCloudTankSync({ user, runtime, normalizeTank }: UseCloudTankSyncParams) {
+  const { tankRef, worldRef, setTank, announceSimEvents } = runtime;
   const cloudQueueRef = useRef<Promise<void>>(Promise.resolve());
   const pendingCloudCountRef = useRef(0);
-  const pelletIdMapRef = useRef<Map<string, string>>(new Map());
-  const knownServerPelletIdsRef = useRef<Set<string>>(new Set());
+  const pelletTrackerRef = useRef(createPelletSyncTracker());
 
   const setKnownServerPellets = useCallback((pellets: TankPellet[]) => {
-    knownServerPelletIdsRef.current = new Set(pellets.map((p) => p.id));
+    pelletTrackerRef.current.setKnownServerPellets(pellets);
   }, []);
 
   const resetCloudSync = useCallback((pellets: TankPellet[]) => {
-    pelletIdMapRef.current.clear();
-    knownServerPelletIdsRef.current = new Set(pellets.map((p) => p.id));
+    pelletTrackerRef.current.reset(pellets);
     pendingCloudCountRef.current = 0;
   }, []);
 
@@ -54,25 +41,17 @@ export function useCloudTankSync({
 
       cloudQueueRef.current = cloudQueueRef.current.then(async () => {
         try {
-          let resolvedAction: TankAction = action;
-          if (action.type === 'EAT_PELLET') {
-            const mappedId = pelletIdMapRef.current.get(action.pelletId) ?? action.pelletId;
-            resolvedAction = { ...action, pelletId: mappedId };
-          }
-
+          const resolvedAction = pelletTrackerRef.current.resolveAction(action);
           const res = await postTankAction(tankRef.current.id, resolvedAction);
           const syncedTank = normalizeTank(res.tank);
 
-          if (opts?.tempPelletId) {
-            const created = syncedTank.pellets.find(
-              (p) => !knownServerPelletIdsRef.current.has(p.id),
-            );
-            if (created) {
-              pelletIdMapRef.current.set(opts.tempPelletId, created.id);
-              remapVisualPelletId(worldRef.current, opts.tempPelletId, created.id);
-            }
+          const mapped = pelletTrackerRef.current.reconcileServerPellets(
+            syncedTank.pellets,
+            opts?.tempPelletId,
+          );
+          if (mapped) {
+            remapVisualPelletId(worldRef.current, mapped.tempPelletId, mapped.serverPelletId);
           }
-          knownServerPelletIdsRef.current = new Set(syncedTank.pellets.map((p) => p.id));
 
           if (res.events.length > 0) {
             announceSimEvents(res.events);

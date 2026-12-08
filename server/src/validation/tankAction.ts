@@ -1,4 +1,4 @@
-import { SIM_CONFIG, type TankAction } from '@shrimply/shared';
+import type { TankAction } from '@shrimply/shared';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -30,22 +30,7 @@ export function parseTankAction(body: unknown): TankAction | null {
     }
     case 'EAT_PELLET': {
       if (!isNonEmptyString(body.pelletId) || !isNonEmptyString(body.shrimpId)) return null;
-      if (body.bites !== undefined) {
-        if (
-          typeof body.bites !== 'number' ||
-          !Number.isInteger(body.bites) ||
-          body.bites < 1 ||
-          body.bites > SIM_CONFIG.PELLET_INITIAL_BITES
-        ) {
-          return null;
-        }
-        return {
-          type: 'EAT_PELLET',
-          pelletId: body.pelletId,
-          shrimpId: body.shrimpId,
-          bites: body.bites,
-        };
-      }
+      if (body.bites !== undefined) return null;
       return { type: 'EAT_PELLET', pelletId: body.pelletId, shrimpId: body.shrimpId };
     }
     case 'REFRESH_WATER': {

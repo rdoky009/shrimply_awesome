@@ -1,5 +1,5 @@
 import { HAT_BY_ID, SHRIMP_BY_ID, type ShrimpEntity } from '@shrimply/shared';
-import { getShrimpFoodColor, getShrimpFoodStatus } from '../game/shrimpFood';
+import { clampShrimpFoodLevel, getShrimpFoodPresentation } from '../game/shrimpFood';
 
 interface ShrimpInspectPanelProps {
   shrimp: ShrimpEntity;
@@ -14,9 +14,8 @@ export function ShrimpInspectPanel({
   onEquipHat,
   onBuyHats,
 }: ShrimpInspectPanelProps) {
-  const foodPct = Math.round(Math.max(0, Math.min(100, shrimp.foodLevel)));
-  const foodStatus = getShrimpFoodStatus(shrimp.foodLevel);
-  const foodColor = getShrimpFoodColor(shrimp.foodLevel);
+  const foodPct = Math.round(clampShrimpFoodLevel(shrimp.foodLevel));
+  const { status: foodStatus, color: foodColor } = getShrimpFoodPresentation(shrimp.foodLevel);
 
   return (
     <section className="sub-panel">

@@ -7,6 +7,7 @@ import type {
   ShopPurchaseResult,
   ShrimpEntity,
   ShrimpMood,
+  SimulateElapsedTimeOptions,
   SimulationEvent,
   SimulationResult,
   TankAction,
@@ -82,14 +83,14 @@ export function clampCollectiblePosition(x: number, y: number): { x: number; y: 
 }
 
 /** Clamps a food pellet's virtual-pixel position inside the jar's water column. */
-export function clampPelletPosition(x: number, y?: number): { x: number; y: number } {
+export function clampPelletPosition(x: number, y: number): { x: number; y: number } {
   const minX = TANK_WATER_BOUNDS.waterX + 6;
   const maxX = TANK_WATER_BOUNDS.waterX + TANK_WATER_BOUNDS.waterWidth - 6;
   const minY = TANK_WATER_BOUNDS.waterY + 1;
   const maxY = TANK_WATER_BOUNDS.substrateY - 1;
   return {
     x: Math.round(clamp(x, minX, maxX)),
-    y: Math.round(clamp(y ?? TANK_WATER_BOUNDS.waterY + 2, minY, maxY)),
+    y: Math.round(clamp(y, minY, maxY)),
   };
 }
 
@@ -117,7 +118,11 @@ export function computeComfortScore(
 }
 
 export function computeFoodSatisfaction(foodLevel: number): number {
-  const f = clamp(foodLevel, 0, 100);
+  const f = clamp(
+    foodLevel,
+    SIM_CONFIG.MIN_SHRIMP_FOOD_LEVEL,
+    SIM_CONFIG.MAX_SHRIMP_FOOD_LEVEL,
+  );
   if (f >= SIM_CONFIG.FOOD_SWEET_MIN) {
     return 100;
   }
@@ -266,7 +271,7 @@ function cloneState(state: TankState): TankState {
     shrimp: state.shrimp.map((s) => ({ ...s })),
     placedDecor: state.placedDecor.map((d) => ({ ...d })),
     collectibles: state.collectibles.map((c) => ({ ...c })),
-    pellets: (state.pellets ?? []).map((p) => ({ ...p })),
+    pellets: state.pellets.map((p) => ({ ...p })),
     discoveredSpecies: [...state.discoveredSpecies],
     discoveredAt: { ...(state.discoveredAt ?? {}) },
     ownedDecor: { ...(state.ownedDecor ?? {}) },
@@ -331,6 +336,75 @@ export function getPelletAgeSeconds(
     : 0;
 }
 
+function applyPelletBites(
+  shrimp: ShrimpEntity,
+  pellet: TankPellet,
+  maxBites: number,
+): number {
+  const limit = Math.min(maxBites, pellet.bitesRemaining);
+  let bitesTaken = 0;
+  while (bitesTaken < limit && shrimp.foodLevel < SIM_CONFIG.MAX_SHRIMP_FOOD_LEVEL) {
+    shrimp.foodLevel = clamp(
+      shrimp.foodLevel + SIM_CONFIG.PELLET_FOOD_PER_BITE,
+      SIM_CONFIG.MIN_SHRIMP_FOOD_LEVEL,
+      SIM_CONFIG.MAX_SHRIMP_FOOD_LEVEL,
+    );
+    bitesTaken += 1;
+  }
+  if (bitesTaken > 0) {
+    pellet.bitesRemaining -= bitesTaken;
+    pellet.lastEatenByShrimpId = shrimp.id;
+  }
+  return bitesTaken;
+}
+
+function autoFeedHungryShrimpFromPellets(state: TankState, nowMs: number): void {
+  for (const pellet of state.pellets) {
+    const ageSec = getPelletAgeSeconds(pellet, nowMs);
+    if (ageSec >= SIM_CONFIG.PELLET_SPOIL_SECONDS) continue;
+
+    while (pellet.bitesRemaining > 0) {
+      let hungriest: ShrimpEntity | null = null;
+      for (const s of state.shrimp) {
+        if (s.foodLevel < SIM_CONFIG.SHRIMP_HUNGRY_THRESHOLD) {
+          if (!hungriest || s.foodLevel < hungriest.foodLevel) {
+            hungriest = s;
+          }
+        }
+      }
+      if (!hungriest) break;
+
+      const taken = applyPelletBites(hungriest, pellet, pellet.bitesRemaining);
+      if (taken === 0) break;
+    }
+  }
+  state.pellets = state.pellets.filter((p) => p.bitesRemaining > 0);
+}
+
+function spoilExpiredPellets(state: TankState, nowMs: number): void {
+  const remainingPellets: TankPellet[] = [];
+  for (const pellet of state.pellets) {
+    const ageSec = getPelletAgeSeconds(pellet, nowMs);
+    if (ageSec >= SIM_CONFIG.PELLET_SPOIL_SECONDS) {
+      state.stats.waterClarity = clamp(
+        state.stats.waterClarity -
+          pellet.bitesRemaining * SIM_CONFIG.PELLET_SPOIL_CLARITY_PENALTY_PER_BITE,
+        SIM_CONFIG.MIN_WATER_CLARITY,
+        100,
+      );
+      state.stats.algaeLevel = clamp(
+        state.stats.algaeLevel +
+          pellet.bitesRemaining * SIM_CONFIG.PELLET_SPOIL_ALGAE_BONUS_PER_BITE,
+        0,
+        100,
+      );
+    } else {
+      remainingPellets.push(pellet);
+    }
+  }
+  state.pellets = remainingPellets;
+}
+
 function advanceSingleStep(
   state: TankState,
   stepSeconds: number,
@@ -350,63 +424,20 @@ function advanceSingleStep(
       s.lifeStage === 'shrimplet'
         ? SIM_CONFIG.SHRIMPLET_FOOD_DECAY_PER_HOUR
         : SIM_CONFIG.ADULT_FOOD_DECAY_PER_HOUR;
-    s.foodLevel = clamp(s.foodLevel - decayPerHour * hours, 0, 100);
+    s.foodLevel = clamp(
+      s.foodLevel - decayPerHour * hours,
+      SIM_CONFIG.MIN_SHRIMP_FOOD_LEVEL,
+      SIM_CONFIG.MAX_SHRIMP_FOOD_LEVEL,
+    );
   }
 
   // 1b. Offline deterministic pellet feeding (when autoEatPellets) & 2-hour pellet spoilage (always)
   if (state.pellets.length > 0) {
     const stepMs = Date.parse(stepTimestampIso);
-
     if (autoEatPellets) {
-      for (const pellet of state.pellets) {
-        const ageSec = getPelletAgeSeconds(pellet, stepMs);
-        if (ageSec >= SIM_CONFIG.PELLET_SPOIL_SECONDS) continue;
-
-        while (pellet.bitesRemaining > 0) {
-          let hungriest: ShrimpEntity | null = null;
-          for (const s of state.shrimp) {
-            if (s.foodLevel < SIM_CONFIG.SHRIMP_HUNGRY_THRESHOLD) {
-              if (!hungriest || s.foodLevel < hungriest.foodLevel) {
-                hungriest = s;
-              }
-            }
-          }
-          if (!hungriest) break;
-
-          while (pellet.bitesRemaining > 0 && hungriest.foodLevel < 100) {
-            hungriest.foodLevel = clamp(
-              hungriest.foodLevel + SIM_CONFIG.PELLET_FOOD_PER_BITE,
-              0,
-              100,
-            );
-            pellet.bitesRemaining -= 1;
-          }
-        }
-      }
-      state.pellets = state.pellets.filter((p) => p.bitesRemaining > 0);
+      autoFeedHungryShrimpFromPellets(state, stepMs);
     }
-
-    const remainingPellets = [];
-    for (const pellet of state.pellets) {
-      const ageSec = getPelletAgeSeconds(pellet, stepMs);
-      if (ageSec >= SIM_CONFIG.PELLET_SPOIL_SECONDS) {
-        state.stats.waterClarity = clamp(
-          state.stats.waterClarity -
-            pellet.bitesRemaining * SIM_CONFIG.PELLET_SPOIL_CLARITY_PENALTY_PER_BITE,
-          SIM_CONFIG.MIN_WATER_CLARITY,
-          100,
-        );
-        state.stats.algaeLevel = clamp(
-          state.stats.algaeLevel +
-            pellet.bitesRemaining * SIM_CONFIG.PELLET_SPOIL_ALGAE_BONUS_PER_BITE,
-          0,
-          100,
-        );
-      } else {
-        remainingPellets.push(pellet);
-      }
-    }
-    state.pellets = remainingPellets;
+    spoilExpiredPellets(state, stepMs);
   }
 
   // 2. Water Clarity decay
@@ -579,7 +610,7 @@ function advanceSingleStep(
 export function simulateElapsedTime(
   inputState: TankState,
   nowIso: string,
-  seed?: number,
+  seedOrOptions?: number | SimulateElapsedTimeOptions,
 ): SimulationResult {
   const state = cloneState(inputState);
   const events: SimulationEvent[] = [];
@@ -595,26 +626,33 @@ export function simulateElapsedTime(
     return { state, elapsedSeconds: 0, events };
   }
 
-  const rngSeed = seed ?? hashStringToSeed(`${state.id}:${state.lastSimulatedAt}:${nowIso}`);
+  const options: SimulateElapsedTimeOptions =
+    typeof seedOrOptions === 'number' ? { seed: seedOrOptions } : (seedOrOptions ?? {});
+  const autoEatPellets = options.autoEatPellets ?? true;
+  const rngSeed = options.seed ?? hashStringToSeed(`${state.id}:${state.lastSimulatedAt}:${nowIso}`);
   const rng = createRng(rngSeed);
 
   let remainingSeconds = elapsedSeconds;
   let currentMs = lastMs;
-  const autoEatPellets = elapsedSeconds >= SIM_CONFIG.PELLET_AUTO_EAT_ELAPSED_THRESHOLD_SECONDS;
 
   // Analytical fast-forward for very long absences (> 30 days)
   if (remainingSeconds > SIM_CONFIG.FAST_FORWARD_CUTOFF_SECONDS) {
     const fastForwardSeconds = remainingSeconds - SIM_CONFIG.FINE_STEP_CUTOFF_SECONDS;
     const ffHours = fastForwardSeconds / 3600;
 
-    state.pellets = [];
+    if (state.pellets.length > 0) {
+      if (autoEatPellets) {
+        autoFeedHungryShrimpFromPellets(state, currentMs);
+      }
+      spoilExpiredPellets(state, currentMs + fastForwardSeconds * 1000);
+    }
     state.stats.waterClarity = SIM_CONFIG.MIN_WATER_CLARITY;
     const algaeReduction = computeAlgaeReductionBonus(state.shrimp, state.placedDecor);
     const algaeDelta = SIM_CONFIG.ALGAE_GROWTH_PER_HOUR * (1 - algaeReduction) * ffHours;
     state.stats.algaeLevel = clamp(state.stats.algaeLevel + algaeDelta, 0, 100);
 
     for (const s of state.shrimp) {
-      s.foodLevel = 0;
+      s.foodLevel = SIM_CONFIG.MIN_SHRIMP_FOOD_LEVEL;
       s.ageSeconds += fastForwardSeconds;
       if (s.lifeStage === 'shrimplet' && s.ageSeconds >= SIM_CONFIG.SHRIMPLET_MATURITY_SECONDS) {
         s.lifeStage = 'adult';
@@ -680,32 +718,35 @@ export function applyPlayerAction(
         y: pos.y,
         bitesRemaining: SIM_CONFIG.PELLET_INITIAL_BITES,
         spawnedAt: nowIso,
+        lastEatenByShrimpId: null,
       });
       break;
     }
     case 'EAT_PELLET': {
-      const requestedBites = action.bites ?? 1;
-      if (!Number.isInteger(requestedBites) || requestedBites <= 0) break;
-
       const pelletIdx = state.pellets.findIndex((p) => p.id === action.pelletId);
       if (pelletIdx === -1) break;
       const pellet = state.pellets[pelletIdx]!;
       const shrimp = state.shrimp.find((s) => s.id === action.shrimpId);
-      if (!shrimp || shrimp.foodLevel >= 100) break;
+      if (!shrimp || shrimp.foodLevel >= SIM_CONFIG.MAX_SHRIMP_FOOD_LEVEL) break;
+
+      const nowMs = Date.parse(nowIso);
+      const ageSec = getPelletAgeSeconds(pellet, nowMs);
       if (
-        shrimp.foodLevel >= SIM_CONFIG.SHRIMP_HUNGRY_THRESHOLD &&
-        pellet.bitesRemaining >= SIM_CONFIG.PELLET_INITIAL_BITES
+        !Number.isFinite(nowMs) ||
+        ageSec < SIM_CONFIG.PELLET_MIN_EAT_AGE_SECONDS ||
+        ageSec >= SIM_CONFIG.PELLET_SPOIL_SECONDS
       ) {
         break;
       }
 
-      const maxBites = Math.min(requestedBites, pellet.bitesRemaining);
-      let bitesTaken = 0;
-      while (bitesTaken < maxBites && shrimp.foodLevel < 100) {
-        shrimp.foodLevel = clamp(shrimp.foodLevel + SIM_CONFIG.PELLET_FOOD_PER_BITE, 0, 100);
-        bitesTaken += 1;
+      if (
+        shrimp.foodLevel >= SIM_CONFIG.SHRIMP_HUNGRY_THRESHOLD &&
+        pellet.lastEatenByShrimpId !== shrimp.id
+      ) {
+        break;
       }
-      pellet.bitesRemaining -= bitesTaken;
+
+      applyPelletBites(shrimp, pellet, 1);
       if (pellet.bitesRemaining <= 0) {
         state.pellets.splice(pelletIdx, 1);
       }

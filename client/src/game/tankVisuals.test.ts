@@ -32,12 +32,13 @@ function stepAndApplyBites(
   dt: number,
 ): { tank: TankState; biteCount: number } {
   const bites = stepVisualWorld(world, tank, dt);
+  const nowIso = new Date(Date.parse(BASE_TIME) + Math.round(world.timeSeconds * 1000)).toISOString();
   let nextTank = tank;
   for (const bite of bites) {
     nextTank = applyPlayerAction(
       nextTank,
-      { type: 'EAT_PELLET', pelletId: bite.pelletId, shrimpId: bite.shrimpId, bites: 1 },
-      BASE_TIME,
+      { type: 'EAT_PELLET', pelletId: bite.pelletId, shrimpId: bite.shrimpId },
+      nowIso,
     ).state;
   }
   if (bites.length > 0) {

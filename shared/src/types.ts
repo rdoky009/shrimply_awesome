@@ -116,6 +116,8 @@ export interface TankPellet {
   y: number;
   bitesRemaining: number;
   spawnedAt: string;
+  /** ID of the shrimp that most recently nibbled this pellet (allows only that shrimp to continue past 85 up to 100). */
+  lastEatenByShrimpId?: string | null;
 }
 
 export interface TankStats {
@@ -172,9 +174,20 @@ export interface SimulationResult {
   events: SimulationEvent[];
 }
 
+export interface SimulateElapsedTimeOptions {
+  seed?: number;
+  /**
+   * When true (offline catch-up / time-skip), deterministically feeds hungry shrimp (< 85)
+   * from edible pellets step-by-step before spoilage.
+   * When false (live 1Hz ticks and live action syncs), leaves fresh pellets for visual AI `EAT_PELLET`.
+   * Defaults to true.
+   */
+  autoEatPellets?: boolean;
+}
+
 export type TankAction =
   | { type: 'FEED'; x?: number; pelletId?: string }
-  | { type: 'EAT_PELLET'; pelletId: string; shrimpId: string; bites?: number }
+  | { type: 'EAT_PELLET'; pelletId: string; shrimpId: string }
   | { type: 'REFRESH_WATER'; amount?: number }
   | { type: 'SCRAPE_ALGAE'; amount: number }
   | { type: 'COLLECT_PEARL'; collectibleId: string }

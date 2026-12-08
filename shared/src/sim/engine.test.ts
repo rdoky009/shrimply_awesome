@@ -96,10 +96,11 @@ describe('pure simulation engine', () => {
     state = scrapeRes.state;
     expect(scrapeRes.events.some((e) => e.type === 'algae_scrape_bonus')).toBe(true);
 
-    // Drop pellets and let hungry shrimp eat them into sweet spot
+    // Drop pellets and let hungry shrimp eat them into sweet spot (after brief sink window)
     for (let i = 0; i < 6; i++) {
       state = applyPlayerAction(state, { type: 'FEED', x: 140 + i * 5 }, sevenDaysLater).state;
     }
+    const afterSink = addSeconds(sevenDaysLater, 2);
     const shrimpIds = state.shrimp.map((s) => s.id);
     for (const shrimpId of shrimpIds) {
       while (
@@ -109,8 +110,8 @@ describe('pure simulation engine', () => {
         const pelletId = state.pellets[0]!.id;
         state = applyPlayerAction(
           state,
-          { type: 'EAT_PELLET', pelletId, shrimpId, bites: 1 },
-          sevenDaysLater,
+          { type: 'EAT_PELLET', pelletId, shrimpId },
+          afterSink,
         ).state;
       }
     }
@@ -191,16 +192,29 @@ describe('pure simulation engine', () => {
     expect(state.pellets).toHaveLength(1);
     expect(state.pellets[0]!.bitesRemaining).toBe(3);
 
-    // Live tick (< 60s) does NOT auto-eat the fresh pellet
-    const liveRes = simulateElapsedTime(state, addSeconds(BASE_TIME, 10), 1);
+    // Live mode (autoEatPellets: false) does NOT auto-eat the fresh pellet even over a 10-minute gap
+    const liveRes = simulateElapsedTime(state, addSeconds(BASE_TIME, 600), {
+      seed: 1,
+      autoEatPellets: false,
+    });
     expect(liveRes.state.pellets).toHaveLength(1);
     expect(liveRes.state.pellets[0]!.bitesRemaining).toBe(3);
 
-    // Shrimp 0 eats 3 requested bites, but stops at 100 after 2 bites, leaving 1 bite
+    const eatTime = addSeconds(BASE_TIME, 1);
+
+    // Shrimp 0 takes 2 bites to reach 100, leaving 1 bite
     state = applyPlayerAction(
       state,
-      { type: 'EAT_PELLET', pelletId: 'p1', shrimpId: state.shrimp[0]!.id, bites: 3 },
-      BASE_TIME,
+      { type: 'EAT_PELLET', pelletId: 'p1', shrimpId: state.shrimp[0]!.id },
+      eatTime,
+    ).state;
+    expect(state.shrimp[0]!.foodLevel).toBe(90);
+    expect(state.pellets[0]!.bitesRemaining).toBe(2);
+
+    state = applyPlayerAction(
+      state,
+      { type: 'EAT_PELLET', pelletId: 'p1', shrimpId: state.shrimp[0]!.id },
+      eatTime,
     ).state;
     expect(state.shrimp[0]!.foodLevel).toBe(100);
     expect(state.pellets).toHaveLength(1);
@@ -209,8 +223,8 @@ describe('pure simulation engine', () => {
     // Already full (100) shrimp cannot eat the remaining bite
     const fullAttempt = applyPlayerAction(
       state,
-      { type: 'EAT_PELLET', pelletId: 'p1', shrimpId: state.shrimp[0]!.id, bites: 1 },
-      BASE_TIME,
+      { type: 'EAT_PELLET', pelletId: 'p1', shrimpId: state.shrimp[0]!.id },
+      eatTime,
     ).state;
     expect(fullAttempt.pellets).toHaveLength(1);
     expect(fullAttempt.pellets[0]!.bitesRemaining).toBe(1);
@@ -218,13 +232,13 @@ describe('pure simulation engine', () => {
     // Shrimp 1 finishes the remaining 1 bite
     state = applyPlayerAction(
       state,
-      { type: 'EAT_PELLET', pelletId: 'p1', shrimpId: state.shrimp[1]!.id, bites: 1 },
-      BASE_TIME,
+      { type: 'EAT_PELLET', pelletId: 'p1', shrimpId: state.shrimp[1]!.id },
+      eatTime,
     ).state;
     expect(state.shrimp[1]!.foodLevel).toBe(60);
     expect(state.pellets).toHaveLength(0);
 
-    // Offline catch-up (>= 60s) deterministically feeds hungriest (< 85) shrimp first
+    // Offline catch-up (autoEatPellets: true, default) deterministically feeds hungriest (< 85) shrimp first, even over 10s
     const offlineStart = createStarterTank({ id: 'tank-offline-eat', nowIso: BASE_TIME });
     offlineStart.shrimp[0]!.foodLevel = 80;
     offlineStart.shrimp[1]!.foodLevel = 40;
@@ -234,50 +248,74 @@ describe('pure simulation engine', () => {
       { type: 'FEED', x: 150, pelletId: 'p_off' },
       BASE_TIME,
     ).state;
-    const offlineRes = simulateElapsedTime(withOnePellet, addSeconds(BASE_TIME, 120), 1);
+    const offlineRes = simulateElapsedTime(withOnePellet, addSeconds(BASE_TIME, 10), {
+      seed: 1,
+      autoEatPellets: true,
+    });
     expect(offlineRes.state.pellets).toHaveLength(0);
-    // Shrimp 1 (40) was hungriest and got all 3 bites (+30 -> ~70 minus tiny 2-min decay)
-    expect(offlineRes.state.shrimp[1]!.foodLevel).toBeGreaterThan(68);
+    // Shrimp 1 (40) was hungriest and got all 3 bites (+30 -> ~70)
+    expect(offlineRes.state.shrimp[1]!.foodLevel).toBeGreaterThan(69);
     // Shrimp 2 (92) stayed full and did not eat
     expect(offlineRes.state.shrimp[2]!.foodLevel).toBeLessThan(92);
   });
 
-  it('rejects EAT_PELLET from full shrimp (>= 85) on untouched pellets while allowing mid-pellet continuation to 100', () => {
+  it('rejects EAT_PELLET from full shrimp (>= 85) on untouched or others partly-eaten pellets, and enforces min/max pellet age', () => {
     const starter = createStarterTank({ id: 'tank-full-gate', nowIso: BASE_TIME });
     starter.shrimp[0]!.foodLevel = 85;
     starter.shrimp[1]!.foodLevel = 90;
     starter.shrimp[2]!.foodLevel = 80;
 
     let state = applyPlayerAction(starter, { type: 'FEED', x: 150, pelletId: 'p_fresh' }, BASE_TIME).state;
+    const eatTime = addSeconds(BASE_TIME, 1);
 
-    // Full shrimp (>= 85) cannot eat an untouched pellet (bitesRemaining === 3)
+    // Instant bite at age 0 (< PELLET_MIN_EAT_AGE_SECONDS) is rejected even for a hungry shrimp
+    const tooEarly = applyPlayerAction(
+      state,
+      { type: 'EAT_PELLET', pelletId: 'p_fresh', shrimpId: state.shrimp[2]!.id },
+      BASE_TIME,
+    ).state;
+    expect(tooEarly.shrimp[2]!.foodLevel).toBe(80);
+    expect(tooEarly.pellets[0]!.bitesRemaining).toBe(3);
+
+    // Full shrimp (>= 85) cannot eat an untouched pellet
     state = applyPlayerAction(
       state,
-      { type: 'EAT_PELLET', pelletId: 'p_fresh', shrimpId: state.shrimp[0]!.id, bites: 1 },
-      BASE_TIME,
+      { type: 'EAT_PELLET', pelletId: 'p_fresh', shrimpId: state.shrimp[0]!.id },
+      eatTime,
     ).state;
     state = applyPlayerAction(
       state,
-      { type: 'EAT_PELLET', pelletId: 'p_fresh', shrimpId: state.shrimp[1]!.id, bites: 1 },
-      BASE_TIME,
+      { type: 'EAT_PELLET', pelletId: 'p_fresh', shrimpId: state.shrimp[1]!.id },
+      eatTime,
     ).state;
     expect(state.shrimp[0]!.foodLevel).toBe(85);
     expect(state.shrimp[1]!.foodLevel).toBe(90);
     expect(state.pellets[0]!.bitesRemaining).toBe(3);
 
-    // Hungry shrimp (80) takes bite 1 -> 90 (bitesRemaining: 2), then bite 2 -> 100 (bitesRemaining: 1)
+    // Hungry shrimp (80) takes bite 1 -> 90 (bitesRemaining: 2, lastEatenByShrimpId = shrimp[2])
     state = applyPlayerAction(
       state,
-      { type: 'EAT_PELLET', pelletId: 'p_fresh', shrimpId: state.shrimp[2]!.id, bites: 1 },
-      BASE_TIME,
+      { type: 'EAT_PELLET', pelletId: 'p_fresh', shrimpId: state.shrimp[2]!.id },
+      eatTime,
     ).state;
     expect(state.shrimp[2]!.foodLevel).toBe(90);
     expect(state.pellets[0]!.bitesRemaining).toBe(2);
+    expect(state.pellets[0]!.lastEatenByShrimpId).toBe(state.shrimp[2]!.id);
 
+    // Another full shrimp (90) CANNOT steal a bite from the partly eaten pellet
     state = applyPlayerAction(
       state,
-      { type: 'EAT_PELLET', pelletId: 'p_fresh', shrimpId: state.shrimp[2]!.id, bites: 1 },
-      BASE_TIME,
+      { type: 'EAT_PELLET', pelletId: 'p_fresh', shrimpId: state.shrimp[1]!.id },
+      eatTime,
+    ).state;
+    expect(state.shrimp[1]!.foodLevel).toBe(90);
+    expect(state.pellets[0]!.bitesRemaining).toBe(2);
+
+    // Shrimp 2 (who started the pellet) CAN continue to 100
+    state = applyPlayerAction(
+      state,
+      { type: 'EAT_PELLET', pelletId: 'p_fresh', shrimpId: state.shrimp[2]!.id },
+      eatTime,
     ).state;
     expect(state.shrimp[2]!.foodLevel).toBe(100);
     expect(state.pellets[0]!.bitesRemaining).toBe(1);
@@ -285,10 +323,33 @@ describe('pure simulation engine', () => {
     // Once at 100, further bites are rejected
     state = applyPlayerAction(
       state,
-      { type: 'EAT_PELLET', pelletId: 'p_fresh', shrimpId: state.shrimp[2]!.id, bites: 1 },
-      BASE_TIME,
+      { type: 'EAT_PELLET', pelletId: 'p_fresh', shrimpId: state.shrimp[2]!.id },
+      eatTime,
     ).state;
     expect(state.pellets[0]!.bitesRemaining).toBe(1);
+
+    // Already-spoiled pellet (>= PELLET_SPOIL_SECONDS) cannot be eaten directly
+    const spoiledAttempt = applyPlayerAction(
+      state,
+      { type: 'EAT_PELLET', pelletId: 'p_fresh', shrimpId: state.shrimp[2]!.id },
+      addSeconds(BASE_TIME, SIM_CONFIG.PELLET_SPOIL_SECONDS),
+    ).state;
+    expect(spoiledAttempt.pellets[0]!.bitesRemaining).toBe(1);
+  });
+
+  it('applies pellet spoilage before clearing pellets during >30-day analytical fast-forward', () => {
+    const clean = createStarterTank({ id: 'tank-ff-clean', nowIso: BASE_TIME });
+    const withPellet = createStarterTank({ id: 'tank-ff-pellet', nowIso: BASE_TIME });
+    for (const s of clean.shrimp) s.foodLevel = 95;
+    for (const s of withPellet.shrimp) s.foodLevel = 95;
+
+    const fed = applyPlayerAction(withPellet, { type: 'FEED', x: 150, pelletId: 'p_ff' }, BASE_TIME).state;
+    const fortyDaysLater = addSeconds(BASE_TIME, 40 * 24 * 3600);
+    const res = simulateElapsedTime(fed, fortyDaysLater, 42);
+
+    expect(res.state.pellets).toHaveLength(0);
+    expect(res.state.stats.waterClarity).toBe(SIM_CONFIG.MIN_WATER_CLARITY);
+    expect(res.state.stats.algaeLevel).toBe(100);
   });
 
   it('computes getPelletAgeSeconds safely for valid, future, and invalid timestamps', () => {
