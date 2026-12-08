@@ -12,7 +12,6 @@ import {
   simulateElapsedTime,
   type ShopPurchaseKind,
   type SimulationEvent,
-  type TankAction,
   type TankState,
 } from '@shrimply/shared';
 import {
@@ -21,7 +20,6 @@ import {
   getActiveTank,
   getMe,
   logoutUser,
-  postTankAction,
 } from './api/client';
 import { spriteLoader } from './assets/SpriteLoader';
 import { cozyAudio } from './audio/cozyAudio';
@@ -36,14 +34,18 @@ import { TopBar } from './components/TopBar';
 import type { ActiveTool } from './game/renderer';
 import {
   JAR_RECT,
+  type PelletBiteEvent,
   VIRTUAL_HEIGHT,
   VIRTUAL_WIDTH,
   addFloatingText,
+  clearTransientCrumbs,
   createTankVisualWorld,
   getDefaultDecorPlacement,
   reconcileAlgaeGrid,
   syncAlgaeGridToLevel,
+  syncVisualWorldWithTank,
 } from './game/tankVisuals';
+import { useCloudTankSync } from './hooks/useCloudTankSync';
 import { useTerrariumCanvas } from './hooks/useTerrariumCanvas';
 import './styles.css';
 
@@ -92,8 +94,16 @@ export function App() {
 
   const tankRef = useRef<TankState>(tank);
   const worldRef = useRef(createTankVisualWorld(tank));
+  const previewOffsetMsRef = useRef(0);
 
   tankRef.current = tank;
+
+  const getSimNowIso = useCallback(() => {
+    const candidateMs = Date.now() + previewOffsetMsRef.current;
+    const lastSimMs = Date.parse(tankRef.current.lastSimulatedAt);
+    const effectiveMs = Number.isFinite(lastSimMs) ? Math.max(candidateMs, lastSimMs) : candidateMs;
+    return new Date(effectiveMs).toISOString();
+  }, []);
 
   // Preload any author-supplied sprites
   useEffect(() => {
@@ -138,9 +148,21 @@ export function App() {
     }
   }, []);
 
+  const { syncActionToCloud, resetCloudSync, setKnownServerPellets } = useCloudTankSync({
+    user,
+    tankRef,
+    worldRef,
+    setTank,
+    normalizeTank,
+    announceSimEvents,
+  });
+
   const loadCloudTank = useCallback(async () => {
     const res = await getActiveTank();
     const syncedTank = normalizeTank(res.tank);
+    previewOffsetMsRef.current = 0;
+    resetCloudSync(syncedTank.pellets);
+    tankRef.current = syncedTank;
     setTank(syncedTank);
     syncAlgaeGridToLevel(worldRef.current, syncedTank.stats.algaeLevel);
     announceSimEvents(res.events);
@@ -148,7 +170,7 @@ export function App() {
       const mins = Math.round(res.elapsedSeconds / 60);
       setStatusMessage(`Cloud synced! Caught up ${mins} min of real-time tank life.`);
     }
-  }, [announceSimEvents]);
+  }, [announceSimEvents, resetCloudSync]);
 
   // Check for existing cloud session on startup
   useEffect(() => {
@@ -167,24 +189,57 @@ export function App() {
     };
   }, [loadCloudTank]);
 
-  const syncActionToCloud = useCallback(
-    async (action: TankAction): Promise<TankState | null> => {
-      if (!user) return null;
-      try {
-        const res = await postTankAction(tankRef.current.id, action);
-        const syncedTank = normalizeTank(res.tank);
-        setTank(syncedTank);
-        reconcileAlgaeGrid(worldRef.current, syncedTank.stats.algaeLevel);
+  const handleFeedPellet = useCallback(
+    (x: number, tempPelletId: string) => {
+      const nowIso = getSimNowIso();
+      const res = applyPlayerAction(
+        tankRef.current,
+        { type: 'FEED', x, pelletId: tempPelletId },
+        nowIso,
+      );
+      tankRef.current = res.state;
+      setTank(res.state);
+      syncVisualWorldWithTank(worldRef.current, res.state);
+      if (res.events.length > 0) {
+        announceSimEvents(res.events);
+      }
+      void syncActionToCloud({ type: 'FEED', x }, { tempPelletId });
+    },
+    [announceSimEvents, getSimNowIso, syncActionToCloud],
+  );
+
+  const handlePelletBites = useCallback(
+    (bites: PelletBiteEvent[]) => {
+      if (bites.length === 0) return;
+      const nowIso = getSimNowIso();
+      let nextState = tankRef.current;
+      const allEvents: SimulationEvent[] = [];
+      for (const bite of bites) {
+        const res = applyPlayerAction(
+          nextState,
+          { type: 'EAT_PELLET', pelletId: bite.pelletId, shrimpId: bite.shrimpId, bites: 1 },
+          nowIso,
+        );
+        nextState = res.state;
         if (res.events.length > 0) {
-          announceSimEvents(res.events);
+          allEvents.push(...res.events);
         }
-        return syncedTank;
-      } catch (err) {
-        console.warn('[cloud-sync]', err);
-        return null;
+      }
+      tankRef.current = nextState;
+      setTank(nextState);
+      if (allEvents.length > 0) {
+        announceSimEvents(allEvents);
+      }
+      for (const bite of bites) {
+        void syncActionToCloud({
+          type: 'EAT_PELLET',
+          pelletId: bite.pelletId,
+          shrimpId: bite.shrimpId,
+          bites: 1,
+        });
       }
     },
-    [announceSimEvents, user],
+    [announceSimEvents, getSimNowIso, syncActionToCloud],
   );
 
   const {
@@ -196,6 +251,7 @@ export function App() {
     handlePointerLeave,
   } = useTerrariumCanvas({
     tank,
+    tankRef,
     worldRef,
     activeTool,
     selectedShrimpId,
@@ -206,12 +262,15 @@ export function App() {
     setStatusMessage,
     syncActionToCloud,
     announceSimEvents,
+    onFeedPellet: handleFeedPellet,
+    onPelletBites: handlePelletBites,
+    getNowIso: getSimNowIso,
   });
 
   // Lightweight 1Hz local real-time simulation tick
   useEffect(() => {
     const interval = window.setInterval(() => {
-      const res = simulateElapsedTime(tankRef.current, new Date().toISOString());
+      const res = simulateElapsedTime(tankRef.current, getSimNowIso());
       tankRef.current = res.state;
       setTank(res.state);
       reconcileAlgaeGrid(worldRef.current, res.state.stats.algaeLevel);
@@ -220,20 +279,30 @@ export function App() {
       }
     }, 1_000);
     return () => window.clearInterval(interval);
-  }, [announceSimEvents]);
+  }, [announceSimEvents, getSimNowIso]);
 
   const handleTimeSkip = (hours: number) => {
-    setTank((prev) => {
-      const futureIso = new Date(Date.parse(prev.lastSimulatedAt) + hours * 3600 * 1000).toISOString();
-      const res = simulateElapsedTime(prev, futureIso);
-      syncAlgaeGridToLevel(worldRef.current, res.state.stats.algaeLevel);
-      if (res.events.length > 0) {
-        announceSimEvents(res.events);
-      } else {
-        setStatusMessage(`Simulated +${hours}h real-time catch-up. Tank mood is now ${res.state.tankMood}.`);
-      }
-      return res.state;
-    });
+    if (hours > 0) {
+      clearTransientCrumbs(worldRef.current);
+    }
+    const prev = tankRef.current;
+    const baseMs = Math.max(
+      Date.now() + previewOffsetMsRef.current,
+      Date.parse(prev.lastSimulatedAt) || Date.now(),
+    );
+    const targetMs = baseMs + hours * 3600 * 1000;
+    previewOffsetMsRef.current = targetMs - Date.now();
+    const futureIso = new Date(targetMs).toISOString();
+    const res = simulateElapsedTime(prev, futureIso);
+    tankRef.current = res.state;
+    setTank(res.state);
+    syncVisualWorldWithTank(worldRef.current, res.state);
+    syncAlgaeGridToLevel(worldRef.current, res.state.stats.algaeLevel);
+    if (res.events.length > 0) {
+      announceSimEvents(res.events);
+    } else {
+      setStatusMessage(`Simulated +${hours}h real-time catch-up. Tank mood is now ${res.state.tankMood}.`);
+    }
   };
 
   const announceShopPurchase = (
@@ -279,6 +348,8 @@ export function App() {
       const res = await buyShopItem({ kind, itemId });
       if (res.tank) {
         const syncedTank = normalizeTank(res.tank);
+        setKnownServerPellets(syncedTank.pellets);
+        tankRef.current = syncedTank;
         setTank(syncedTank);
         syncAlgaeGridToLevel(worldRef.current, syncedTank.stats.algaeLevel);
       }
@@ -287,7 +358,7 @@ export function App() {
     }
 
     // Local preview mode purchase via shared pure simulation logic
-    const res = applyShopPurchase(tankRef.current, { kind, itemId }, new Date().toISOString());
+    const res = applyShopPurchase(tankRef.current, { kind, itemId }, getSimNowIso());
     if (!res.ok) {
       throw new Error(res.error);
     }
@@ -308,7 +379,7 @@ export function App() {
         applyPlayerAction(
           prev,
           { type: 'EQUIP_HAT', shrimpId, hatId },
-          new Date().toISOString(),
+          getSimNowIso(),
         ).state,
     );
 
@@ -351,7 +422,7 @@ export function App() {
       const res = applyPlayerAction(
         prev,
         { type: 'PLACE_DECOR', decorId, x, y, placedDecorId: tempId },
-        new Date().toISOString(),
+        getSimNowIso(),
       );
       if (res.events.length > 0) announceSimEvents(res.events);
       return res.state;
@@ -376,7 +447,7 @@ export function App() {
         applyPlayerAction(
           prev,
           { type: 'FLIP_DECOR', placedDecorId: targetId },
-          new Date().toISOString(),
+          getSimNowIso(),
         ).state,
     );
     void syncActionToCloud({ type: 'FLIP_DECOR', placedDecorId: targetId });
@@ -389,7 +460,7 @@ export function App() {
       const res = applyPlayerAction(
         prev,
         { type: 'REMOVE_DECOR', placedDecorId: toRemove },
-        new Date().toISOString(),
+        getSimNowIso(),
       );
       if (res.events.length > 0) announceSimEvents(res.events);
       return res.state;
@@ -408,12 +479,15 @@ export function App() {
 
   const handleLogout = async () => {
     const freshLocalTank = createLocalPreviewTank();
+    previewOffsetMsRef.current = 0;
+    resetCloudSync([]);
     setUser(null);
     setSelectedShrimpId(null);
     setSelectedDecorId(null);
     setShowShop(false);
     setShowJournal(false);
     worldRef.current = createTankVisualWorld(freshLocalTank);
+    tankRef.current = freshLocalTank;
     setTank(freshLocalTank);
     setStatusMessage('Signed out. Switched back to local preview mode.');
 

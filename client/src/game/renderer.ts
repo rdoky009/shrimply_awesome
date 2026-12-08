@@ -3,7 +3,9 @@ import {
   HAT_BY_ID,
   JAR_BY_ID,
   SHRIMP_BY_ID,
+  SIM_CONFIG,
   getDecorFootprint,
+  getPelletAgeSeconds,
   type PlacedDecor,
   type ShrimpEntity,
   type TankCollectible,
@@ -11,6 +13,7 @@ import {
 } from '@shrimply/shared';
 import { spriteLoader, type LoadedAsset } from '../assets/SpriteLoader';
 import { PIXEL_FONT_HEIGHT, drawPixelTag } from './pixelFont';
+import { getShrimpFoodColor } from './shrimpFood';
 import {
   ALGAE_CELL_SIZE,
   ALGAE_COLS,
@@ -31,6 +34,18 @@ export interface RenderOptions {
   cursor: { x: number; y: number; inside: boolean };
   selectedShrimpId: string | null;
   selectedDecorId: string | null;
+}
+
+/** Mixes two hex colors by `amount` [0..1]. */
+function mixHex(hexA: string, hexB: string, amount: number): string {
+  const a = hexA.replace('#', '');
+  const b = hexB.replace('#', '');
+  if (a.length !== 6 || b.length !== 6) return hexA;
+  const t = Math.max(0, Math.min(1, amount));
+  const r = Math.round(parseInt(a.slice(0, 2), 16) * (1 - t) + parseInt(b.slice(0, 2), 16) * t);
+  const g = Math.round(parseInt(a.slice(2, 4), 16) * (1 - t) + parseInt(b.slice(2, 4), 16) * t);
+  const bl = Math.round(parseInt(a.slice(4, 6), 16) * (1 - t) + parseInt(b.slice(4, 6), 16) * t);
+  return `rgb(${r}, ${g}, ${bl})`;
 }
 
 /** Mixes a hex color toward neutral gray by `amount` [0..1] for sulking desaturation. */
@@ -381,6 +396,18 @@ function drawShrimpHat(
   return hh;
 }
 
+function getShrimpDrawMetrics(entity: ShrimpEntity, vis: ShrimpVisualState) {
+  const species = SHRIMP_BY_ID[entity.speciesId];
+  const asset = species ? spriteLoader.getAsset(species.assetKey) : null;
+  const w = entity.lifeStage === 'shrimplet' ? 5 : (asset?.spec.width ?? 10);
+  const h = entity.lifeStage === 'shrimplet' ? 4 : (asset?.spec.height ?? 6);
+  const hatH = entity.hatId ? (HAT_BY_ID[entity.hatId]?.height ?? 0) : 0;
+  const swimBob = vis.activity === 'swimming' ? Math.round(Math.sin(vis.animPhase) * 1) : 0;
+  const x = Math.round(vis.x);
+  const y = Math.round(vis.y + vis.hopOffset) + swimBob;
+  return { species, asset, w, h, hatH, x, y };
+}
+
 function drawShrimp(
   ctx: CanvasRenderingContext2D,
   entity: ShrimpEntity,
@@ -388,18 +415,13 @@ function drawShrimp(
   isSelected: boolean,
   isHovered: boolean,
   time: number,
+  showFoodBar: boolean,
 ): void {
-  const species = SHRIMP_BY_ID[entity.speciesId];
-  if (!species) return;
+  const { species, asset, w, h, x, y } = getShrimpDrawMetrics(entity, vis);
+  if (!species || !asset) return;
 
   const { facing, activity, animPhase } = vis;
   const sparkleActive = vis.sparkleTimer <= 0;
-  const asset = spriteLoader.getAsset(species.assetKey);
-  const w = entity.lifeStage === 'shrimplet' ? 5 : asset.spec.width;
-  const h = entity.lifeStage === 'shrimplet' ? 4 : asset.spec.height;
-  const swimBob = activity === 'swimming' ? Math.round(Math.sin(animPhase) * 1) : 0;
-  const x = Math.round(vis.x);
-  const y = Math.round(vis.y + vis.hopOffset) + swimBob;
   const animStep = Math.floor(animPhase) % 2;
 
   if (asset.image) {
@@ -480,6 +502,20 @@ function drawShrimp(
     }
   }
 
+  // Subtle hungry pixel cue (< 40% food) when not already showing Food tool bars
+  if (entity.foodLevel < SIM_CONFIG.FOOD_SWEET_MIN && !showFoodBar) {
+    const bob = Math.floor(time * 1.5) % 2;
+    const cueX =
+      entity.mood === 'sulking'
+        ? Math.min(VIRTUAL_WIDTH - 7, x + 10)
+        : x + Math.floor(w / 2) - 2;
+    const cueY = y - 6 - topOffset - bob;
+    ctx.fillStyle = 'rgba(246, 241, 231, 0.9)';
+    ctx.fillRect(cueX, cueY, 5, 4);
+    ctx.fillStyle = '#8D5B4C';
+    ctx.fillRect(cueX + 2, cueY + 1, 1, 2);
+  }
+
   // Hover & selection bounding box (includes equipped hat when present)
   if (isHovered || isSelected) {
     const boxY = y - topOffset;
@@ -494,22 +530,44 @@ function drawShrimp(
   }
 }
 
+function drawShrimpFoodBar(
+  ctx: CanvasRenderingContext2D,
+  entity: ShrimpEntity,
+  vis: ShrimpVisualState,
+): void {
+  const { w, hatH, x, y } = getShrimpDrawMetrics(entity, vis);
+
+  const barW = 10;
+  const barH = 3;
+  const barX = Math.max(2, Math.min(VIRTUAL_WIDTH - barW - 2, x + Math.floor(w / 2) - 5));
+  const barY = Math.max(2, y - hatH - 5);
+
+  const foodPct = Math.max(0, Math.min(100, entity.foodLevel));
+  const fillW = Math.round((foodPct / 100) * 8);
+  const fillColor = getShrimpFoodColor(entity.foodLevel);
+
+  ctx.fillStyle = '#2F3E46';
+  ctx.fillRect(barX, barY, barW, barH);
+  ctx.fillStyle = '#F6F1E7';
+  ctx.fillRect(barX + 1, barY + 1, 8, 1);
+  if (fillW > 0) {
+    ctx.fillStyle = fillColor;
+    ctx.fillRect(barX + 1, barY + 1, fillW, 1);
+  }
+}
+
 function drawShrimpHoverName(
   ctx: CanvasRenderingContext2D,
   entity: ShrimpEntity,
   vis: ShrimpVisualState,
 ): void {
-  const species = SHRIMP_BY_ID[entity.speciesId];
-  const label = entity.name?.trim() || species?.displayName || entity.speciesId;
-  const asset = species ? spriteLoader.getAsset(species.assetKey) : null;
-  const w = entity.lifeStage === 'shrimplet' ? 5 : (asset?.spec.width ?? 10);
-  const hatH = entity.hatId ? (HAT_BY_ID[entity.hatId]?.height ?? 0) : 0;
-  const swimBob = vis.activity === 'swimming' ? Math.round(Math.sin(vis.animPhase) * 1) : 0;
-  const x = Math.round(vis.x);
-  const y = Math.round(vis.y + vis.hopOffset) + swimBob;
+  const { species, w, hatH, x, y } = getShrimpDrawMetrics(entity, vis);
+  const name = entity.name?.trim() || species?.displayName || entity.speciesId;
+  const label = `${name} ${Math.round(entity.foodLevel)}%`;
 
   const tagH = PIXEL_FONT_HEIGHT + 4;
-  const clearance = hatH + (entity.mood === 'sulking' ? 7 : 3);
+  const clearance =
+    hatH + (entity.mood === 'sulking' || entity.foodLevel < SIM_CONFIG.FOOD_SWEET_MIN ? 8 : 3);
 
   drawPixelTag(ctx, label, x + Math.floor(w / 2), y - clearance - tagH, {
     textColor: '#F6F1E7',
@@ -541,21 +599,39 @@ function drawCollectible(ctx: CanvasRenderingContext2D, item: TankCollectible, t
   ctx.fillRect(x + 1, y + 2, 1, 1);
 }
 
-function drawFoodPellet(ctx: CanvasRenderingContext2D, pellet: FoodPellet, time: number): void {
+function drawFoodPellet(
+  ctx: CanvasRenderingContext2D,
+  pellet: FoodPellet,
+  time: number,
+  nowMs: number,
+): void {
   const asset = spriteLoader.getAsset('item_food_pellet');
-  const x = Math.round(pellet.x);
+  const x = Math.round(pellet.x + (SIM_CONFIG.PELLET_INITIAL_BITES - pellet.bitesRemaining) * 0.5);
   const y = Math.round(pellet.y);
+  const ageRatio = Math.min(1, getPelletAgeSeconds(pellet, nowMs) / SIM_CONFIG.PELLET_SPOIL_SECONDS);
+  const spoilTint = ageRatio >= 0.5 ? (ageRatio - 0.5) * 1.4 : 0;
 
   if (asset.image) {
-    const scale = Math.max(1, pellet.size) / 3;
+    const scale = Math.max(1, pellet.bitesRemaining) / 3;
     const dw = Math.max(1, Math.round(asset.spec.width * scale));
     const dh = Math.max(1, Math.round(asset.spec.height * scale));
     drawSpriteFrame(ctx, asset, time, x, y, dw, dh);
+    if (spoilTint > 0) {
+      ctx.fillStyle = `rgba(107, 122, 74, ${(spoilTint * 0.55).toFixed(2)})`;
+      ctx.fillRect(x, y, dw, dh);
+    }
     return;
   }
 
-  ctx.fillStyle = asset.spec.placeholder.color;
-  ctx.fillRect(x, y, pellet.size, pellet.size);
+  ctx.fillStyle =
+    spoilTint > 0
+      ? mixHex(asset.spec.placeholder.color, '#6B7A4A', spoilTint)
+      : asset.spec.placeholder.color;
+  ctx.fillRect(x, y, pellet.bitesRemaining, pellet.bitesRemaining);
+  if (pellet.bitesRemaining >= 2) {
+    ctx.fillStyle = 'rgba(255, 240, 215, 0.28)';
+    ctx.fillRect(x, y, 1, 1);
+  }
 }
 
 function drawAlgaeLayer(ctx: CanvasRenderingContext2D, world: TankVisualWorld): void {
@@ -655,20 +731,17 @@ export function renderTerrarium(
     }
   }
 
-  // Food pellets
-  for (const p of world.pellets) {
-    drawFoodPellet(ctx, p, world.timeSeconds);
-  }
-
   // Shrimp hover hit-test (only active in Inspect / Collect mode)
   const hoveredShrimp =
     opts.activeTool === 'inspect' && opts.cursor.inside
       ? hitTestShrimp(tank, world, opts.cursor.x, opts.cursor.y)
       : null;
 
-  // Midground decor + shrimp depth-sorted by Y so shrimp swim behind and in front of midground decor
+  // Midground decor + pellets + shrimp depth-sorted by Y so shrimp swim behind/in front of decor
+  // and settled pellets remain clearly visible on top of midground decor beside grazing shrimp
   type MidgroundDrawEntry =
     | { kind: 'decor'; sortY: number; decor: PlacedDecor }
+    | { kind: 'pellet'; sortY: number; pellet: FoodPellet }
     | { kind: 'shrimp'; sortY: number; shrimp: ShrimpEntity; vis: ShrimpVisualState };
 
   const midgroundEntries: MidgroundDrawEntry[] = [];
@@ -681,6 +754,13 @@ export function renderTerrarium(
         decor: d,
       });
     }
+  }
+  for (const p of world.pellets) {
+    midgroundEntries.push({
+      kind: 'pellet',
+      sortY: p.y + p.bitesRemaining + 0.5,
+      pellet: p,
+    });
   }
   for (const s of tank.shrimp) {
     const vis = world.shrimp.get(s.id);
@@ -695,9 +775,14 @@ export function renderTerrarium(
   }
   midgroundEntries.sort((a, b) => a.sortY - b.sortY);
 
+  const nowMs = Date.parse(tank.lastSimulatedAt);
+  const showFoodBars = opts.activeTool === 'food';
+
   for (const entry of midgroundEntries) {
     if (entry.kind === 'decor') {
       drawDecorItem(ctx, entry.decor, world.timeSeconds, opts.selectedDecorId === entry.decor.id);
+    } else if (entry.kind === 'pellet') {
+      drawFoodPellet(ctx, entry.pellet, world.timeSeconds, nowMs);
     } else {
       drawShrimp(
         ctx,
@@ -706,8 +791,20 @@ export function renderTerrarium(
         opts.selectedShrimpId === entry.shrimp.id,
         hoveredShrimp?.id === entry.shrimp.id,
         world.timeSeconds,
+        showFoodBars,
       );
     }
+  }
+
+  // Food nibble crumbs
+  if (world.crumbs.length > 0) {
+    const pelletColor = spriteLoader.getAsset('item_food_pellet').spec.placeholder.color;
+    ctx.fillStyle = pelletColor;
+    for (const c of world.crumbs) {
+      ctx.globalAlpha = Math.max(0, Math.min(1, c.life / c.maxLife));
+      ctx.fillRect(Math.round(c.x), Math.round(c.y), 1, 1);
+    }
+    ctx.globalAlpha = 1;
   }
 
   // Collectibles (Molts / Pearls) — drawn after midground so pearls remain visible & clickable
@@ -733,6 +830,16 @@ export function renderTerrarium(
 
   // Glass highlights on top
   drawJarGlassHighlights(ctx, world.timeSeconds);
+
+  // Tiny pixel fullness bars over every shrimp while Food tool is active
+  if (showFoodBars) {
+    for (const s of tank.shrimp) {
+      const vis = world.shrimp.get(s.id);
+      if (vis) {
+        drawShrimpFoodBar(ctx, s, vis);
+      }
+    }
+  }
 
   // Hovered shrimp name tooltip (Inspect / Collect mode)
   if (hoveredShrimp) {

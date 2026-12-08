@@ -15,6 +15,7 @@ import {
   computeFoodSatisfaction,
   createStarterTank,
   getEligibleWhimsicalSpecies,
+  getPelletAgeSeconds,
   simulateElapsedTime,
 } from '../index.js';
 
@@ -43,7 +44,7 @@ describe('pure simulation engine', () => {
 
     expect(resA).toEqual(resB);
     expect(resA.elapsedSeconds).toBe(60);
-    expect(resA.state.stats.foodLevel).toBeLessThan(starter.stats.foodLevel);
+    expect(resA.state.shrimp.every((s, i) => s.foodLevel < starter.shrimp[i]!.foodLevel)).toBe(true);
     expect(resA.state.stats.waterClarity).toBeLessThan(starter.stats.waterClarity);
     expect(resA.state.stats.algaeLevel).toBeGreaterThan(starter.stats.algaeLevel);
     expect(resA.state.tankMood).toBe('thriving');
@@ -58,7 +59,8 @@ describe('pure simulation engine', () => {
     expect(elapsedSeconds).toBe(7 * 24 * 3600);
     // Zero-death invariant: all 3 starter shrimp still exist
     expect(state.shrimp.length).toBeGreaterThanOrEqual(starter.shrimp.length);
-    expect(state.stats.foodLevel).toBe(0);
+    expect(state.shrimp.every((s) => s.foodLevel === 0)).toBe(true);
+    expect(state.pellets).toHaveLength(0);
     expect(state.stats.algaeLevel).toBe(100);
     expect(state.stats.waterClarity).toBe(SIM_CONFIG.MIN_WATER_CLARITY);
     expect(state.tankMood).toBe('sulking');
@@ -75,7 +77,8 @@ describe('pure simulation engine', () => {
     const { state } = simulateElapsedTime(starter, sixtyDaysLater, 999);
 
     expect(state.shrimp.length).toBeGreaterThanOrEqual(3);
-    expect(state.stats.foodLevel).toBe(0);
+    expect(state.shrimp.every((s) => s.foodLevel === 0)).toBe(true);
+    expect(state.pellets).toHaveLength(0);
     expect(state.stats.algaeLevel).toBe(100);
     expect(state.stats.waterClarity).toBe(SIM_CONFIG.MIN_WATER_CLARITY);
     expect(state.tankMood).toBe('sulking');
@@ -93,8 +96,24 @@ describe('pure simulation engine', () => {
     state = scrapeRes.state;
     expect(scrapeRes.events.some((e) => e.type === 'algae_scrape_bonus')).toBe(true);
 
-    // Feed shrimp into sweet spot
-    state = applyPlayerAction(state, { type: 'FEED', amount: 60 }, sevenDaysLater).state;
+    // Drop pellets and let hungry shrimp eat them into sweet spot
+    for (let i = 0; i < 6; i++) {
+      state = applyPlayerAction(state, { type: 'FEED', x: 140 + i * 5 }, sevenDaysLater).state;
+    }
+    const shrimpIds = state.shrimp.map((s) => s.id);
+    for (const shrimpId of shrimpIds) {
+      while (
+        (state.shrimp.find((s) => s.id === shrimpId)?.foodLevel ?? 100) < 60 &&
+        state.pellets.length > 0
+      ) {
+        const pelletId = state.pellets[0]!.id;
+        state = applyPlayerAction(
+          state,
+          { type: 'EAT_PELLET', pelletId, shrimpId, bites: 1 },
+          sevenDaysLater,
+        ).state;
+      }
+    }
 
     // Perform water refreshes spaced past cooldown
     let t = sevenDaysLater;
@@ -115,17 +134,169 @@ describe('pure simulation engine', () => {
     expect(getEligibleWhimsicalSpecies(state)).toContain('moss_back');
   });
 
-  it('penalizes overfeeding with faster water clarity decay and algae growth', () => {
-    const normal = createStarterTank({ id: 'tank-normal', nowIso: BASE_TIME });
-    const overfed = createStarterTank({ id: 'tank-overfed', nowIso: BASE_TIME });
-    overfed.stats.foodLevel = 98;
+  it('spoils uneaten pellets after 2 hours, lowering water clarity and raising algae', () => {
+    const clean = createStarterTank({ id: 'tank-clean', nowIso: BASE_TIME });
+    const withPellets = createStarterTank({ id: 'tank-pellets', nowIso: BASE_TIME });
+    // Make all shrimp full so they ignore the dropped pellets
+    for (const s of clean.shrimp) s.foodLevel = 95;
+    for (const s of withPellets.shrimp) s.foodLevel = 95;
+
+    let fed = withPellets;
+    for (let i = 0; i < 3; i++) {
+      fed = applyPlayerAction(fed, { type: 'FEED', x: 140 + i * 10 }, BASE_TIME).state;
+    }
+    expect(fed.pellets).toHaveLength(3);
+
+    const afterSpoil = addSeconds(BASE_TIME, SIM_CONFIG.PELLET_SPOIL_SECONDS + 120);
+    const cleanRes = simulateElapsedTime(clean, afterSpoil, 10);
+    const spoiledRes = simulateElapsedTime(fed, afterSpoil, 10);
+
+    expect(spoiledRes.state.pellets).toHaveLength(0);
+    expect(spoiledRes.state.stats.waterClarity).toBeLessThan(cleanRes.state.stats.waterClarity);
+    expect(spoiledRes.state.stats.algaeLevel).toBeGreaterThan(cleanRes.state.stats.algaeLevel);
+  });
+
+  it('decays shrimplet hunger faster than adult hunger', () => {
+    const state = createStarterTank({ id: 'tank-decay', nowIso: BASE_TIME });
+    state.shrimp.push({
+      id: 'baby-1',
+      speciesId: 'red_cherry',
+      lifeStage: 'shrimplet',
+      ageSeconds: 0,
+      foodLevel: SIM_CONFIG.STARTING_SHRIMP_FOOD_LEVEL,
+      mood: 'thriving',
+      isBerried: false,
+      berriedRemainingSeconds: 0,
+      x: 150,
+      y: 130,
+      facing: 'right',
+    });
 
     const twoHoursLater = addSeconds(BASE_TIME, 2 * 3600);
-    const normalRes = simulateElapsedTime(normal, twoHoursLater, 10);
-    const overfedRes = simulateElapsedTime(overfed, twoHoursLater, 10);
+    const res = simulateElapsedTime(state, twoHoursLater, 1);
+    const adult = res.state.shrimp[0]!;
+    const baby = res.state.shrimp.find((s) => s.id === 'baby-1')!;
+    expect(adult.foodLevel).toBeCloseTo(65 - 2 * SIM_CONFIG.ADULT_FOOD_DECAY_PER_HOUR, 3);
+    expect(baby.foodLevel).toBeCloseTo(65 - 2 * SIM_CONFIG.SHRIMPLET_FOOD_DECAY_PER_HOUR, 3);
+  });
 
-    expect(overfedRes.state.stats.waterClarity).toBeLessThan(normalRes.state.stats.waterClarity);
-    expect(overfedRes.state.stats.algaeLevel).toBeGreaterThan(normalRes.state.stats.algaeLevel);
+  it('handles FEED, EAT_PELLET mid-pellet sharing, and live vs offline pellet behavior', () => {
+    const starter = createStarterTank({ id: 'tank-pellet-share', nowIso: BASE_TIME });
+    starter.shrimp[0]!.foodLevel = 80; // hungry (< 85), needs 2 bites to hit 100
+    starter.shrimp[1]!.foodLevel = 50; // hungry (< 85)
+    starter.shrimp[2]!.foodLevel = 90; // full (>= 85)
+
+    // Drop 1 pellet (3 bites)
+    let state = applyPlayerAction(starter, { type: 'FEED', x: 150, pelletId: 'p1' }, BASE_TIME).state;
+    expect(state.pellets).toHaveLength(1);
+    expect(state.pellets[0]!.bitesRemaining).toBe(3);
+
+    // Live tick (< 60s) does NOT auto-eat the fresh pellet
+    const liveRes = simulateElapsedTime(state, addSeconds(BASE_TIME, 10), 1);
+    expect(liveRes.state.pellets).toHaveLength(1);
+    expect(liveRes.state.pellets[0]!.bitesRemaining).toBe(3);
+
+    // Shrimp 0 eats 3 requested bites, but stops at 100 after 2 bites, leaving 1 bite
+    state = applyPlayerAction(
+      state,
+      { type: 'EAT_PELLET', pelletId: 'p1', shrimpId: state.shrimp[0]!.id, bites: 3 },
+      BASE_TIME,
+    ).state;
+    expect(state.shrimp[0]!.foodLevel).toBe(100);
+    expect(state.pellets).toHaveLength(1);
+    expect(state.pellets[0]!.bitesRemaining).toBe(1);
+
+    // Already full (100) shrimp cannot eat the remaining bite
+    const fullAttempt = applyPlayerAction(
+      state,
+      { type: 'EAT_PELLET', pelletId: 'p1', shrimpId: state.shrimp[0]!.id, bites: 1 },
+      BASE_TIME,
+    ).state;
+    expect(fullAttempt.pellets).toHaveLength(1);
+    expect(fullAttempt.pellets[0]!.bitesRemaining).toBe(1);
+
+    // Shrimp 1 finishes the remaining 1 bite
+    state = applyPlayerAction(
+      state,
+      { type: 'EAT_PELLET', pelletId: 'p1', shrimpId: state.shrimp[1]!.id, bites: 1 },
+      BASE_TIME,
+    ).state;
+    expect(state.shrimp[1]!.foodLevel).toBe(60);
+    expect(state.pellets).toHaveLength(0);
+
+    // Offline catch-up (>= 60s) deterministically feeds hungriest (< 85) shrimp first
+    const offlineStart = createStarterTank({ id: 'tank-offline-eat', nowIso: BASE_TIME });
+    offlineStart.shrimp[0]!.foodLevel = 80;
+    offlineStart.shrimp[1]!.foodLevel = 40;
+    offlineStart.shrimp[2]!.foodLevel = 92; // full, ignores pellet
+    const withOnePellet = applyPlayerAction(
+      offlineStart,
+      { type: 'FEED', x: 150, pelletId: 'p_off' },
+      BASE_TIME,
+    ).state;
+    const offlineRes = simulateElapsedTime(withOnePellet, addSeconds(BASE_TIME, 120), 1);
+    expect(offlineRes.state.pellets).toHaveLength(0);
+    // Shrimp 1 (40) was hungriest and got all 3 bites (+30 -> ~70 minus tiny 2-min decay)
+    expect(offlineRes.state.shrimp[1]!.foodLevel).toBeGreaterThan(68);
+    // Shrimp 2 (92) stayed full and did not eat
+    expect(offlineRes.state.shrimp[2]!.foodLevel).toBeLessThan(92);
+  });
+
+  it('rejects EAT_PELLET from full shrimp (>= 85) on untouched pellets while allowing mid-pellet continuation to 100', () => {
+    const starter = createStarterTank({ id: 'tank-full-gate', nowIso: BASE_TIME });
+    starter.shrimp[0]!.foodLevel = 85;
+    starter.shrimp[1]!.foodLevel = 90;
+    starter.shrimp[2]!.foodLevel = 80;
+
+    let state = applyPlayerAction(starter, { type: 'FEED', x: 150, pelletId: 'p_fresh' }, BASE_TIME).state;
+
+    // Full shrimp (>= 85) cannot eat an untouched pellet (bitesRemaining === 3)
+    state = applyPlayerAction(
+      state,
+      { type: 'EAT_PELLET', pelletId: 'p_fresh', shrimpId: state.shrimp[0]!.id, bites: 1 },
+      BASE_TIME,
+    ).state;
+    state = applyPlayerAction(
+      state,
+      { type: 'EAT_PELLET', pelletId: 'p_fresh', shrimpId: state.shrimp[1]!.id, bites: 1 },
+      BASE_TIME,
+    ).state;
+    expect(state.shrimp[0]!.foodLevel).toBe(85);
+    expect(state.shrimp[1]!.foodLevel).toBe(90);
+    expect(state.pellets[0]!.bitesRemaining).toBe(3);
+
+    // Hungry shrimp (80) takes bite 1 -> 90 (bitesRemaining: 2), then bite 2 -> 100 (bitesRemaining: 1)
+    state = applyPlayerAction(
+      state,
+      { type: 'EAT_PELLET', pelletId: 'p_fresh', shrimpId: state.shrimp[2]!.id, bites: 1 },
+      BASE_TIME,
+    ).state;
+    expect(state.shrimp[2]!.foodLevel).toBe(90);
+    expect(state.pellets[0]!.bitesRemaining).toBe(2);
+
+    state = applyPlayerAction(
+      state,
+      { type: 'EAT_PELLET', pelletId: 'p_fresh', shrimpId: state.shrimp[2]!.id, bites: 1 },
+      BASE_TIME,
+    ).state;
+    expect(state.shrimp[2]!.foodLevel).toBe(100);
+    expect(state.pellets[0]!.bitesRemaining).toBe(1);
+
+    // Once at 100, further bites are rejected
+    state = applyPlayerAction(
+      state,
+      { type: 'EAT_PELLET', pelletId: 'p_fresh', shrimpId: state.shrimp[2]!.id, bites: 1 },
+      BASE_TIME,
+    ).state;
+    expect(state.pellets[0]!.bitesRemaining).toBe(1);
+  });
+
+  it('computes getPelletAgeSeconds safely for valid, future, and invalid timestamps', () => {
+    const baseMs = Date.parse(BASE_TIME);
+    expect(getPelletAgeSeconds({ spawnedAt: BASE_TIME }, baseMs + 45_000)).toBe(45);
+    expect(getPelletAgeSeconds({ spawnedAt: BASE_TIME }, baseMs - 10_000)).toBe(0);
+    expect(getPelletAgeSeconds({ spawnedAt: 'not-a-date' }, baseMs)).toBe(0);
+    expect(getPelletAgeSeconds({ spawnedAt: BASE_TIME }, Number.NaN)).toBe(0);
   });
 
   it('evaluates algae and food sweet spots accurately', () => {
@@ -135,7 +306,7 @@ describe('pure simulation engine', () => {
 
     expect(computeFoodSatisfaction(60)).toBe(100);
     expect(computeFoodSatisfaction(0)).toBe(0);
-    expect(computeFoodSatisfaction(100)).toBeLessThan(100);
+    expect(computeFoodSatisfaction(100)).toBe(100);
   });
 
   it('reduces comfort score when overcrowded beyond jar capacity', () => {
@@ -148,7 +319,6 @@ describe('pure simulation engine', () => {
   it('detects whimsical unlock conditions accurately', () => {
     const state = createStarterTank({ id: 'tank-whim', nowIso: BASE_TIME });
     state.stats.waterClarity = 95;
-    state.stats.foodLevel = 65;
     state.placedDecor.push(
       { id: 'd2', decorId: 'java_moss_clump', x: 100, y: 160, layer: 'midground', flipped: false },
       { id: 'd3', decorId: 'anubias_nana', x: 140, y: 150, layer: 'background', flipped: false },
@@ -160,6 +330,7 @@ describe('pure simulation engine', () => {
       speciesId: 'blue_dream',
       lifeStage: 'adult',
       ageSeconds: 99999,
+      foodLevel: 65,
       mood: 'thriving',
       isBerried: false,
       berriedRemainingSeconds: 0,
@@ -178,6 +349,10 @@ describe('pure simulation engine', () => {
     expect(eligible).toContain('matcha');
     expect(eligible).toContain('boba_pearl');
     expect(eligible).toContain('starlight');
+
+    // If any shrimp drops below 40 food, boba_pearl is no longer eligible
+    state.shrimp[0]!.foodLevel = 30;
+    expect(getEligibleWhimsicalSpecies(state)).not.toContain('boba_pearl');
   });
 
   it('hatches berried shrimp and matures shrimplets over time', () => {
@@ -400,11 +575,11 @@ describe('pure simulation engine', () => {
     expect(movedDuckweed.x).toBe(TANK_WATER_BOUNDS.waterX + 2);
     expect(movedDuckweed.y).toBe(TANK_WATER_BOUNDS.waterY - 2);
 
-    // Non-finite amounts on FEED / REFRESH_WATER / SCRAPE_ALGAE do not produce NaN stats
-    const afterFeed = applyPlayerAction(starter, { type: 'FEED', amount: Number.NaN }, BASE_TIME).state;
+    // Non-finite inputs on FEED / REFRESH_WATER / SCRAPE_ALGAE do not produce NaN stats
+    const afterFeed = applyPlayerAction(starter, { type: 'FEED', x: Number.NaN }, BASE_TIME).state;
     const afterWater = applyPlayerAction(afterFeed, { type: 'REFRESH_WATER', amount: Number.NaN }, BASE_TIME).state;
     const afterScrape = applyPlayerAction(afterWater, { type: 'SCRAPE_ALGAE', amount: Number.NaN }, BASE_TIME).state;
-    expect(Number.isFinite(afterScrape.stats.foodLevel)).toBe(true);
+    expect(afterFeed.pellets).toHaveLength(0);
     expect(Number.isFinite(afterScrape.stats.waterClarity)).toBe(true);
     expect(Number.isFinite(afterScrape.stats.algaeLevel)).toBe(true);
   });

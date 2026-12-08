@@ -12,16 +12,6 @@ export function TankMeters({ stats }: TankMetersProps) {
       color: stats.waterClarity >= 60 ? '#84A98C' : '#D4A373',
     },
     {
-      label: 'Food',
-      value: Math.round(stats.foodLevel),
-      color:
-        stats.foodLevel > SIM_CONFIG.OVERFED_THRESHOLD
-          ? '#E07A5F'
-          : stats.foodLevel >= SIM_CONFIG.FOOD_SWEET_MIN
-            ? '#84A98C'
-            : '#D4A373',
-    },
-    {
       label: 'Algae',
       value: Math.round(stats.algaeLevel),
       color:

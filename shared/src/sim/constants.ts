@@ -1,26 +1,32 @@
 export const SIM_CONFIG = {
-  /** Base hourly stat rates (tunable in one place). */
-  FOOD_DECAY_PER_HOUR: 2.5,
-  /** Extra food decay per shrimp beyond the baseline 3 starter shrimp. */
-  FOOD_DECAY_PER_EXTRA_SHRIMP: 0.2,
+  /** Per-shrimp food & pellet constants. */
+  STARTING_SHRIMP_FOOD_LEVEL: 65,
+  ADULT_FOOD_DECAY_PER_HOUR: 2.5,
+  SHRIMPLET_FOOD_DECAY_PER_HOUR: 3.5,
+  /** Shrimp ignore pellets at >= 85; hungry shrimp (< 85) nibble up to 100. */
+  SHRIMP_HUNGRY_THRESHOLD: 85,
+  PELLET_INITIAL_BITES: 3,
+  PELLET_FOOD_PER_BITE: 10,
+  MAX_PELLETS: 24,
+  PELLET_SPOIL_SECONDS: 2 * 3600,
+  PELLET_SPOIL_CLARITY_PENALTY_PER_BITE: 2.0,
+  PELLET_SPOIL_ALGAE_BONUS_PER_BITE: 1.5,
+  /** Short live ticks (< 60s) leave fresh pellets for client visual AI; longer catch-ups auto-eat. */
+  PELLET_AUTO_EAT_ELAPSED_THRESHOLD_SECONDS: 60,
+
+  /** Base hourly environment rates (tunable in one place). */
   WATER_CLARITY_DECAY_PER_HOUR: 1.2,
-  WATER_CLARITY_OVERFED_DECAY_PER_HOUR: 3.0,
   WATER_CLARITY_OVERCROWD_DECAY_PER_HOUR: 1.0,
   /** Minimum water clarity floor (murky, never completely dead/unrecoverable). */
   MIN_WATER_CLARITY: 5,
 
   ALGAE_GROWTH_PER_HOUR: 1.8,
-  ALGAE_OVERFED_GROWTH_BONUS_PER_HOUR: 1.2,
   /** Maximum fractional reduction in algae growth from plants + Amano shrimp. */
   MAX_ALGAE_REDUCTION_BONUS: 0.65,
   THICK_ALGAE_THRESHOLD: 80,
 
-  /** Overfeeding threshold. */
-  OVERFED_THRESHOLD: 90,
-
   /** Sweet spots. */
   FOOD_SWEET_MIN: 40,
-  FOOD_SWEET_MAX: 85,
   ALGAE_SWEET_MIN: 10,
   ALGAE_SWEET_MAX: 35,
   ALGAE_NOTICEABLE_THRESHOLD: 50,
@@ -59,7 +65,6 @@ export const SIM_CONFIG = {
   WHIMSICAL_MUTATION_CHANCE: 0.45,
 
   /** Player action defaults. */
-  DEFAULT_FEED_AMOUNT: 20,
   DEFAULT_WATER_REFRESH_AMOUNT: 30,
   WATER_REFRESH_COOLDOWN_SECONDS: 30,
 

@@ -29,7 +29,7 @@ Rare, playful morphs unlocked by combining **thriving care** with **special deco
 | `matcha` | Matcha Shrimp | `#70A9A1` | `comfortScore >= 85` + at least 3 Moss/Plant items placed while Thriving. | Soft whisked-tea green; loves perching on Marimo moss balls. |
 | `sakura_blossom` | Sakura Shrimp | `#FFB3C6` | Red Cherry + Crystal Red in tank + *Mini Torii* or *Blossom Branch* decor while Thriving. | Translucent petal-pink with tiny drifting petal particles. |
 | `starlight` | Starlight Shrimp | `#9B5DE5` | Blue Dream in tank + *Glowing Crystal* or *Moon Pebble* decor + `waterClarity >= 90`. | Deep twilight indigo with tiny twinkling pixel specks. |
-| `boba_pearl` | Boba Shrimp | `#6F4E37` | `foodLevel` kept in sweet spot + *Ceramic Teacup Hide* decor. | Warm brown-sugar gradients; famously plump and cozy. |
+| `boba_pearl` | Boba Shrimp | `#6F4E37` | All shrimp well-fed (`foodLevel >= 40`) + *Ceramic Teacup Hide* decor. | Warm brown-sugar gradients; famously plump and cozy. |
 | `moss_back` | Moss-Back Shrimp | `#4F772D` | Restore a tank from thick algae (`algaeLevel >= 80`) back to Thriving. | Wears a tiny fuzzy moss cape; a badge of cozy tank restoration! |
 
 > **Extensibility Rule:** All shrimp definitions live in `shared/catalog/shrimp.ts` as typed data objects. Adding a new morph should require **zero** changes to rendering or simulation code—just a new catalog entry and matching asset manifest entry.

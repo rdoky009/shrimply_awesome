@@ -143,13 +143,13 @@ body {
 
 .meters-row {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
 
-@media (max-width: 680px) {
+@media (max-width: 520px) {
   .meters-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: 1fr;
   }
 }
 
@@ -236,6 +236,18 @@ body {
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+}
+
+.shrimp-food-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: monospace;
+  font-size: 0.82rem;
+}
+
+.shrimp-food-track {
+  width: 96px;
 }
 
 .modal-backdrop {

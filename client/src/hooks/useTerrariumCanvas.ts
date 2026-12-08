@@ -3,6 +3,7 @@ import {
   SHRIMP_BY_ID,
   SIM_CONFIG,
   applyPlayerAction,
+  clampPelletPosition,
   type SimulationEvent,
   type TankAction,
   type TankState,
@@ -11,6 +12,7 @@ import { cozyAudio } from '../audio/cozyAudio';
 import { type ActiveTool, renderTerrarium } from '../game/renderer';
 import {
   JAR_RECT,
+  type PelletBiteEvent,
   type TankVisualWorld,
   VIRTUAL_HEIGHT,
   VIRTUAL_WIDTH,
@@ -21,7 +23,6 @@ import {
   hitTestShrimp,
   isInsideJar,
   scrubAlgaeAt,
-  spawnFoodPellets,
   spawnWaterBubbles,
   stepVisualWorld,
   syncVisualWorldWithTank,
@@ -37,6 +38,7 @@ function computeIntegerScale(): number {
 
 interface UseTerrariumCanvasParams {
   tank: TankState;
+  tankRef: React.MutableRefObject<TankState>;
   worldRef: React.MutableRefObject<TankVisualWorld>;
   activeTool: ActiveTool;
   selectedShrimpId: string | null;
@@ -47,10 +49,14 @@ interface UseTerrariumCanvasParams {
   setStatusMessage: React.Dispatch<React.SetStateAction<string>>;
   syncActionToCloud: (action: TankAction) => Promise<TankState | null>;
   announceSimEvents: (events: SimulationEvent[]) => void;
+  onFeedPellet: (x: number, tempPelletId: string) => void;
+  onPelletBites: (bites: PelletBiteEvent[]) => void;
+  getNowIso: () => string;
 }
 
 export function useTerrariumCanvas({
   tank,
+  tankRef,
   worldRef,
   activeTool,
   selectedShrimpId,
@@ -61,6 +67,9 @@ export function useTerrariumCanvas({
   setStatusMessage,
   syncActionToCloud,
   announceSimEvents,
+  onFeedPellet,
+  onPelletBites,
+  getNowIso,
 }: UseTerrariumCanvasParams) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [scale, setScale] = useState<number>(() => computeIntegerScale());
@@ -68,15 +77,15 @@ export function useTerrariumCanvas({
   const isPointerDownRef = useRef(false);
   const draggingDecorIdRef = useRef<string | null>(null);
 
-  const tankRef = useRef(tank);
   const activeToolRef = useRef(activeTool);
   const selectedShrimpRef = useRef(selectedShrimpId);
   const selectedDecorRef = useRef(selectedDecorId);
+  const onPelletBitesRef = useRef(onPelletBites);
 
-  tankRef.current = tank;
   activeToolRef.current = activeTool;
   selectedShrimpRef.current = selectedShrimpId;
   selectedDecorRef.current = selectedDecorId;
+  onPelletBitesRef.current = onPelletBites;
 
   // Keep integer canvas scaling responsive on window resize
   useEffect(() => {
@@ -106,7 +115,10 @@ export function useTerrariumCanvas({
       const dt = (now - lastTime) / 1000;
       lastTime = now;
 
-      stepVisualWorld(worldRef.current, tankRef.current, dt);
+      const bites = stepVisualWorld(worldRef.current, tankRef.current, dt);
+      if (bites.length > 0) {
+        onPelletBitesRef.current(bites);
+      }
 
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext('2d');
@@ -142,7 +154,7 @@ export function useTerrariumCanvas({
       const res = applyPlayerAction(
         prev,
         { type: 'SCRAPE_ALGAE', amount: pending },
-        new Date().toISOString(),
+        getNowIso(),
       );
       if (res.events.length > 0) {
         announceSimEvents(res.events);
@@ -150,7 +162,7 @@ export function useTerrariumCanvas({
       return res.state;
     });
     void syncActionToCloud({ type: 'SCRAPE_ALGAE', amount: pending });
-  }, [announceSimEvents, setTank, syncActionToCloud, worldRef]);
+  }, [announceSimEvents, getNowIso, setTank, syncActionToCloud, worldRef]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -172,7 +184,7 @@ export function useTerrariumCanvas({
       cozyAudio.playWaterPour();
       spawnWaterBubbles(worldRef.current, 20);
       setTank((prev) => {
-        const res = applyPlayerAction(prev, { type: 'REFRESH_WATER' }, new Date().toISOString());
+        const res = applyPlayerAction(prev, { type: 'REFRESH_WATER' }, getNowIso());
         if (res.state.stats.waterClarity > prev.stats.waterClarity) {
           addFloatingText(worldRef.current, vx, vy - 6, 'Fresh water!', '#A8DADC');
           setStatusMessage('Poured fresh water — clarity restored!');
@@ -190,20 +202,27 @@ export function useTerrariumCanvas({
 
     if (activeTool === 'food') {
       if (!isInsideJar(vx, vy)) return;
-      if (currentTank.stats.foodLevel >= SIM_CONFIG.OVERFED_THRESHOLD) {
-        setStatusMessage('The jar already has plenty of food! Wait a bit to avoid overfeeding.');
+      if (currentTank.pellets.length >= SIM_CONFIG.MAX_PELLETS) {
+        setStatusMessage(
+          'There are already plenty of pellets in the jar! Let your shrimp finish some first.',
+        );
+        return;
       }
+      const allFull =
+        currentTank.shrimp.length > 0 &&
+        currentTank.shrimp.every((s) => s.foodLevel >= SIM_CONFIG.SHRIMP_HUNGRY_THRESHOLD);
+      if (allFull) {
+        setStatusMessage(
+          'All your shrimp are already full — extra pellets may spoil if left uneaten!',
+        );
+      } else {
+        setStatusMessage('Dropped a sinking food pellet!');
+      }
+      const clamped = clampPelletPosition(vx);
+      const tempPelletId = `pellet_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       cozyAudio.playFeedPlop();
-      spawnFoodPellets(worldRef.current, vx);
-      setTank((prev) => {
-        const res = applyPlayerAction(prev, { type: 'FEED' }, new Date().toISOString());
-        addFloatingText(worldRef.current, vx, JAR_RECT.waterY + 4, 'Yum!', '#F2CC8F');
-        if (res.events.length > 0) {
-          announceSimEvents(res.events);
-        }
-        return res.state;
-      });
-      void syncActionToCloud({ type: 'FEED' });
+      addFloatingText(worldRef.current, clamped.x, JAR_RECT.waterY + 4, 'Plop!', '#F2CC8F');
+      onFeedPellet(clamped.x, tempPelletId);
       return;
     }
 
@@ -226,7 +245,7 @@ export function useTerrariumCanvas({
         const res = applyPlayerAction(
           prev,
           { type: 'COLLECT_PEARL', collectibleId: hitPearl.id },
-          new Date().toISOString(),
+          getNowIso(),
         );
         addFloatingText(
           worldRef.current,
@@ -279,7 +298,7 @@ export function useTerrariumCanvas({
           applyPlayerAction(
             prev,
             { type: 'MOVE_DECOR', placedDecorId: targetId, x: nx, y: ny },
-            new Date().toISOString(),
+            getNowIso(),
           ).state,
       );
     }

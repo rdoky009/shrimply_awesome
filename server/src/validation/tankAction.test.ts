@@ -2,8 +2,25 @@ import { describe, expect, it } from 'vitest';
 import { parseTankAction } from './tankAction.js';
 
 describe('parseTankAction', () => {
-  it('accepts valid actions and strips client-supplied placedDecorId from PLACE_DECOR', () => {
+  it('accepts valid actions and strips client-supplied IDs from FEED and PLACE_DECOR', () => {
     expect(parseTankAction({ type: 'FEED' })).toEqual({ type: 'FEED' });
+    expect(parseTankAction({ type: 'FEED', x: 140, pelletId: 'spoofed-id' })).toEqual({
+      type: 'FEED',
+      x: 140,
+    });
+    expect(parseTankAction({ type: 'EAT_PELLET', pelletId: 'pel1', shrimpId: 's1' })).toEqual({
+      type: 'EAT_PELLET',
+      pelletId: 'pel1',
+      shrimpId: 's1',
+    });
+    expect(
+      parseTankAction({ type: 'EAT_PELLET', pelletId: 'pel1', shrimpId: 's1', bites: 2 }),
+    ).toEqual({
+      type: 'EAT_PELLET',
+      pelletId: 'pel1',
+      shrimpId: 's1',
+      bites: 2,
+    });
     expect(parseTankAction({ type: 'REFRESH_WATER' })).toEqual({ type: 'REFRESH_WATER' });
     expect(parseTankAction({ type: 'SCRAPE_ALGAE', amount: 15 })).toEqual({
       type: 'SCRAPE_ALGAE',
@@ -57,6 +74,13 @@ describe('parseTankAction', () => {
     expect(parseTankAction({ type: 'FEED', amount: 25 })).toBeNull();
     expect(parseTankAction({ type: 'FEED', amount: -1 })).toBeNull();
     expect(parseTankAction({ type: 'FEED', amount: Number.NaN })).toBeNull();
+    expect(parseTankAction({ type: 'FEED', x: Number.NaN })).toBeNull();
+    expect(parseTankAction({ type: 'FEED', x: Number.POSITIVE_INFINITY })).toBeNull();
+    expect(parseTankAction({ type: 'EAT_PELLET', pelletId: '', shrimpId: 's1' })).toBeNull();
+    expect(parseTankAction({ type: 'EAT_PELLET', pelletId: 'p1', shrimpId: '' })).toBeNull();
+    expect(parseTankAction({ type: 'EAT_PELLET', pelletId: 'p1', shrimpId: 's1', bites: 0 })).toBeNull();
+    expect(parseTankAction({ type: 'EAT_PELLET', pelletId: 'p1', shrimpId: 's1', bites: 4 })).toBeNull();
+    expect(parseTankAction({ type: 'EAT_PELLET', pelletId: 'p1', shrimpId: 's1', bites: 1.5 })).toBeNull();
     expect(parseTankAction({ type: 'REFRESH_WATER', amount: 30 })).toBeNull();
     expect(parseTankAction({ type: 'REFRESH_WATER', amount: 150 })).toBeNull();
     expect(parseTankAction({ type: 'SCRAPE_ALGAE' })).toBeNull();

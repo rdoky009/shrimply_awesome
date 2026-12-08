@@ -189,7 +189,7 @@ export const SHRIMP_CATALOG: readonly ShrimpSpeciesDef[] = [
     algaeReductionBonus: 0,
     sulkingResilience: 0,
     lore: 'Warm brown-sugar gradients; famously plump and cozy.',
-    unlockHint: 'Rumored to appear when a cozy teacup rests in well-fed water.',
+    unlockHint: 'Rumored to appear when a cozy teacup rests in a jar of well-fed shrimp.',
     discoveryBonusPearls: 45,
   },
   {

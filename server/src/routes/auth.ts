@@ -57,15 +57,14 @@ authRouter.post('/register', async (req, res) => {
     });
 
     const tankRes = await client.query<{ id: string }>(
-      `INSERT INTO tanks (user_id, name, jar_tier_id, water_clarity, food_level, algae_level, last_simulated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+      `INSERT INTO tanks (user_id, name, jar_tier_id, water_clarity, algae_level, last_simulated_at)
+       VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING id`,
       [
         user.id,
         starter.name,
         starter.jarId,
         starter.stats.waterClarity,
-        starter.stats.foodLevel,
         starter.stats.algaeLevel,
         nowIso,
       ],
@@ -74,14 +73,15 @@ authRouter.post('/register', async (req, res) => {
 
     for (const s of starter.shrimp) {
       await client.query(
-        `INSERT INTO shrimp (tank_id, species_id, nickname, life_stage, age_seconds, is_berried, berried_remaining_seconds, x, y, facing)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        `INSERT INTO shrimp (tank_id, species_id, nickname, life_stage, age_seconds, food_level, is_berried, berried_remaining_seconds, x, y, facing)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
         [
           tankId,
           s.speciesId,
           s.name ?? null,
           s.lifeStage,
           s.ageSeconds,
+          s.foodLevel,
           s.isBerried,
           s.berriedRemainingSeconds,
           Math.round(s.x),

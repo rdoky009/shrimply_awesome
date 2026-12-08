@@ -20,10 +20,10 @@ Placeholders should be immediately readable and charming on their own, while mat
 
 | Entity Type | Virtual Bounding Box | Placeholder Visual | Mood / State Cue |
 | :--- | :--- | :--- | :--- |
-| **Adult Shrimp** | `10 × 6` px (or `12 × 8` px) | Solid colored rectangle/square using the species' `placeholder.color` + 1px dark eye dot on the facing side. | **Thriving:** Full color + occasional 1px white sparkle.<br>**Sulking:** 50% desaturated tint + hides near decor + tiny `...` pixel bubble.<br>**Berried:** 2–3 tiny yellow/gold 1px dots underneath. |
+| **Adult Shrimp** | `10 × 6` px (or `12 × 8` px) | Solid colored rectangle/square using the species' `placeholder.color` + 1px dark eye dot on the facing side. | **Thriving:** Full color + occasional 1px white sparkle.<br>**Sulking:** 50% desaturated tint + hides near decor + tiny `...` pixel bubble.<br>**Hungry (`< 40%`):** Subtle hungry pixel cue on canvas.<br>**Food Tool Active:** Tiny pixel fullness bar above every shrimp.<br>**Hover (Inspect):** Pixel name tag appends food `%`.<br>**Berried:** 2–3 tiny yellow/gold 1px dots underneath. |
 | **Shrimplet** | `5 × 4` px | Mini colored square in species color. | Moves with cute quick hops. |
 | **Shrimp Hats** | `6×4` to `8×6` px | Miniature pixel silhouettes (leaf cap, beanie, sun hat, beret, top hat, wizard hat, crown) seated above the shrimp's head. | Desaturates slightly when the wearing shrimp is sulking; flips with shrimp facing. |
-| **Food Pellet** | `3 × 3` px | Warm brown pixel dot (`#8D5B4C`) that sinks gently to the substrate and shrinks as shrimp graze it. | Shrimp steer toward active pellets. |
+| **Food Pellet** | `3 × 3` px | Warm brown pixel dot (`#8D5B4C`) dropped 1 per click (`3` bites × `+10` food); sinks gently to the substrate and shrinks as hungry shrimp graze it, puffing tiny pixel nibble crumbs on each bite. | Hungry shrimp (`< 85%`) steer toward pellets and stop mid-pellet upon hitting `100%`; full shrimp ignore pellets. Aging pellets subtly tint murky as they approach their 2-hour spoilage window. |
 | **Molt / Pearl** | `5 × 5` px | Pale iridescent square/diamond (`#F8F9FA` with `#A8DADC` glint) resting on substrate. | Subtle 2-frame pulse so players spot and click it. |
 | **Plants & Decor** | `10×10` to `24×20` px | Distinct colored silhouettes (circle for Marimo moss ball, layered rects for driftwood/torii) using catalog colors. | Subtle 1px sway for plants. |
 | **Glass Algae** | Grid of `8 × 8` px cells over jar glass | Semi-transparent pixel-dithered green squares (`rgba(76, 149, 108, alpha)`) that grow outward as `algaeLevel` rises. | Disappear cell-by-cell under the Algae Scraper cursor! |
@@ -39,12 +39,12 @@ The UI should feel like a warm, uncluttered desk nook—never a spreadsheet or d
 - **Centerpiece:** The pixel-art terrarium canvas takes 70–80% of the viewport.
 - **Top Bar (Minimal):** Tank name, Jar Tier badge, Mood badge, Pearl counter, quick buttons for **Shop**, **Shrimp Journal**, **Sound** toggle, account/cloud sync controls, and a **`+12h Preview`** button (shown in local preview mode only) to preview real-time catch-up locally.
 - **Bottom Tool Dock (Tactile Caretaking):**
-  1. **Inspect / Hand (Default):** Click shrimp to see nickname/mood/species and equip or swap **Shrimp Hats** from your wardrobe; click Pearls/Molts to collect; gently tap glass to make thriving shrimp hop.
+  1. **Inspect / Hand (Default):** Click shrimp to see nickname, species, mood, **individual food bar & fullness status**, and equip or swap **Shrimp Hats** from your wardrobe (hovering appends food `%` to the pixel name tag); click Pearls/Molts to collect; gently tap glass to make thriving shrimp hop.
   2. **Algae Scraper:** Cursor becomes a tiny pixel squeegee; click-and-drag across the jar glass to scrub algae cells off in real time.
   3. **Water Pitcher:** Click the jar to pour a refreshing stream of pixel water bubbles, boosting `waterClarity`.
-  4. **Food Pinch:** Click near the water surface to drop 3–4 sinking pellets, boosting `foodLevel` (with a gentle visual warning if already full so players avoid overfeeding).
+  4. **Food Pinch:** Click inside the jar to drop **1 sinking pellet** (`+30` food over 3 bites, up to `24` active pellets in the jar at once). While holding the Food tool, tiny pixel fullness bars appear above every shrimp so you can see who is hungry. Dropping food when all shrimp are already full (`>= 85%`) is allowed with a gentle warning that uneaten pellets may spoil.
   5. **Decorate Mode:** Drag-and-drop owned plants/decor inside the jar, flip horizontally, or stow back into inventory.
-- **Subtle Tank Health Indicators:** Four small, cozy pixel-bar meters (Clarity, Food, Algae Sweet-Spot, Comfort) tucked neatly beside or below the jar—using warm greens/golds/muted ambers rather than harsh red danger alerts.
+- **Subtle Tank Health Indicators:** Three small, cozy pixel-bar meters for jar environment (**Clarity**, **Algae Sweet-Spot**, **Comfort**) tucked neatly beside or below the jar—using warm greens/golds/muted ambers rather than harsh red danger alerts. Food/hunger is tracked and displayed per individual shrimp rather than as a jar meter.
 
 ---
 

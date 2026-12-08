@@ -1,9 +1,12 @@
 import {
   DECOR_BY_ID,
   HAT_BY_ID,
+  SHRIMP_BY_ID,
+  SIM_CONFIG,
   TANK_WATER_BOUNDS,
   clampDecorPosition,
   getDecorFootprint,
+  getPelletAgeSeconds,
   type DecorLayer,
   type PlacedDecor,
   type ShrimpEntity,
@@ -43,14 +46,31 @@ export interface ShrimpVisualState {
   hopOffset: number;
   hopVel: number;
   sparkleTimer: number;
+  targetPelletId: string | null;
+  grazeTimer: number;
 }
 
 export interface FoodPellet {
   id: string;
   x: number;
   y: number;
-  size: number; // 3 down to 1 as grazed
+  bitesRemaining: number;
   settled: boolean;
+  spawnedAt: string;
+}
+
+export interface PelletBiteEvent {
+  pelletId: string;
+  shrimpId: string;
+}
+
+export interface FoodCrumb {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
 }
 
 export interface WaterBubble {
@@ -73,6 +93,7 @@ export interface FloatingText {
 export interface TankVisualWorld {
   shrimp: Map<string, ShrimpVisualState>;
   pellets: FoodPellet[];
+  crumbs: FoodCrumb[];
   bubbles: WaterBubble[];
   floatingTexts: FloatingText[];
   /** Grid of algae opacity [0..1] per 8x8 cell over the jar glass. */
@@ -115,6 +136,7 @@ export function createTankVisualWorld(tank: TankState): TankVisualWorld {
   const world: TankVisualWorld = {
     shrimp: new Map(),
     pellets: [],
+    crumbs: [],
     bubbles: [],
     floatingTexts: [],
     algaeGrid: new Array<number>(ALGAE_COLS * ALGAE_ROWS).fill(0),
@@ -157,6 +179,8 @@ export function syncVisualWorldWithTank(world: TankVisualWorld, tank: TankState)
         hopOffset: 0,
         hopVel: 0,
         sparkleTimer: randRange(1, 4),
+        targetPelletId: null,
+        grazeTimer: 0,
       });
     }
   }
@@ -164,6 +188,82 @@ export function syncVisualWorldWithTank(world: TankVisualWorld, tank: TankState)
   for (const existingId of world.shrimp.keys()) {
     if (!activeIds.has(existingId)) {
       world.shrimp.delete(existingId);
+    }
+  }
+
+  // Sync visual pellets with persisted TankState.pellets while preserving smooth sinking
+  const existingPellets = new Map(world.pellets.map((p) => [p.id, p]));
+  const activePelletIds = new Set<string>();
+  const nowMs = Date.parse(tank.lastSimulatedAt);
+  const nextPellets: FoodPellet[] = [];
+  let hadNewPellet = false;
+
+  for (const p of tank.pellets ?? []) {
+    if (p.bitesRemaining <= 0) continue;
+    activePelletIds.add(p.id);
+    const existing = existingPellets.get(p.id);
+    const floorY = JAR_RECT.substrateY - p.bitesRemaining;
+
+    if (existing) {
+      existing.x = p.x;
+      existing.bitesRemaining = p.bitesRemaining;
+      existing.spawnedAt = p.spawnedAt;
+      if (existing.settled) {
+        existing.y = floorY;
+      }
+      nextPellets.push(existing);
+    } else {
+      hadNewPellet = true;
+      const ageSec = getPelletAgeSeconds(p, nowMs);
+      const initialY = Math.min(floorY, p.y + ageSec * 16);
+      nextPellets.push({
+        id: p.id,
+        x: p.x,
+        y: initialY,
+        bitesRemaining: p.bitesRemaining,
+        settled: initialY >= floorY,
+        spawnedAt: p.spawnedAt,
+      });
+    }
+  }
+
+  world.pellets = nextPellets;
+
+  for (const vis of world.shrimp.values()) {
+    if (vis.targetPelletId !== null && !activePelletIds.has(vis.targetPelletId)) {
+      vis.targetPelletId = null;
+      vis.grazeTimer = 0;
+    }
+  }
+
+  if (hadNewPellet) {
+    // Alert idle/wandering hungry shrimp so they promptly notice and swim toward new food
+    for (const s of tank.shrimp) {
+      if (s.foodLevel >= SIM_CONFIG.SHRIMP_HUNGRY_THRESHOLD) continue;
+      const vis = world.shrimp.get(s.id);
+      if (vis && !vis.targetPelletId) {
+        vis.pauseTimer = Math.min(vis.pauseTimer, randRange(0.05, 0.3));
+        vis.targetX = vis.x;
+        vis.targetY = vis.y;
+      }
+    }
+  }
+}
+
+export function remapVisualPelletId(
+  world: TankVisualWorld,
+  oldId: string,
+  newId: string,
+): void {
+  if (oldId === newId) return;
+  for (const p of world.pellets) {
+    if (p.id === oldId) {
+      p.id = newId;
+    }
+  }
+  for (const vis of world.shrimp.values()) {
+    if (vis.targetPelletId === oldId) {
+      vis.targetPelletId = newId;
     }
   }
 }
@@ -210,26 +310,8 @@ export function reconcileAlgaeGrid(world: TankVisualWorld, serverAlgaeLevel: num
   syncAlgaeGridToLevel(world, effectiveAlgae);
 }
 
-export function spawnFoodPellets(world: TankVisualWorld, clickX: number): void {
-  const clampedX = clamp(
-    clickX,
-    JAR_RECT.waterX + 8,
-    JAR_RECT.waterX + JAR_RECT.waterWidth - 8,
-  );
-  const count = 4;
-  for (let i = 0; i < count; i++) {
-    world.pellets.push({
-      id: `pellet_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
-      x: clamp(
-        clampedX + randRange(-12, 12),
-        JAR_RECT.waterX + 6,
-        JAR_RECT.waterX + JAR_RECT.waterWidth - 6,
-      ),
-      y: JAR_RECT.waterY + randRange(1, 6),
-      size: 3,
-      settled: false,
-    });
-  }
+export function clearTransientCrumbs(world: TankVisualWorld): void {
+  world.crumbs.length = 0;
 }
 
 export function spawnWaterBubbles(world: TankVisualWorld, count = 18): void {
@@ -384,10 +466,110 @@ export function scrubAlgaeAt(world: TankVisualWorld, vx: number, vy: number): nu
   return scrapedAmount;
 }
 
+function getShrimpSize(shrimp: ShrimpEntity): { width: number; height: number } {
+  if (shrimp.lifeStage === 'shrimplet') {
+    return { width: 5, height: 4 };
+  }
+  const species = SHRIMP_BY_ID[shrimp.speciesId];
+  return {
+    width: species?.width ?? 8,
+    height: species?.height ?? 6,
+  };
+}
+
+function getPelletApproachPosition(
+  pellet: FoodPellet,
+  shrimpX: number,
+  shrimpW: number,
+  shrimpH: number,
+): { x: number; y: number } {
+  const minX = JAR_RECT.waterX + 3;
+  const maxX = JAR_RECT.waterX + JAR_RECT.waterWidth - shrimpW - 3;
+  const leftSideX = pellet.x - shrimpW - 1;
+  const rightSideX = pellet.x + pellet.bitesRemaining + 1;
+
+  const canStandLeft = leftSideX >= minX;
+  const canStandRight = rightSideX <= maxX;
+
+  let targetX: number;
+  if (canStandLeft && canStandRight) {
+    const shrimpCenterX = shrimpX + shrimpW / 2;
+    const pelletCenterX = pellet.x + pellet.bitesRemaining / 2;
+    targetX = shrimpCenterX <= pelletCenterX ? leftSideX : rightSideX;
+  } else if (canStandLeft) {
+    targetX = leftSideX;
+  } else if (canStandRight) {
+    targetX = rightSideX;
+  } else {
+    targetX = clamp(pellet.x - shrimpW / 2, minX, maxX);
+  }
+
+  const targetY = clamp(
+    pellet.y + pellet.bitesRemaining - shrimpH,
+    JAR_RECT.waterY + 12,
+    JAR_RECT.substrateY - shrimpH,
+  );
+  return { x: targetX, y: targetY };
+}
+
+function pickTargetPellet(
+  shrimp: ShrimpEntity,
+  vis: ShrimpVisualState,
+  world: TankVisualWorld,
+): FoodPellet | null {
+  if (shrimp.foodLevel >= SIM_CONFIG.SHRIMP_HUNGRY_THRESHOLD) return null;
+  const ediblePellets = world.pellets.filter((p) => p.bitesRemaining > 0);
+  if (ediblePellets.length === 0) return null;
+
+  let candidates: FoodPellet[] = ediblePellets;
+  if (shrimp.mood === 'sulking') {
+    const settled = ediblePellets.filter((p) => p.settled);
+    if (settled.length > 0) {
+      candidates = settled;
+    } else if (Math.random() >= 0.6) {
+      return null;
+    }
+  }
+
+  let bestPellet: FoodPellet | null = null;
+  let bestScore = Infinity;
+
+  for (const pellet of candidates) {
+    let assignedCount = 0;
+    for (const other of world.shrimp.values()) {
+      if (other.id !== vis.id && other.targetPelletId === pellet.id) {
+        assignedCount++;
+      }
+    }
+    const dist = Math.hypot(pellet.x - vis.x, pellet.y - vis.y);
+    const score = dist + assignedCount * 45;
+    if (score < bestScore) {
+      bestScore = score;
+      bestPellet = pellet;
+    }
+  }
+
+  return bestPellet;
+}
+
+function spawnFoodCrumbs(world: TankVisualWorld, x: number, y: number): void {
+  const count = Math.random() < 0.5 ? 2 : 3;
+  for (let i = 0; i < count; i++) {
+    const maxLife = randRange(0.25, 0.45);
+    world.crumbs.push({
+      x: x + randRange(-1, 1),
+      y: y + randRange(-1, 0),
+      vx: randRange(-14, 14),
+      vy: randRange(-24, -10),
+      life: maxLife,
+      maxLife,
+    });
+  }
+}
+
 function pickNextTarget(
   shrimp: ShrimpEntity,
   tank: TankState,
-  world: TankVisualWorld,
 ): { x: number; y: number } {
   // Sulking shrimp retreat near hiding spots or bottom corners
   if (shrimp.mood === 'sulking') {
@@ -405,15 +587,6 @@ function pickNextTarget(
     };
   }
 
-  // Steer toward active food pellets if any exist
-  if (world.pellets.length > 0 && Math.random() < 0.7) {
-    const pellet = world.pellets[Math.floor(Math.random() * world.pellets.length)]!;
-    return {
-      x: clamp(pellet.x - 4, JAR_RECT.waterX + 6, JAR_RECT.waterX + JAR_RECT.waterWidth - 14),
-      y: clamp(pellet.y - 3, JAR_RECT.waterY + 12, JAR_RECT.substrateY - 6),
-    };
-  }
-
   // Otherwise swim or graze cozy spots around the jar
   const preferBottom = Math.random() < 0.65;
   return {
@@ -424,22 +597,48 @@ function pickNextTarget(
   };
 }
 
-export function stepVisualWorld(world: TankVisualWorld, tank: TankState, dt: number): void {
+function pickIdlePause(shrimp: ShrimpEntity): number {
+  if (shrimp.mood === 'sulking') return randRange(2.0, 4.5);
+  if (shrimp.lifeStage === 'shrimplet') return randRange(0.2, 0.8);
+  return randRange(0.6, 2.2);
+}
+
+export function stepVisualWorld(
+  world: TankVisualWorld,
+  tank: TankState,
+  dt: number,
+): PelletBiteEvent[] {
   const clampedDt = Math.min(dt, 0.1);
   world.timeSeconds += clampedDt;
+  const bites: PelletBiteEvent[] = [];
 
-  // 1. Update sinking food pellets
+  // 1. Update sinking food pellets (and keep settled pellets flush on substrate as they shrink)
   for (const pellet of world.pellets) {
+    const floorY = JAR_RECT.substrateY - pellet.bitesRemaining;
     if (!pellet.settled) {
       pellet.y += 16 * clampedDt;
-      if (pellet.y >= JAR_RECT.substrateY - pellet.size) {
-        pellet.y = JAR_RECT.substrateY - pellet.size;
+      if (pellet.y >= floorY) {
+        pellet.y = floorY;
         pellet.settled = true;
       }
+    } else if (pellet.y < floorY) {
+      pellet.y = floorY;
     }
   }
 
-  // 2. Update bubbles
+  // 2. Update food nibble crumbs
+  for (let i = world.crumbs.length - 1; i >= 0; i--) {
+    const c = world.crumbs[i]!;
+    c.x += c.vx * clampedDt;
+    c.y += c.vy * clampedDt;
+    c.vy += 55 * clampedDt;
+    c.life -= clampedDt;
+    if (c.life <= 0) {
+      world.crumbs.splice(i, 1);
+    }
+  }
+
+  // 3. Update bubbles
   for (let i = world.bubbles.length - 1; i >= 0; i--) {
     const b = world.bubbles[i]!;
     b.y -= b.vy * clampedDt;
@@ -450,7 +649,7 @@ export function stepVisualWorld(world: TankVisualWorld, tank: TankState, dt: num
     }
   }
 
-  // 3. Update floating texts
+  // 4. Update floating texts
   for (let i = world.floatingTexts.length - 1; i >= 0; i--) {
     const ft = world.floatingTexts[i]!;
     ft.y -= 12 * clampedDt;
@@ -460,10 +659,14 @@ export function stepVisualWorld(world: TankVisualWorld, tank: TankState, dt: num
     }
   }
 
-  // 4. Update shrimp AI
+  // 5. Update shrimp AI
   for (const s of tank.shrimp) {
     const vis = world.shrimp.get(s.id);
     if (!vis) continue;
+
+    const { width: shrimpW, height: shrimpH } = getShrimpSize(s);
+    const baseSpeed =
+      s.mood === 'sulking' ? 7 : s.lifeStage === 'shrimplet' ? 22 : s.mood === 'thriving' ? 18 : 13;
 
     // Hop physics
     if (vis.hopOffset < 0 || vis.hopVel !== 0) {
@@ -486,6 +689,110 @@ export function stepVisualWorld(world: TankVisualWorld, tank: TankState, dt: num
     // Advance animation phase
     vis.animPhase += clampedDt * (vis.activity === 'swimming' ? 6.5 : vis.activity === 'grazing' ? 5.0 : 2.0);
 
+    // Resolve actively targeted food pellet
+    let targetedPellet = vis.targetPelletId
+      ? (world.pellets.find((p) => p.id === vis.targetPelletId) ?? null)
+      : null;
+
+    if (targetedPellet && (s.foodLevel >= 100 || targetedPellet.bitesRemaining <= 0)) {
+      targetedPellet = null;
+      vis.targetPelletId = null;
+      vis.grazeTimer = 0;
+    }
+
+    if (vis.targetPelletId !== null && !targetedPellet) {
+      vis.targetPelletId = null;
+      vis.grazeTimer = 0;
+      if (world.pellets.length > 0 && s.foodLevel < SIM_CONFIG.SHRIMP_HUNGRY_THRESHOLD) {
+        vis.pauseTimer = randRange(0.1, 0.3);
+        vis.targetX = vis.x;
+        vis.targetY = vis.y;
+      }
+    }
+
+    if (targetedPellet) {
+      const approach = getPelletApproachPosition(targetedPellet, vis.x, shrimpW, shrimpH);
+      vis.targetX = approach.x;
+      vis.targetY = approach.y;
+
+      if (vis.pauseTimer > 0) {
+        vis.pauseTimer -= clampedDt;
+        continue;
+      }
+
+      const dx = vis.targetX - vis.x;
+      const dy = vis.targetY - vis.y;
+      const dist = Math.hypot(dx, dy);
+      const arriveRadius = vis.activity === 'grazing' ? 4.5 : 2.5;
+
+      if (dist <= arriveRadius) {
+        if (dist > 0.25) {
+          const followStep = Math.min(dist, baseSpeed * clampedDt);
+          vis.x += (dx / dist) * followStep;
+          vis.y += (dy / dist) * followStep;
+        }
+        vis.activity = 'grazing';
+        const pelletCenterX = targetedPellet.x + targetedPellet.bitesRemaining / 2;
+        const shrimpCenterX = vis.x + shrimpW / 2;
+        vis.facing = pelletCenterX >= shrimpCenterX ? 'right' : 'left';
+
+        vis.grazeTimer -= clampedDt;
+        if (vis.grazeTimer <= 0) {
+          targetedPellet.bitesRemaining -= 1;
+          if (targetedPellet.settled && targetedPellet.bitesRemaining > 0) {
+            targetedPellet.y = JAR_RECT.substrateY - targetedPellet.bitesRemaining;
+          }
+          bites.push({ pelletId: targetedPellet.id, shrimpId: s.id });
+          spawnFoodCrumbs(
+            world,
+            targetedPellet.x + Math.max(1, targetedPellet.bitesRemaining) / 2,
+            targetedPellet.y,
+          );
+
+          const projectedFood = Math.min(100, s.foodLevel + SIM_CONFIG.PELLET_FOOD_PER_BITE);
+          if (targetedPellet.bitesRemaining <= 0) {
+            const idx = world.pellets.indexOf(targetedPellet);
+            if (idx !== -1) {
+              world.pellets.splice(idx, 1);
+            }
+            vis.targetPelletId = null;
+            vis.grazeTimer = 0;
+            vis.targetX = vis.x;
+            vis.targetY = vis.y;
+            vis.pauseTimer =
+              world.pellets.length > 0 && projectedFood < SIM_CONFIG.SHRIMP_HUNGRY_THRESHOLD
+                ? randRange(0.15, 0.4)
+                : pickIdlePause(s);
+          } else if (projectedFood >= 100) {
+            // Shrimp is now full mid-pellet: leave remaining bites for other hungry shrimp
+            vis.targetPelletId = null;
+            vis.grazeTimer = 0;
+            vis.targetX = vis.x;
+            vis.targetY = vis.y;
+            vis.pauseTimer = pickIdlePause(s);
+          } else {
+            vis.grazeTimer =
+              s.mood === 'sulking'
+                ? randRange(0.9, 1.3)
+                : s.lifeStage === 'shrimplet'
+                  ? randRange(0.45, 0.7)
+                  : randRange(0.55, 0.85);
+          }
+        }
+      } else {
+        vis.activity = 'swimming';
+        const swimSpeed = s.mood === 'sulking' ? baseSpeed : baseSpeed * 1.25;
+        const step = Math.min(dist, swimSpeed * clampedDt);
+        vis.x += (dx / dist) * step;
+        vis.y += (dy / dist) * step;
+        if (Math.abs(dx) > 0.5) {
+          vis.facing = dx >= 0 ? 'right' : 'left';
+        }
+        vis.grazeTimer = randRange(0.2, 0.4);
+      }
+      continue;
+    }
+
     if (vis.pauseTimer > 0) {
       vis.pauseTimer -= clampedDt;
       continue;
@@ -496,36 +803,23 @@ export function stepVisualWorld(world: TankVisualWorld, tank: TankState, dt: num
     const dist = Math.hypot(dx, dy);
 
     if (dist < 2.5) {
-      // Check if grazing a nearby pellet or near substrate/moss
-      let grazed = false;
-      for (let i = world.pellets.length - 1; i >= 0; i--) {
-        const p = world.pellets[i]!;
-        if (Math.hypot(p.x - (vis.x + 5), p.y - (vis.y + 3)) < 10) {
-          p.size -= 1;
-          grazed = true;
-          if (p.size <= 0) {
-            world.pellets.splice(i, 1);
-          }
-          break;
-        }
+      const chosenPellet = pickTargetPellet(s, vis, world);
+      if (chosenPellet) {
+        vis.targetPelletId = chosenPellet.id;
+        vis.grazeTimer = randRange(0.2, 0.4);
+        vis.pauseTimer = randRange(0.05, 0.25);
+        continue;
       }
 
       const nearBottom = vis.y >= JAR_RECT.substrateY - 16;
-      vis.activity = s.mood === 'sulking' ? 'idle' : grazed || nearBottom ? 'grazing' : 'idle';
+      vis.activity = s.mood === 'sulking' ? 'idle' : nearBottom ? 'grazing' : 'idle';
 
-      const next = pickNextTarget(s, tank, world);
+      const next = pickNextTarget(s, tank);
       vis.targetX = next.x;
       vis.targetY = next.y;
-      vis.pauseTimer =
-        s.mood === 'sulking'
-          ? randRange(2.0, 4.5)
-          : s.lifeStage === 'shrimplet'
-            ? randRange(0.2, 0.8)
-            : randRange(0.6, 2.2);
+      vis.pauseTimer = pickIdlePause(s);
     } else {
       vis.activity = 'swimming';
-      const baseSpeed =
-        s.mood === 'sulking' ? 7 : s.lifeStage === 'shrimplet' ? 22 : s.mood === 'thriving' ? 18 : 13;
       const step = Math.min(dist, baseSpeed * clampedDt);
       vis.x += (dx / dist) * step;
       vis.y += (dy / dist) * step;
@@ -534,4 +828,6 @@ export function stepVisualWorld(world: TankVisualWorld, tank: TankState, dt: num
       }
     }
   }
+
+  return bites;
 }

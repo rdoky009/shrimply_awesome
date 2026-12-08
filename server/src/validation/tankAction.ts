@@ -1,4 +1,4 @@
-import type { TankAction } from '@shrimply/shared';
+import { SIM_CONFIG, type TankAction } from '@shrimply/shared';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -24,7 +24,29 @@ export function parseTankAction(body: unknown): TankAction | null {
   switch (body.type) {
     case 'FEED': {
       if (body.amount !== undefined) return null;
-      return { type: 'FEED' };
+      if (body.x !== undefined && !isFiniteNumber(body.x)) return null;
+      // Intentionally ignore client-supplied `pelletId` so the DB always assigns a fresh UUID.
+      return body.x !== undefined ? { type: 'FEED', x: body.x } : { type: 'FEED' };
+    }
+    case 'EAT_PELLET': {
+      if (!isNonEmptyString(body.pelletId) || !isNonEmptyString(body.shrimpId)) return null;
+      if (body.bites !== undefined) {
+        if (
+          typeof body.bites !== 'number' ||
+          !Number.isInteger(body.bites) ||
+          body.bites < 1 ||
+          body.bites > SIM_CONFIG.PELLET_INITIAL_BITES
+        ) {
+          return null;
+        }
+        return {
+          type: 'EAT_PELLET',
+          pelletId: body.pelletId,
+          shrimpId: body.shrimpId,
+          bites: body.bites,
+        };
+      }
+      return { type: 'EAT_PELLET', pelletId: body.pelletId, shrimpId: body.shrimpId };
     }
     case 'REFRESH_WATER': {
       if (body.amount !== undefined) return null;

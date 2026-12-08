@@ -67,6 +67,7 @@ This roadmap breaks development into small, verifiable milestones so each phase 
 - Add multi-frame shrimp swim/graze animations, plant sway, and jar glass highlights.
 - Add optional toggleable cozy soundscape (gentle bubbles, soft scraper sound, pearl chime).
 - Add cosmetic Shrimp Hats & inspect-mode wardrobe dressing.
+- Decouple food levels into per-shrimp hunger, persisted food pellets with 2-hour spoilage, individual shrimp moods, and per-shrimp feeding UI cues.
 
 ---
 

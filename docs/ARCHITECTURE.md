@@ -55,14 +55,14 @@ shrimply_awesome/
 Because the tank evolves 24/7 in real time across devices:
 
 1. **On Load (`GET /api/tanks/active`):**
-   - Server fetches the user's active tank, shrimp, placed decor, and collectibles from Postgres.
+   - Server fetches the user's active tank, shrimp, placed decor, collectibles, and active `tank_pellets` from Postgres.
    - Server runs `simulateElapsedTime(tankState, now)` from `shared/sim` using `now - tank.last_simulated_at`.
    - Server persists the updated state & `last_simulated_at = now` in a transaction, then returns the canonical `TankSnapshot` to the client.
 2. **During Active Play (Client Canvas Loop):**
    - Client runs `requestAnimationFrame` at 60fps for smooth pixel-art shrimp movement, bobbing plants, sinking food pellets, and shimmer particles.
    - Client runs a lightweight 1Hz local tick using the same `shared/sim` math so stat meters and algae update smoothly without polling.
 3. **On Player Care Action (`POST /api/tanks/:tankId/actions`):**
-   - Player performs an action (`REFRESH_WATER`, `FEED`, `SCRAPE_ALGAE`, `COLLECT_PEARL`, `PLACE_DECOR`, `MOVE_DECOR`, `FLIP_DECOR`, `REMOVE_DECOR`, `EQUIP_HAT`).
+   - Player performs an action (`REFRESH_WATER`, `FEED`, `EAT_PELLET`, `SCRAPE_ALGAE`, `COLLECT_PEARL`, `PLACE_DECOR`, `MOVE_DECOR`, `FLIP_DECOR`, `REMOVE_DECOR`, `EQUIP_HAT`). `FEED` spawns a persisted pellet in the jar; when hungry shrimp visually nibble pellets on the canvas, the client syncs `EAT_PELLET` with the bites consumed.
    - Client applies an optimistic visual effect (e.g., food pellets drop, algae wipes away immediately) and sends the action to Express.
    - Server runs catch-up to `now`, validates and applies the action in a Postgres transaction, updates `last_simulated_at`, and returns the updated canonical snapshot.
 
@@ -93,7 +93,6 @@ CREATE TABLE tanks (
   name              TEXT NOT NULL DEFAULT 'My Cozy Jar',
   jar_tier_id       TEXT NOT NULL DEFAULT 'mason_jar',
   water_clarity     REAL NOT NULL DEFAULT 95.0,
-  food_level        REAL NOT NULL DEFAULT 75.0,
   algae_level       REAL NOT NULL DEFAULT 15.0,
   is_public         BOOLEAN NOT NULL DEFAULT FALSE,
   share_slug        TEXT UNIQUE,
@@ -108,10 +107,21 @@ CREATE TABLE shrimp (
   species_id      TEXT NOT NULL,              -- matches shared/catalog/shrimp.ts
   nickname        TEXT,
   life_stage      TEXT NOT NULL DEFAULT 'adult', -- 'shrimplet' | 'adult'
+  food_level      REAL NOT NULL DEFAULT 65.0, -- individual satiation [0..100]
   is_berried      BOOLEAN NOT NULL DEFAULT FALSE,
   berried_until   TIMESTAMPTZ,
   hat_id          TEXT,                       -- optional equipped hat from shared/catalog/hats.ts
   born_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Persisted Food Pellets sitting/sinking in a Tank
+CREATE TABLE tank_pellets (
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tank_id         UUID NOT NULL REFERENCES tanks(id) ON DELETE CASCADE,
+  x               REAL NOT NULL,
+  y               REAL NOT NULL,
+  bites_remaining INTEGER NOT NULL DEFAULT 3 CHECK (bites_remaining > 0),
+  spawned_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- Placed Decor / Plants inside a Tank
@@ -164,7 +174,7 @@ CREATE TABLE journal_entries (
 | `POST /api/auth/logout` | Clear session cookie. |
 | `GET /api/auth/me` | Return current user profile & Pearl balance. |
 | `GET /api/tanks/active` | Catch up and return the user's active tank snapshot. |
-| `POST /api/tanks/:tankId/actions` | Apply a caretaking, decor, or hat action (`FEED`, `REFRESH_WATER`, `SCRAPE_ALGAE`, `COLLECT_PEARL`, `PLACE_DECOR`, `MOVE_DECOR`, `FLIP_DECOR`, `REMOVE_DECOR`, `EQUIP_HAT`). |
+| `POST /api/tanks/:tankId/actions` | Apply a caretaking, decor, or hat action (`FEED`, `EAT_PELLET`, `REFRESH_WATER`, `SCRAPE_ALGAE`, `COLLECT_PEARL`, `PLACE_DECOR`, `MOVE_DECOR`, `FLIP_DECOR`, `REMOVE_DECOR`, `EQUIP_HAT`). |
 | `GET /api/shop` | Return catalog items, jar upgrades, and user unlock status. |
 | `POST /api/shop/buy` | Purchase shrimp, decor, hats, or jar upgrades with Pearls. |
 | `GET /api/journal` | Return discovered species and hints for undiscovered whimsical morphs. |

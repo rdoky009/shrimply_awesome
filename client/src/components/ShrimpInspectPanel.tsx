@@ -1,4 +1,5 @@
 import { HAT_BY_ID, SHRIMP_BY_ID, type ShrimpEntity } from '@shrimply/shared';
+import { getShrimpFoodColor, getShrimpFoodStatus } from '../game/shrimpFood';
 
 interface ShrimpInspectPanelProps {
   shrimp: ShrimpEntity;
@@ -13,6 +14,10 @@ export function ShrimpInspectPanel({
   onEquipHat,
   onBuyHats,
 }: ShrimpInspectPanelProps) {
+  const foodPct = Math.round(Math.max(0, Math.min(100, shrimp.foodLevel)));
+  const foodStatus = getShrimpFoodStatus(shrimp.foodLevel);
+  const foodColor = getShrimpFoodColor(shrimp.foodLevel);
+
   return (
     <section className="sub-panel">
       <div>
@@ -20,6 +25,20 @@ export function ShrimpInspectPanel({
         {SHRIMP_BY_ID[shrimp.speciesId]?.displayName} ({shrimp.lifeStage})
         {' · '}Mood: <strong>{shrimp.mood}</strong>
         {shrimp.isBerried ? ' · Berried!' : ''}
+      </div>
+      <div className="shrimp-food-row" aria-label={`Food level ${foodPct}% (${foodStatus})`}>
+        <span>
+          <strong>Food:</strong> {foodPct}% ({foodStatus})
+        </span>
+        <div className="meter-track shrimp-food-track">
+          <div
+            className="meter-fill"
+            style={{
+              width: `${foodPct}%`,
+              backgroundColor: foodColor,
+            }}
+          />
+        </div>
       </div>
       <div className="decor-tray">
         <strong>Hat:</strong>

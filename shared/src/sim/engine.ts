@@ -11,6 +11,7 @@ import type {
   SimulationResult,
   TankAction,
   TankCollectible,
+  TankPellet,
   TankState,
   TankStats,
 } from '../types.js';
@@ -80,6 +81,18 @@ export function clampCollectiblePosition(x: number, y: number): { x: number; y: 
   };
 }
 
+/** Clamps a food pellet's virtual-pixel position inside the jar's water column. */
+export function clampPelletPosition(x: number, y?: number): { x: number; y: number } {
+  const minX = TANK_WATER_BOUNDS.waterX + 6;
+  const maxX = TANK_WATER_BOUNDS.waterX + TANK_WATER_BOUNDS.waterWidth - 6;
+  const minY = TANK_WATER_BOUNDS.waterY + 1;
+  const maxY = TANK_WATER_BOUNDS.substrateY - 1;
+  return {
+    x: Math.round(clamp(x, minX, maxX)),
+    y: Math.round(clamp(y ?? TANK_WATER_BOUNDS.waterY + 2, minY, maxY)),
+  };
+}
+
 export function computeComfortScore(
   placedDecor: readonly PlacedDecor[],
   shrimpCount: number,
@@ -105,15 +118,10 @@ export function computeComfortScore(
 
 export function computeFoodSatisfaction(foodLevel: number): number {
   const f = clamp(foodLevel, 0, 100);
-  if (f >= SIM_CONFIG.FOOD_SWEET_MIN && f <= SIM_CONFIG.FOOD_SWEET_MAX) {
+  if (f >= SIM_CONFIG.FOOD_SWEET_MIN) {
     return 100;
   }
-  if (f < SIM_CONFIG.FOOD_SWEET_MIN) {
-    return clamp((f / SIM_CONFIG.FOOD_SWEET_MIN) * 100, 0, 100);
-  }
-  // Slightly penalized when overfed (> 85)
-  const excess = f - SIM_CONFIG.FOOD_SWEET_MAX;
-  return clamp(100 - excess * 2.5, 40, 100);
+  return clamp((f / SIM_CONFIG.FOOD_SWEET_MIN) * 100, 0, 100);
 }
 
 export function computeAlgaeHealth(algaeLevel: number): number {
@@ -138,9 +146,9 @@ export function computeAlgaeHealth(algaeLevel: number): number {
   return clamp(85 * (1 - ratio), 0, 85);
 }
 
-export function computeTankWellness(stats: TankStats): number {
+export function computeShrimpWellness(stats: TankStats, foodLevel: number): number {
   const waterScore = clamp(stats.waterClarity, 0, 100);
-  const foodScore = computeFoodSatisfaction(stats.foodLevel);
+  const foodScore = computeFoodSatisfaction(foodLevel);
   const algaeScore = computeAlgaeHealth(stats.algaeLevel);
   const comfortScore = clamp(stats.comfortScore, 0, 100);
 
@@ -151,6 +159,20 @@ export function computeTankWellness(stats: TankStats): number {
     comfortScore * SIM_CONFIG.WELLNESS_WEIGHT_COMFORT;
 
   return clamp(Math.round(weighted), 0, 100);
+}
+
+export function computeTankWellness(
+  stats: TankStats,
+  shrimp: readonly Pick<ShrimpEntity, 'foodLevel'>[],
+): number {
+  if (shrimp.length === 0) {
+    return computeShrimpWellness(stats, SIM_CONFIG.STARTING_SHRIMP_FOOD_LEVEL);
+  }
+  let total = 0;
+  for (const s of shrimp) {
+    total += computeShrimpWellness(stats, s.foodLevel);
+  }
+  return clamp(Math.round(total / shrimp.length), 0, 100);
 }
 
 export function getMoodFromWellness(wellness: number, sulkingResilience = 0): ShrimpMood {
@@ -220,10 +242,10 @@ export function getEligibleWhimsicalSpecies(state: TankState): string[] {
     eligible.push('starlight');
   }
 
-  // 4. Boba Shrimp: foodLevel in sweet spot + teacup_hide
+  // 4. Boba Shrimp: all shrimp well-fed (>= 40) + teacup_hide
   if (
-    state.stats.foodLevel >= SIM_CONFIG.FOOD_SWEET_MIN &&
-    state.stats.foodLevel <= SIM_CONFIG.FOOD_SWEET_MAX &&
+    state.shrimp.length > 0 &&
+    state.shrimp.every((s) => s.foodLevel >= SIM_CONFIG.FOOD_SWEET_MIN) &&
     decorSet.has('teacup_hide')
   ) {
     eligible.push('boba_pearl');
@@ -244,6 +266,7 @@ function cloneState(state: TankState): TankState {
     shrimp: state.shrimp.map((s) => ({ ...s })),
     placedDecor: state.placedDecor.map((d) => ({ ...d })),
     collectibles: state.collectibles.map((c) => ({ ...c })),
+    pellets: (state.pellets ?? []).map((p) => ({ ...p })),
     discoveredSpecies: [...state.discoveredSpecies],
     discoveredAt: { ...(state.discoveredAt ?? {}) },
     ownedDecor: { ...(state.ownedDecor ?? {}) },
@@ -272,7 +295,14 @@ function refreshDerivedTankState(state: TankState, events: SimulationEvent[]): v
     state.shrimp.length,
     state.jarId,
   );
-  state.tankWellness = computeTankWellness(state.stats);
+
+  for (const s of state.shrimp) {
+    const def = getShrimpSpecies(s.speciesId);
+    const shrimpWellness = computeShrimpWellness(state.stats, s.foodLevel);
+    s.mood = getMoodFromWellness(shrimpWellness, def?.sulkingResilience ?? 0);
+  }
+
+  state.tankWellness = computeTankWellness(state.stats, state.shrimp);
   state.tankMood = getMoodFromWellness(state.tankWellness);
 
   if (state.stats.algaeLevel >= SIM_CONFIG.THICK_ALGAE_THRESHOLD) {
@@ -289,11 +319,16 @@ function refreshDerivedTankState(state: TankState, events: SimulationEvent[]): v
       bonusPearls: SIM_CONFIG.RESTORATION_BONUS_PEARLS,
     });
   }
+}
 
-  for (const s of state.shrimp) {
-    const def = getShrimpSpecies(s.speciesId);
-    s.mood = getMoodFromWellness(state.tankWellness, def?.sulkingResilience ?? 0);
-  }
+export function getPelletAgeSeconds(
+  pellet: Pick<TankPellet, 'spawnedAt'>,
+  nowMs: number,
+): number {
+  const spawnedMs = Date.parse(pellet.spawnedAt);
+  return Number.isFinite(spawnedMs) && Number.isFinite(nowMs)
+    ? Math.max(0, (nowMs - spawnedMs) / 1000)
+    : 0;
 }
 
 function advanceSingleStep(
@@ -302,23 +337,80 @@ function advanceSingleStep(
   stepTimestampIso: string,
   rng: SeededRng,
   events: SimulationEvent[],
+  autoEatPellets: boolean,
 ): void {
   const hours = stepSeconds / 3600;
   const jar = getJarTier(state.jarId);
   const maxShrimp = jar?.maxShrimp ?? 6;
-  const isOverfed = state.stats.foodLevel > SIM_CONFIG.OVERFED_THRESHOLD;
   const isOvercrowded = state.shrimp.length > maxShrimp;
 
-  // 1. Food & Biofilm decay
-  const extraShrimp = Math.max(0, state.shrimp.length - 3);
-  const foodDecayPerHour =
-    SIM_CONFIG.FOOD_DECAY_PER_HOUR + extraShrimp * SIM_CONFIG.FOOD_DECAY_PER_EXTRA_SHRIMP;
-  state.stats.foodLevel = clamp(state.stats.foodLevel - foodDecayPerHour * hours, 0, 100);
+  // 1. Per-shrimp hunger decay (adults -2.5/hr, shrimplets -3.5/hr)
+  for (const s of state.shrimp) {
+    const decayPerHour =
+      s.lifeStage === 'shrimplet'
+        ? SIM_CONFIG.SHRIMPLET_FOOD_DECAY_PER_HOUR
+        : SIM_CONFIG.ADULT_FOOD_DECAY_PER_HOUR;
+    s.foodLevel = clamp(s.foodLevel - decayPerHour * hours, 0, 100);
+  }
+
+  // 1b. Offline deterministic pellet feeding (when autoEatPellets) & 2-hour pellet spoilage (always)
+  if (state.pellets.length > 0) {
+    const stepMs = Date.parse(stepTimestampIso);
+
+    if (autoEatPellets) {
+      for (const pellet of state.pellets) {
+        const ageSec = getPelletAgeSeconds(pellet, stepMs);
+        if (ageSec >= SIM_CONFIG.PELLET_SPOIL_SECONDS) continue;
+
+        while (pellet.bitesRemaining > 0) {
+          let hungriest: ShrimpEntity | null = null;
+          for (const s of state.shrimp) {
+            if (s.foodLevel < SIM_CONFIG.SHRIMP_HUNGRY_THRESHOLD) {
+              if (!hungriest || s.foodLevel < hungriest.foodLevel) {
+                hungriest = s;
+              }
+            }
+          }
+          if (!hungriest) break;
+
+          while (pellet.bitesRemaining > 0 && hungriest.foodLevel < 100) {
+            hungriest.foodLevel = clamp(
+              hungriest.foodLevel + SIM_CONFIG.PELLET_FOOD_PER_BITE,
+              0,
+              100,
+            );
+            pellet.bitesRemaining -= 1;
+          }
+        }
+      }
+      state.pellets = state.pellets.filter((p) => p.bitesRemaining > 0);
+    }
+
+    const remainingPellets = [];
+    for (const pellet of state.pellets) {
+      const ageSec = getPelletAgeSeconds(pellet, stepMs);
+      if (ageSec >= SIM_CONFIG.PELLET_SPOIL_SECONDS) {
+        state.stats.waterClarity = clamp(
+          state.stats.waterClarity -
+            pellet.bitesRemaining * SIM_CONFIG.PELLET_SPOIL_CLARITY_PENALTY_PER_BITE,
+          SIM_CONFIG.MIN_WATER_CLARITY,
+          100,
+        );
+        state.stats.algaeLevel = clamp(
+          state.stats.algaeLevel +
+            pellet.bitesRemaining * SIM_CONFIG.PELLET_SPOIL_ALGAE_BONUS_PER_BITE,
+          0,
+          100,
+        );
+      } else {
+        remainingPellets.push(pellet);
+      }
+    }
+    state.pellets = remainingPellets;
+  }
 
   // 2. Water Clarity decay
-  let waterDecayPerHour = isOverfed
-    ? SIM_CONFIG.WATER_CLARITY_OVERFED_DECAY_PER_HOUR
-    : SIM_CONFIG.WATER_CLARITY_DECAY_PER_HOUR;
+  let waterDecayPerHour = SIM_CONFIG.WATER_CLARITY_DECAY_PER_HOUR;
   if (isOvercrowded) {
     waterDecayPerHour += SIM_CONFIG.WATER_CLARITY_OVERCROWD_DECAY_PER_HOUR;
   }
@@ -330,10 +422,7 @@ function advanceSingleStep(
 
   // 3. Algae growth
   const algaeReduction = computeAlgaeReductionBonus(state.shrimp, state.placedDecor);
-  const rawAlgaeGrowth =
-    SIM_CONFIG.ALGAE_GROWTH_PER_HOUR +
-    (isOverfed ? SIM_CONFIG.ALGAE_OVERFED_GROWTH_BONUS_PER_HOUR : 0);
-  const effectiveAlgaeGrowth = rawAlgaeGrowth * (1 - algaeReduction);
+  const effectiveAlgaeGrowth = SIM_CONFIG.ALGAE_GROWTH_PER_HOUR * (1 - algaeReduction);
   state.stats.algaeLevel = clamp(state.stats.algaeLevel + effectiveAlgaeGrowth * hours, 0, 100);
 
   // Recompute wellness and moods
@@ -349,8 +438,8 @@ function advanceSingleStep(
     }
 
     if (s.isBerried) {
-      // Incubation pauses while sulking (cozy non-lethal invariant: eggs are not lost)
-      if (state.tankMood !== 'sulking') {
+      // Incubation pauses while this shrimp is sulking (cozy non-lethal invariant: eggs are not lost)
+      if (s.mood !== 'sulking') {
         s.berriedRemainingSeconds = Math.max(0, s.berriedRemainingSeconds - stepSeconds);
         if (s.berriedRemainingSeconds <= 0) {
           s.isBerried = false;
@@ -374,13 +463,18 @@ function advanceSingleStep(
             }
 
             const shrimpletId = `shrimp_${state.id}_${Math.floor(rng.next() * 1e9)}`;
+            const shrimpletWellness = computeShrimpWellness(
+              state.stats,
+              SIM_CONFIG.STARTING_SHRIMP_FOOD_LEVEL,
+            );
             const shrimplet: ShrimpEntity = {
               id: shrimpletId,
               speciesId: hatchSpeciesId,
               lifeStage: 'shrimplet',
               ageSeconds: 0,
+              foodLevel: SIM_CONFIG.STARTING_SHRIMP_FOOD_LEVEL,
               mood: getMoodFromWellness(
-                state.tankWellness,
+                shrimpletWellness,
                 getShrimpSpecies(hatchSpeciesId)?.sulkingResilience ?? 0,
               ),
               isBerried: false,
@@ -409,19 +503,16 @@ function advanceSingleStep(
     refreshDerivedTankState(state, events);
   }
 
-  // 5. Periodic Molt / Pearl spawning (paused while sulking)
+  // 5. Periodic Molt / Pearl spawning (per-shrimp mood & multiplier; paused for sulking shrimp)
   state.moltAccumulatorSeconds += stepSeconds;
   while (state.moltAccumulatorSeconds >= SIM_CONFIG.MOLT_ROLL_INTERVAL_SECONDS) {
     state.moltAccumulatorSeconds -= SIM_CONFIG.MOLT_ROLL_INTERVAL_SECONDS;
-    if (
-      state.tankMood !== 'sulking' &&
-      state.collectibles.length < SIM_CONFIG.MAX_COLLECTIBLES
-    ) {
-      const moodMultiplier =
-        state.tankMood === 'thriving' ? SIM_CONFIG.THRIVING_MOLT_MULTIPLIER : 1.0;
+    if (state.collectibles.length < SIM_CONFIG.MAX_COLLECTIBLES) {
       for (const s of state.shrimp) {
         if (state.collectibles.length >= SIM_CONFIG.MAX_COLLECTIBLES) break;
         if (s.mood === 'sulking') continue;
+        const moodMultiplier =
+          s.mood === 'thriving' ? SIM_CONFIG.THRIVING_MOLT_MULTIPLIER : 1.0;
         const chance = SIM_CONFIG.BASE_MOLT_CHANCE_PER_SHRIMP_PER_HOUR * moodMultiplier;
         if (rng.next() < chance) {
           const collectibleId = `pearl_${state.id}_${Math.floor(rng.next() * 1e9)}`;
@@ -451,23 +542,23 @@ function advanceSingleStep(
     }
   }
 
-  // 6. Periodic Breeding roll (requires >= 2 adults, available capacity, not sulking)
+  // 6. Periodic Breeding roll (requires >= 2 adults, available capacity, non-sulking unberried adult)
   state.breedingAccumulatorSeconds += stepSeconds;
   while (state.breedingAccumulatorSeconds >= SIM_CONFIG.BREEDING_ROLL_INTERVAL_SECONDS) {
     state.breedingAccumulatorSeconds -= SIM_CONFIG.BREEDING_ROLL_INTERVAL_SECONDS;
     const adults = state.shrimp.filter((s) => s.lifeStage === 'adult');
-    const unberriedAdults = adults.filter((s) => !s.isBerried);
+    const eligibleBreeders = adults.filter((s) => !s.isBerried && s.mood !== 'sulking');
     const hasCapacity = state.shrimp.length < maxShrimp;
 
-    if (state.tankMood !== 'sulking' && adults.length >= 2 && unberriedAdults.length > 0 && hasCapacity) {
-      const breedingChance =
-        state.tankMood === 'thriving'
-          ? SIM_CONFIG.THRIVING_BREEDING_CHANCE_PER_HOUR
-          : SIM_CONFIG.CONTENT_BREEDING_CHANCE_PER_HOUR;
+    if (adults.length >= 2 && eligibleBreeders.length > 0 && hasCapacity) {
+      const chosen = rng.pick(eligibleBreeders);
+      if (chosen) {
+        const breedingChance =
+          chosen.mood === 'thriving'
+            ? SIM_CONFIG.THRIVING_BREEDING_CHANCE_PER_HOUR
+            : SIM_CONFIG.CONTENT_BREEDING_CHANCE_PER_HOUR;
 
-      if (rng.next() < breedingChance) {
-        const chosen = rng.pick(unberriedAdults);
-        if (chosen) {
+        if (rng.next() < breedingChance) {
           chosen.isBerried = true;
           chosen.berriedRemainingSeconds = SIM_CONFIG.BERRIED_INCUBATION_SECONDS;
           events.push({
@@ -509,19 +600,21 @@ export function simulateElapsedTime(
 
   let remainingSeconds = elapsedSeconds;
   let currentMs = lastMs;
+  const autoEatPellets = elapsedSeconds >= SIM_CONFIG.PELLET_AUTO_EAT_ELAPSED_THRESHOLD_SECONDS;
 
   // Analytical fast-forward for very long absences (> 30 days)
   if (remainingSeconds > SIM_CONFIG.FAST_FORWARD_CUTOFF_SECONDS) {
     const fastForwardSeconds = remainingSeconds - SIM_CONFIG.FINE_STEP_CUTOFF_SECONDS;
     const ffHours = fastForwardSeconds / 3600;
 
-    state.stats.foodLevel = 0;
+    state.pellets = [];
     state.stats.waterClarity = SIM_CONFIG.MIN_WATER_CLARITY;
     const algaeReduction = computeAlgaeReductionBonus(state.shrimp, state.placedDecor);
     const algaeDelta = SIM_CONFIG.ALGAE_GROWTH_PER_HOUR * (1 - algaeReduction) * ffHours;
     state.stats.algaeLevel = clamp(state.stats.algaeLevel + algaeDelta, 0, 100);
 
     for (const s of state.shrimp) {
+      s.foodLevel = 0;
       s.ageSeconds += fastForwardSeconds;
       if (s.lifeStage === 'shrimplet' && s.ageSeconds >= SIM_CONFIG.SHRIMPLET_MATURITY_SECONDS) {
         s.lifeStage = 'adult';
@@ -542,7 +635,7 @@ export function simulateElapsedTime(
   while (remainingSeconds > 0) {
     const dt = Math.min(stepSize, remainingSeconds);
     currentMs += dt * 1000;
-    advanceSingleStep(state, dt, new Date(currentMs).toISOString(), rng, events);
+    advanceSingleStep(state, dt, new Date(currentMs).toISOString(), rng, events, autoEatPellets);
     remainingSeconds -= dt;
   }
 
@@ -563,9 +656,59 @@ export function applyPlayerAction(
 
   switch (action.type) {
     case 'FEED': {
-      if (action.amount !== undefined && !Number.isFinite(action.amount)) break;
-      const amount = action.amount ?? SIM_CONFIG.DEFAULT_FEED_AMOUNT;
-      state.stats.foodLevel = clamp(state.stats.foodLevel + Math.max(0, amount), 0, 100);
+      if (action.x !== undefined && !Number.isFinite(action.x)) break;
+      if (state.pellets.length >= SIM_CONFIG.MAX_PELLETS) break;
+
+      const defaultX = TANK_WATER_BOUNDS.waterX + TANK_WATER_BOUNDS.waterWidth / 2;
+      const pos = clampPelletPosition(action.x ?? defaultX, TANK_WATER_BOUNDS.waterY + 2);
+
+      const existingIds = new Set(state.pellets.map((p) => p.id));
+      const requestedId =
+        typeof action.pelletId === 'string' && action.pelletId.length > 0
+          ? action.pelletId
+          : undefined;
+      const baseId = `pellet_${state.id}_${state.pellets.length + 1}_${Date.parse(nowIso) || 0}`;
+      let id = requestedId && !existingIds.has(requestedId) ? requestedId : baseId;
+      let suffix = 1;
+      while (existingIds.has(id)) {
+        id = `${baseId}_${suffix++}`;
+      }
+
+      state.pellets.push({
+        id,
+        x: pos.x,
+        y: pos.y,
+        bitesRemaining: SIM_CONFIG.PELLET_INITIAL_BITES,
+        spawnedAt: nowIso,
+      });
+      break;
+    }
+    case 'EAT_PELLET': {
+      const requestedBites = action.bites ?? 1;
+      if (!Number.isInteger(requestedBites) || requestedBites <= 0) break;
+
+      const pelletIdx = state.pellets.findIndex((p) => p.id === action.pelletId);
+      if (pelletIdx === -1) break;
+      const pellet = state.pellets[pelletIdx]!;
+      const shrimp = state.shrimp.find((s) => s.id === action.shrimpId);
+      if (!shrimp || shrimp.foodLevel >= 100) break;
+      if (
+        shrimp.foodLevel >= SIM_CONFIG.SHRIMP_HUNGRY_THRESHOLD &&
+        pellet.bitesRemaining >= SIM_CONFIG.PELLET_INITIAL_BITES
+      ) {
+        break;
+      }
+
+      const maxBites = Math.min(requestedBites, pellet.bitesRemaining);
+      let bitesTaken = 0;
+      while (bitesTaken < maxBites && shrimp.foodLevel < 100) {
+        shrimp.foodLevel = clamp(shrimp.foodLevel + SIM_CONFIG.PELLET_FOOD_PER_BITE, 0, 100);
+        bitesTaken += 1;
+      }
+      pellet.bitesRemaining -= bitesTaken;
+      if (pellet.bitesRemaining <= 0) {
+        state.pellets.splice(pelletIdx, 1);
+      }
       break;
     }
     case 'REFRESH_WATER': {
@@ -742,6 +885,7 @@ export function applyShopPurchase(
         speciesId: species.speciesId,
         lifeStage: 'adult',
         ageSeconds: SIM_CONFIG.SHRIMPLET_MATURITY_SECONDS,
+        foodLevel: SIM_CONFIG.STARTING_SHRIMP_FOOD_LEVEL,
         mood: state.tankMood,
         isBerried: false,
         berriedRemainingSeconds: 0,
@@ -811,6 +955,7 @@ export function createStarterTank(params: {
       name: 'Pip',
       lifeStage: 'adult',
       ageSeconds: SIM_CONFIG.SHRIMPLET_MATURITY_SECONDS,
+      foodLevel: SIM_CONFIG.STARTING_SHRIMP_FOOD_LEVEL,
       mood: 'thriving',
       isBerried: false,
       berriedRemainingSeconds: 0,
@@ -824,6 +969,7 @@ export function createStarterTank(params: {
       name: 'Mochi',
       lifeStage: 'adult',
       ageSeconds: SIM_CONFIG.SHRIMPLET_MATURITY_SECONDS,
+      foodLevel: SIM_CONFIG.STARTING_SHRIMP_FOOD_LEVEL,
       mood: 'thriving',
       isBerried: false,
       berriedRemainingSeconds: 0,
@@ -837,6 +983,7 @@ export function createStarterTank(params: {
       name: 'Coral',
       lifeStage: 'adult',
       ageSeconds: SIM_CONFIG.SHRIMPLET_MATURITY_SECONDS,
+      foodLevel: SIM_CONFIG.STARTING_SHRIMP_FOOD_LEVEL,
       mood: 'thriving',
       isBerried: false,
       berriedRemainingSeconds: 0,
@@ -867,11 +1014,10 @@ export function createStarterTank(params: {
 
   const stats: TankStats = {
     waterClarity: 92,
-    foodLevel: 65,
     algaeLevel: 18,
     comfortScore: computeComfortScore(starterDecor, starterShrimp.length, 'mason_jar'),
   };
-  const tankWellness = computeTankWellness(stats);
+  const tankWellness = computeTankWellness(stats, starterShrimp);
   const tankMood = getMoodFromWellness(tankWellness);
 
   return {
@@ -884,6 +1030,7 @@ export function createStarterTank(params: {
     shrimp: starterShrimp,
     placedDecor: starterDecor,
     collectibles: [],
+    pellets: [],
     pearls: SIM_CONFIG.STARTING_PEARLS,
     hadThickAlgae: false,
     wasSulking: false,

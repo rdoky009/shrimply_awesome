@@ -19,7 +19,7 @@ The experience sits at the intersection of a **Tamagotchi-style living pet** and
    - Returning after days reveals thick algae on the glass, cloudy water, and sulking shrimp tucked into the moss—ready to be nursed back to peak shimmer.
 2. **Tend the Tank (4 Caretaking Pillars)**
    - **Refresh Water** (top-off / gentle water change) to restore clarity.
-   - **Feed Shrimp** (pinch of pellets/blanched veggies) without overfeeding.
+   - **Feed Shrimp** (drop sinking pellets for hungry shrimp without leaving uneaten leftovers to spoil).
    - **Manage Algae** (scrape glass with a tactile scraper; leave a little biofilm for grazing).
    - **Curate Comfort** (place moss, stones, driftwood, and cozy trinkets to boost hiding spots and happiness).
 3. **Thrive & Earn**

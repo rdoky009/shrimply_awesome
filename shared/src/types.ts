@@ -78,6 +78,8 @@ export interface ShrimpEntity {
   lifeStage: ShrimpLifeStage;
   /** Real-time age in seconds since hatching/creation. */
   ageSeconds: number;
+  /** Individual satiation / food level [0..100]. */
+  foodLevel: number;
   mood: ShrimpMood;
   isBerried: boolean;
   /** Remaining incubation time in seconds if berried; 0 otherwise. */
@@ -108,9 +110,16 @@ export interface TankCollectible {
   spawnedAt: string;
 }
 
+export interface TankPellet {
+  id: string;
+  x: number;
+  y: number;
+  bitesRemaining: number;
+  spawnedAt: string;
+}
+
 export interface TankStats {
   waterClarity: number;
-  foodLevel: number;
   algaeLevel: number;
   comfortScore: number;
 }
@@ -125,6 +134,7 @@ export interface TankState {
   shrimp: ShrimpEntity[];
   placedDecor: PlacedDecor[];
   collectibles: TankCollectible[];
+  pellets: TankPellet[];
   pearls: number;
   /** Tracks whether tank recently hit thick algae (>= 80) for Moss-Back unlock. */
   hadThickAlgae: boolean;
@@ -163,7 +173,8 @@ export interface SimulationResult {
 }
 
 export type TankAction =
-  | { type: 'FEED'; amount?: number }
+  | { type: 'FEED'; x?: number; pelletId?: string }
+  | { type: 'EAT_PELLET'; pelletId: string; shrimpId: string; bites?: number }
   | { type: 'REFRESH_WATER'; amount?: number }
   | { type: 'SCRAPE_ALGAE'; amount: number }
   | { type: 'COLLECT_PEARL'; collectibleId: string }
