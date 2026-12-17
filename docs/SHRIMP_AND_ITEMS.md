@@ -1,105 +1,126 @@
-# Shrimp Roster, Decor & Jar Upgrades — Shrimply Awesome
+# Species Roster, Equipment, Substrates & Rack Tanks — Shrimply Awesome
 
-This document defines the domain catalog for shrimp species/morphs, decor/plants, and upgradable jar vessels. Every entry specifies an `assetKey` and placeholder color so the placeholder-first pixel-art renderer works immediately and swaps cleanly when custom pixel art is added.
+This document defines the domain catalogs in `shared/src/catalog/`. Every entry specifies an `assetKey` and placeholder visual spec so the placeholder-first pixel-art renderer works immediately and swaps cleanly when custom pixel art is dropped into `client/public/assets/`.
 
 ---
 
-## 1. Shrimp Roster (Real + Whimsical)
+## 1. Shrimp Roster
 
-### A. Real-World Shrimp Morphs
+### A. Neocaridina davidi (Beginner — Hardy, Tap Water, Inert Substrate)
+All *Neocaridina* morphs belong to the same species; mixing color lines in one tank causes wild-type reversion.
 
-Grounded in beloved real freshwater & brackish dwarf shrimp. Players start with **Red Cherry** shrimp and can purchase or breed the rest.
-
-| ID (`speciesId`) | Display Name | Tier | Placeholder Color | Cozy Flavor / Trait | How to Obtain |
+| ID (`speciesId`) | Display Name | Color Line | Base Market Price | Placeholder Color | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `red_cherry` | Red Cherry | Starter | `#E63946` | Classic hardy red *Neocaridina*; always eager to graze. | Starter colony (3x) + Shop |
-| `yellow_neon` | Yellow Neon | Common | `#F4D35E` | Sunny golden back stripe; brightens any moss patch. | Shop |
-| `blue_dream` | Blue Dream | Uncommon | `#3A86FF` | Deep sapphire velvet shimmer when thriving. | Shop |
-| `orange_sunkist` | Orange Sunkist | Common | `#FB8500` | Cheerful tangerine grazer. | Shop |
-| `crystal_red` | Crystal Red | Rare | `#FF4D6D` (w/ white stripe) | Iconic red-and-white banded *Caridina*; loves crisp water (`waterClarity >= 85`). | Shop (unlocks at Jar Tier 2) |
-| `amano` | Amano Shrimp | Uncommon | `#A8DADC` | Slightly larger translucent algae-muncher; gently slows algae growth by 10%. | Shop |
-| `opae_ula` | Opae Ula | Rare | `#FF6B6B` | Tiny ruby Hawaiian volcano shrimp; extra resilient to sulking. | Shop (unlocks at Jar Tier 2) |
+| `neo_wild` | Wild-Type Neocaridina | `wild` | `$1` | `#8D7B68` | Translucent brownish cull / reversion morph |
+| `neo_red_cherry` | Red Cherry → Painted Fire Red | `red` | `$3` (up to `$10` SS) | `#E63946` | Starter colony (4× low-grade in Tank #1) |
+| `neo_yellow_neon` | Yellow Golden Back | `yellow` | `$4` (up to `$12` SS) | `#F4D35E` | Bright golden dorsal stripe |
+| `neo_orange_sunkist` | Orange Sunkist | `orange` | `$4` (up to `$12` SS) | `#FB8500` | Vivid tangerine shell |
+| `neo_blue_dream` | Blue Dream | `blue` | `$5` (up to `$14` SS) | `#3A86FF` | Deep sapphire velvet; high demand |
+| `neo_green_jade` | Green Jade | `green` | `$6` (up to `$16` SS) | `#2D6A4F` | Hard-to-stabilize emerald line |
+| `neo_black_rose` | Black Rose | `black` | `$6` (up to `$16` SS) | `#2B2D42` | Glossy obsidian shell |
 
-### B. Whimsical Fantasy Variants
+### B. Caridina cantonensis (Advanced — RO/DI + GH+, 0 KH, Active Aquasoil, Cool Water)
+Tracked with Mendelian recessive alleles (`beeAlleles`, `tigerAlleles`, `eyeAlleles`) and pattern grades (`C → SSS`).
 
-Rare, playful morphs unlocked by combining **thriving care** with **special decor or tank conditions** (either via breeding mutations or special shop unlocks once conditions are met).
+| ID (`speciesId`) | Display Name | Genetic Line | Base Market Price | Placeholder Color | Unlock / Breeding Path |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `car_crs` | Crystal Red (PRL) | `C/C` | `$10` (up to `$50` SSS) | `#FF4D6D` + `#FFFFFF` | Shop (requires RO/DI or Caridina tier) |
+| `car_cbs` | Crystal Black (PBL) | `C/C` | `$10` (up to `$50` SSS) | `#1D1E22` + `#FFFFFF` | Shop |
+| `car_mischling` | F1 Mischling | `C/TB` | `$6` | `#FF6B81` + `#F1FAEE` | Bred (`CRS × Taiwan Bee`) or Shop; hidden `TB` carrier! |
+| `car_blue_bolt` | Taiwan Bee — Blue Bolt | `TB/TB` | `$16` (up to `$45` SSS) | `#48CAE4` + `#CAF0F8` | Bred (`Mischling × Mischling`) or Shop |
+| `car_king_kong` | Taiwan Bee — Black King Kong | `TB/TB` | `$18` (up to `$55` SSS) | `#111111` + `#E5E5E5` | Bred (`TB` line) or Shop |
+| `car_red_panda` | Taiwan Bee — Red Panda | `TB/TB` | `$18` (up to `$55` SSS) | `#9D0208` + `#FFFFFF` | Bred (`TB` line) or Shop |
+| `car_oebt` | Orange Eye Blue Tiger (OEBT) | `T/T, OE/OE` | `$15` (up to `$45` SSS) | `#1D3557` + `#FF9F1C` | Shop; gateway to Tibee/Pinto & Orange Eye crosses |
+| `car_pinto_zebra` | Zebra / Spotted Head Pinto | `TB/TB + T` | `$30` (up to `$90` SSS) | `#1B1B1B` + `#FFFFFF` | Bred (Tibee/Taitibee backcrossed to TB) |
+| `car_galaxy_pinto` | Galaxy Fishbone Pinto | `TB/TB + T` (elite) | `$65` (up to `$200+` OE SSS) | `#22223B` + `#F8F9FA` | Selective Pinto line-breeding; pinnacle Caridina prize |
 
-| ID (`speciesId`) | Display Name | Placeholder Color | Unlock Condition | Cozy Flavor |
+### C. Utility & Specialty Species
+
+| ID (`speciesId`) | Display Name | Environment | Base Price | Placeholder Color | Special Role |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `amano` | Amano Shrimp | Freshwater (`Neo` band) | `$5` | `#A8DADC` | Larger utility algae-muncher (`-12%` algae growth); cannot breed in freshwater |
+| `opae_ula` | Opae Ula | Brackish (`1.010 SG`) | `$6` | `#FF6B6B` | Ultra-resilient Hawaiian volcano shrimp; thrives in minimal-maintenance brackish jars |
+| `sulawesi_cardinal` | Sulawesi Cardinal | Hot Alkaline (`28°C, pH 8.2`) | `$25` (up to `$75`) | `#9B1D20` + `#FFFFFF` | Endgame boss species; white-gloved crimson shrimp requiring `Sulawesi 8.5` + heater |
+
+### D. Optional Whimsical Easter-Egg Collectibles (Rare Side-Mutations)
+Preserved as charming rare mutations (`~2%` clutch chance when thriving + matching whimsical trinket placed):
+- `whim_matcha` (**Matcha Shrimp**, `#70A9A1`) — 3+ moss items + thriving tank.
+- `whim_starlight` (**Starlight Shrimp**, `#9B5DE5`) — *Blue Dream* or *Blue Bolt* + *Moon Pebble*.
+- `whim_boba` (**Boba Shrimp**, `#6F4E37`) — *Ceramic Teacup Hide* + well-fed colony.
+
+---
+
+## 2. Equipment, Filtration & Climate Hardware
+
+Every tank on the Shrimp Rack has dedicated **Hardware Slots** (`filter`, `heater`, `cooler`, `light`, `feedingDish`, `thermometer`):
+
+| ID | Display Name | Category | Cost | Mechanical Effect |
 | :--- | :--- | :--- | :--- | :--- |
-| `matcha` | Matcha Shrimp | `#70A9A1` | `comfortScore >= 85` + at least 3 Moss/Plant items placed while Thriving. | Soft whisked-tea green; loves perching on Marimo moss balls. |
-| `sakura_blossom` | Sakura Shrimp | `#FFB3C6` | Red Cherry + Crystal Red in tank + *Mini Torii* or *Blossom Branch* decor while Thriving. | Translucent petal-pink with tiny drifting petal particles. |
-| `starlight` | Starlight Shrimp | `#9B5DE5` | Blue Dream in tank + *Glowing Crystal* or *Moon Pebble* decor + `waterClarity >= 90`. | Deep twilight indigo with tiny twinkling pixel specks. |
-| `boba_pearl` | Boba Shrimp | `#6F4E37` | All shrimp well-fed (`foodLevel >= 40`) + *Ceramic Teacup Hide* decor. | Warm brown-sugar gradients; famously plump and cozy. |
-| `moss_back` | Moss-Back Shrimp | `#4F772D` | Restore a tank from thick algae (`algaeLevel >= 80`) back to Thriving. | Wears a tiny fuzzy moss cape; a badge of cozy tank restoration! |
-
-> **Extensibility Rule:** All shrimp definitions live in `shared/catalog/shrimp.ts` as typed data objects. Adding a new morph should require **zero** changes to rendering or simulation code—just a new catalog entry and matching asset manifest entry.
-
----
-
-## 2. Plants, Hardscape & Cozy Decor
-
-Decor items serve two roles: **visual aquascaping** and **gameplay buffs** (boosting `comfortScore`, providing sulking hideouts, slowing algae, or triggering whimsical shrimp unlocks).
-
-### Categories
-
-1. **Plants & Moss** (boosts `comfortScore` + slightly reduces algae growth rate)
-   - `marimo_moss_ball` — Marimo Moss Ball (`#2D6A4F`, 12x12 px)
-   - `java_moss_clump` — Java Moss Clump (`#40916C`, 16x12 px)
-   - `anubias_nana` — Anubias Nana (`#1B4332`, 14x16 px)
-   - `duckweed_float` — Floating Duckweed (`#74C69D`, 20x6 px, surface layer)
-2. **Hardscape & Hides** (high `comfortScore` + shrimp hiding spots)
-   - `river_pebbles` — Smooth River Pebbles (`#8D99AE`, 16x10 px)
-   - `spider_driftwood` — Spider Driftwood (`#7F5539`, 24x20 px)
-   - `shrimp_tube` — Clay Shrimp Tubes (`#B08968`, 14x10 px)
-   - `lava_rock` — Porous Lava Rock (`#4A4E69`, 16x14 px)
-3. **Whimsical Trinkets** (unlocks rare whimsical shrimp + cozy personality)
-   - `teacup_hide` — Sunken Ceramic Teacup (`#E0AFA0`, 16x14 px) — *Boba Shrimp trigger*
-   - `moon_pebble` — Glowing Moon Pebble (`#C77DFF`, 10x10 px) — *Starlight Shrimp trigger*
-   - `mini_torii` — Tiny Mossy Torii (`#D62828`, 18x20 px) — *Sakura Shrimp trigger*
-   - `tiny_lantern` — Warm Glass Lantern (`#F9C74F`, 12x16 px) — *Cozy warm glow*
-
-### Placement Layers
-To keep 2D pixel-art depth clean without complex 3D math, decor snaps to 3 simple Z-layers inside the jar:
-- `background` (tall plants, driftwood, torii)
-- `midground` (moss balls, rocks, hides — shrimp swim behind/in front of these)
-- `surface` (floating duckweed, surface ripples)
+| `filter_sponge_sm` | Basic Sponge Filter + Air Pump | Filter | `$15` | Shrimp-safe bio-filtration, steady `biofilm` growth, can be **seeded** to cycle new tanks |
+| `filter_sponge_dual` | Dual-Arm Pro Sponge Filter | Filter | `$32` | 2× bacterial capacity + faster `biofilm` regeneration |
+| `filter_hob` | Hang-On-Back (HOB) Filter | Filter | `$40` | Strong water clarity & flow, **but risks shrimplet loss without a pre-filter sponge** |
+| `addon_prefilter_sponge` | Intake Pre-Filter Sponge | Filter Add-on | `$8` | Eliminates HOB shrimplet intake hazard + adds minor biofilm |
+| `filter_ugf_box` | Undergravel Filter (UGF) Box | Filter (Pro) | `$55` | Extends Active Aquasoil buffering lifespan by **+40%** & maximizes `aob/nob` capacity |
+| `heater_mini` | Adjustable Mini Heater | Climate | `$25` | Holds tank temperature steady (`22–29°C` target); mandatory for *Sulawesi* |
+| `cooler_fan` | Clip-On Cooling Fan | Climate | `$30` | Drops tank temp by `-2 to -3°C` (increases evaporation slightly) |
+| `cooler_chiller` | Nano Aquarium Chiller | Climate (Pro) | `$140` | Locks exact cool temperature (`20–22°C`) for elite *Caridina* with zero extra evaporation |
+| `light_led_basic` | Clip-On LED Light | Lighting | `$20` | Enables live plant nitrate absorption; balanced algae growth |
+| `thermometer_glass` | Glass Tank Thermometer | Tool (Installed) | `$8` | Unlocks continuous live `Temp` readout on that tank's HUD |
+| `dish_glass_feeder` | Glass Feeding Dish + Tube | Accessory | `$12` | Catches sinking pellets off the substrate, halving spoilage ammonia & planaria risk |
+| `rodi_unit` | Under-Sink RO/DI Water Unit | Room Upgrade | `$120` | Unlocks unlimited `$0` **Pure RO Water (`0 TDS`)** for top-offs & *Caridina*/*Sulawesi* mixing |
 
 ---
 
-## 3. Upgradable Terrarium Jars (MVP: 1 Active Jar per User)
+## 3. Substrates (Chosen on Tank Setup or Reset)
 
-Players start with a cozy desktop mason jar and can upgrade their vessel using Pearls. Upgrading preserves all existing shrimp and placed decor while expanding capacity and visual space.
+| ID | Display Name | Type | Cost | Chemistry Effect |
+| :--- | :--- | :--- | :--- | :--- |
+| `sub_inert_gravel` | Natural Inert Gravel / Sand | Inert | `$10` | Neutral (`0` impact on pH/KH); ideal for *Neocaridina* & *Amano* |
+| `sub_lava_sand` | Crushed Lava & Aragonite | Alkaline / Brackish | `$18` | Gently buffers pH upward (`7.8+`); ideal for *Opae Ula* & *Sulawesi* |
+| `sub_active_stratum` | Fluval-Style Active Aquasoil | Active Buffer | `$35` | Pulls `KH → 0` and holds `pH ~6.0–6.3`; mild initial ammonia leach; `21d` base buffer life |
+| `sub_active_amazonia` | Pro Active Aquasoil (Amazonia) | Active Buffer (Pro) | `$55` | Holds `pH ~5.6–6.0`, heavy initial ammonia leach (fast fishless cycle!), `30d` base buffer life |
 
-| Tier | ID | Display Name | Max Shrimp | Max Decor Slots | Unlock Cost |
+---
+
+## 4. Testing Tools, Remineralizers, Botanicals & Consumables
+
+### Testing & Transfer Tools (Room-Wide)
+- `tool_liquid_test_kit` (**Master Liquid Test Kit**, `$28`, 30 tests) — Tests `NH3`, `NO2`, `NO3`, `pH` via color-matching vials.
+- `tool_gh_kh_kit` (**GH / KH Drop Test Kit**, `$18`, 30 tests) — Tests `GH` and `KH`.
+- `tool_tds_pen` (**Digital TDS Pen**, `$22`, permanent) — Instant `TDS` check on any tank.
+- `tool_shrimp_net` (**Fine-Mesh Shrimp Net & Grading Cup**, free starter) — Net shrimp to inspect sex/grade/lineage, cull, or sell.
+- `tool_drip_kit` (**Drip Acclimation Kit**, `$14`, permanent) — Safely acclimates shrimp when transferring between tanks with different parameters (prevents osmotic shock).
+
+### Water Mixes & Remineralizers (Consumable)
+- `chem_dechlorinator` (**Water Conditioner**, `$8`, 25 uses) — Makes tap water safe for *Neocaridina*.
+- `chem_ammonia_bottle` (**Pure Liquid Ammonia**, `$10`, 20 doses) — Kickstarts fishless cycling in uncycled tanks.
+- `chem_quick_start` (**Bottled Nitrifying Bacteria**, `$16`, 5 doses) — Boosts `aobColony`/`nobColony` in new tanks.
+- `min_gh_kh_plus` (**Mineral GH/KH+**, `$18`, 20 mixes) — Remineralizes RO water for *Neocaridina*.
+- `min_bee_gh_plus` (**Bee Mineral GH+**, `$22`, 20 mixes) — Remineralizes RO water to `GH 5, KH 0` for *Caridina*.
+- `min_sulawesi_85` (**Sulawesi 8.5 Mineral**, `$28`, 15 mixes) — Remineralizes RO water to `pH 8.2, GH 7, KH 5` for *Sulawesi*.
+- `min_brackish_salt` (**Brackish Marine Salt**, `$14`, 20 mixes) — Mixes `1.010 SG` water for *Opae Ula*.
+
+### Botanicals, Foods & Shipping Supplies
+- **Botanicals:** `bot_catappa_leaf` (Indian Almond Leaf, `$6`), `bot_alder_cones` (Alder Cones, `$8`), `bot_cholla_wood` (Cholla Wood, `$12`) — boost `biofilm`, add tannins, lower stress.
+- **Foods:** `food_basic_pellet` (Basic Shrimp Pellets, `$4`), `food_snowflake` (Soy Hull Snowflake — does not spoil/foul water!, `$10`), `food_mineral_ball` (Calcium Mineral Rock — lowers WROD risk, `$12`), `food_bacter_ae` (Biofilm Booster — skyrockets shrimplet survival; Milestone 2 overdose risk, `$18`).
+- **Shipping Supplies:** `ship_pack` (Breather Bags + Insulated Box + Heat/Cold Pack, `$6` per pack) — required for Hobbyist Marketplace & Breeder Order shipments.
+
+### Plants, Hardscape & Optional Whimsical Decor
+- **Plants (Nitrate Absorbers + Biofilm):** `marimo_moss_ball`, `java_moss_clump`, `anubias_nana`, `bucephalandra`, `floating_salvinia`.
+- **Hardscape & Hides:** `spider_driftwood`, `dragon_stone`, `lava_rock`, `clay_shrimp_tubes`.
+- **Optional Whimsical Trinkets & Shrimp Hats:** `teacup_hide`, `moon_pebble`, `mini_torii`, plus the 7 cosmetic **Shrimp Hats** (`hat_leaf_sprout` through `hat_mini_crown`) equippable in Inspect mode.
+
+---
+
+## 5. Multi-Tank Shrimp Rack Tiers
+
+Players start with **1 tank slot** (pre-cycled 5-gal starter tank) and unlock up to **8 independent tanks** on their Shrimp Rack:
+
+| Tank Vessel ID | Display Name | Volume | Max Shrimp | Max Decor Slots | Purchase Cost |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1 | `mason_jar` | Mason Starter Jar | 6 | 5 | Free (Starter) |
-| 2 | `apothecary_jar` | Apothecary Bell Jar | 12 | 9 | 150 Pearls |
-| 3 | `nano_cube` | Rimless Nano Cube | 20 | 14 | 400 Pearls |
-| 4 | `botanical_dome` | Grand Botanical Dome | 30 | 20 | 900 Pearls |
+| `tank_5gal_starter` | 5-Gal Rimless Starter | 5 gal | 15 | 6 | Free (Tank #1) / `$45` additional |
+| `tank_10gal_breeder` | 10-Gal Standard Breeder | 10 gal | 35 | 10 | `$95` |
+| `tank_20gal_long` | 20-Gal Long Pro Breeder | 20 gal | 65 | 14 | `$210` |
+| `tank_brackish_jar` | 2-Gal Opae Ula Ecosphere | 2 gal | 20 | 4 | `$55` |
 
-*(Costs and capacities are initial targets; tune in `shared/catalog/jars.ts` during playtesting.)*
-
----
-
-## 4. Shrimp Journal
-
-Every user has a persistent **Shrimp Journal** tracking:
-- Discovered `speciesId` entries (silhouette until discovered).
-- First discovered timestamp.
-- Cute 1-sentence lore blurb + hint for undiscovered whimsical variants (e.g., *"Rumored to appear when a cozy teacup rests in well-fed water."*).
-
----
-
-## 5. Shrimp Hats (Cosmetic Wardrobe)
-
-Players can purchase whimsical miniature hats in the Shop using Pearls and equip or swap them onto any shrimp via **Inspect / Collect** mode. Hats are cosmetic (no stat modifiers) and are stored as quantities in the player's wardrobe (`user_inventory`) when unassigned—taking a hat off or swapping hats returns the previous hat cleanly to the wardrobe.
-
-| ID (`hatId`) | Display Name | Style | Size (px) | Cost | Placeholder Colors |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `hat_leaf_sprout` | Tiny Leaf Cap | `leaf_cap` | `6 × 4` | 10 Pearls | `#52B788` / `#2D6A4F` |
-| `hat_cozy_beanie` | Cozy Knit Beanie | `beanie` | `6 × 4` | 12 Pearls | `#E07A5F` / `#F6F1E7` |
-| `hat_straw_sunhat` | Mini Sun Hat | `sun_hat` | `8 × 4` | 15 Pearls | `#E9C46A` / `#52796F` |
-| `hat_berry_beret` | Artist Beret | `beret` | `7 × 4` | 18 Pearls | `#9D0208` / `#370617` |
-| `hat_top_hat` | Dapper Top Hat | `top_hat` | `7 × 5` | 25 Pearls | `#2F3E46` / `#F2CC8F` |
-| `hat_wizard_cap` | Starry Wizard Hat | `wizard` | `8 × 6` | 35 Pearls | `#3A0CA3` / `#F2CC8F` |
-| `hat_mini_crown` | Tiny Pearl Crown | `crown` | `6 × 4` | 50 Pearls | `#F4A261` / `#F8F9FA` |
+*(Larger tanks also buffer temperature and ammonia swings more slowly—mirroring real aquarium stability!)*

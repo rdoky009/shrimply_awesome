@@ -1,15 +1,15 @@
-# Technical Architecture — Shrimply Awesome
+# Technical Architecture — Shrimply Awesome (Hardcore Breeder Edition)
 
 ## 1. Tech Stack
 
 - **Frontend:** Vite + React + TypeScript + HTML5 Canvas 2D
 - **Backend:** Node.js + Express + TypeScript
-- **Database:** PostgreSQL (with versioned SQL migrations, e.g. `node-pg-migrate` or Drizzle/Knex migrations + typed `pg` queries)
-- **Shared Core:** Pure TypeScript package (`shared/`) imported by both `client/` and `server/` for types, static catalogs, and deterministic simulation math.
+- **Database:** PostgreSQL 16 (versioned SQL migrations in `server/migrations/` + typed `pg` queries)
+- **Shared Core:** Pure TypeScript package (`shared/`) imported by both `client/` and `server/` for types, static catalogs, water chemistry, genetics, and deterministic simulation math.
 
 ---
 
-## 2. Repository Structure (Target Monorepo)
+## 2. Repository Structure (Monorepo)
 
 ```text
 shrimply_awesome/
@@ -21,103 +21,173 @@ shrimply_awesome/
 │   ├── ARCHITECTURE.md
 │   ├── DESIGN.md
 │   └── ROADMAP.md
-├── package.json              # npm/pnpm workspaces root
+├── package.json              # npm workspaces root
 ├── docker-compose.yml        # Local PostgreSQL 16 service for development
 ├── shared/                   # Pure TS (no DOM, no Express)
 │   └── src/
-│       ├── types/            # Tank, Shrimp, Decor, Action, API DTOs
-│       ├── catalog/          # shrimp.ts, decor.ts, hats.ts, jars.ts
-│       └── sim/              # catchup.ts, wellness.ts, breeding.ts, constants.ts
+│       ├── types/            # Tank, Chemistry, Genetics, Equipment, Market, Action, API DTOs
+│       ├── catalog/          # species.ts, equipment.ts, substrates.ts, consumables.ts, vessels.ts, decor.ts, hats.ts
+│       └── sim/              # catchup.ts, nitrogen.ts, chemistry.ts, mortality.ts, genetics.ts, pricing.ts, constants.ts
 ├── server/                   # Node + Express + Postgres
-│   ├── migrations/           # Versioned SQL migrations
+│   ├── migrations/           # Versioned SQL migrations (clean-slate hardcore schema)
 │   └── src/
 │       ├── index.ts          # Express app bootstrap
 │       ├── db/               # pg pool & query helpers
-│       ├── auth/             # Password hashing (argon2/bcrypt) & HTTP-only session/JWT
-│       ├── routes/           # /api/auth, /api/tanks, /api/shop, /api/journal
-│       └── services/         # Authoritative tank catch-up & action handlers
+│       ├── auth/             # Password hashing & HTTP-only session cookie
+│       ├── routes/           # /api/auth, /api/tanks, /api/shop, /api/market, /api/journal
+│       └── services/         # Authoritative catch-up, tank actions, transfers, breeding, market orders
 └── client/                   # Vite + React + Canvas 2D
     ├── public/
     │   └── assets/           # Drop-in custom pixel-art PNGs live here
     └── src/
         ├── assets/           # assetManifest.ts + SpriteLoader (PNG or placeholder fallback)
-        ├── engine/           # Canvas loop, entity steering/swimming AI, particle system, algae grid
-        ├── renderer/         # Pixel-crisp Canvas 2D renderer (jar, water, decor, shrimp, algae, tools)
+        ├── engine/           # Canvas loop, shrimp steering/zoomies AI, particles, algae grid
+        ├── renderer/         # Pixel-crisp Canvas 2D renderer (tank, substrate, hardware, decor, shrimp, WROD/saddle)
         ├── api/              # Typed REST client
-        ├── state/            # React state / store synced with server snapshots
-        └── components/       # Cozy HUD, Toolbar, Shop modal, Shrimp Journal, Auth screens
+        ├── state/            # React store synced with server rack & tank snapshots
+        └── components/       # Shrimp Rack switcher, Test Kit modal, Grading Cup, Drip Acclimation, Market, Shop, Journal
 ```
 
 ---
 
 ## 3. Authoritative Simulation & Sync Flow
 
-Because the tank evolves 24/7 in real time across devices:
-
-1. **On Load (`GET /api/tanks/active`):**
-   - Server fetches the user's active tank, shrimp, placed decor, collectibles, and active `tank_pellets` from Postgres.
-   - Server runs `simulateElapsedTime(tankState, now)` from `shared/sim` using `now - tank.last_simulated_at`.
-   - Server persists the updated state & `last_simulated_at = now` in a transaction, then returns the canonical `TankSnapshot` to the client.
+1. **On Load (`GET /api/tanks` & `GET /api/tanks/:tankId`):**
+   - Server fetches the user's rack summary and the selected tank's full state (chemistry, equipment, botanicals, shrimp, pellets, decor).
+   - Server runs `simulateElapsedTime(tankState, now, { isOfflineCatchup: true })` from `shared/sim`.
+   - Offline safety cap clamps shrimp `health >= 20` and suspends lethal mortality rolls during unattended catch-up.
+   - Server persists updated state & `last_simulated_at = now` in a transaction, returning the canonical `TankSnapshot` (which exposes `lastTestedReadings` rather than raw untested chemistry to the HUD).
 2. **During Active Play (Client Canvas Loop):**
-   - Client runs `requestAnimationFrame` at 60fps for smooth pixel-art shrimp movement, bobbing plants, sinking food pellets, and shimmer particles.
-   - Client runs a lightweight 1Hz local tick using the same `shared/sim` math so stat meters and algae update smoothly without polling.
-3. **On Player Care Action (`POST /api/tanks/:tankId/actions`):**
-   - Player performs an action (`REFRESH_WATER`, `FEED`, `EAT_PELLET`, `SCRAPE_ALGAE`, `COLLECT_PEARL`, `PLACE_DECOR`, `MOVE_DECOR`, `FLIP_DECOR`, `REMOVE_DECOR`, `EQUIP_HAT`). `FEED` spawns a persisted pellet in the jar; when hungry shrimp visually nibble pellets on the canvas, the client syncs `EAT_PELLET` for each bite consumed.
-   - Client applies an optimistic visual effect (e.g., food pellets drop, algae wipes away immediately) and sends the action to Express.
-   - Server runs catch-up to `now`, validates and applies the action in a Postgres transaction, updates `last_simulated_at`, and returns the updated canonical snapshot.
-
-### Local PostgreSQL Setup
-- For local development, `docker-compose.yml` provisions a `postgres:16-alpine` instance (`shrimply_awesome` database on port `5432`) via `docker compose up -d` before running `npm run migrate`.
+   - `requestAnimationFrame` renders crisp `320 × 200` pixel-art movement (grazing, breeding zoomies, sinking pellets, sponge bubbles, algae cells).
+   - Lightweight 1Hz local tick advances active timers (acclimation timers, pellet age, subtle visual cues) using `shared/sim`.
+3. **On Player Action (`POST /api/tanks/:tankId/actions`):**
+   - Client sends typed actions (`TEST_WATER`, `CHECK_TDS`, `WATER_CHANGE`, `TOP_OFF`, `DOSE_AMMONIA`, `DOSE_BACTERIA`, `SEED_SPONGE`, `FEED`, `EAT_PELLET`, `SCRAPE_ALGAE`, `INSTALL_EQUIPMENT`, `ADD_BOTANICAL`, `RESET_SUBSTRATE`, `TRANSFER_SHRIMP`, `PLACE_DECOR`, `MOVE_DECOR`, `FLIP_DECOR`, `REMOVE_DECOR`, `EQUIP_HAT`).
+   - Server catches up to `now` (with `isOfflineCatchup: false` for short live intervals), validates costs/inventory, applies the mutation atomically in Postgres, and returns the updated snapshot.
 
 ---
 
-## 4. PostgreSQL Schema (Multi-Tank & Social Ready)
+## 4. Clean-Slate PostgreSQL Schema (Multi-Tank & Social Ready)
 
-Even though MVP exposes 1 tank per user, the schema models `tanks` as a 1-to-many child of `users` with social-visit fields built in:
+On the `feat/hardcore-shrimp-sim` branch, a versioned clean-slate SQL migration establishes the hardcore breeder schema:
 
 ```sql
--- Users & Auth
+-- Users, Breeder Profile & Room-Level Upgrades
 CREATE TABLE users (
   id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   email           TEXT NOT NULL UNIQUE,
   username        TEXT NOT NULL UNIQUE,
   password_hash   TEXT NOT NULL,
-  pearls          INTEGER NOT NULL DEFAULT 50 CHECK (pearls >= 0),
+  cash_cents      INTEGER NOT NULL DEFAULT 3500 CHECK (cash_cents >= 0), -- $35.00 starter budget
+  reputation      INTEGER NOT NULL DEFAULT 0 CHECK (reputation >= 0),
+  has_rodi_unit   BOOLEAN NOT NULL DEFAULT FALSE,
+  has_tds_pen     BOOLEAN NOT NULL DEFAULT FALSE,
+  has_drip_kit    BOOLEAN NOT NULL DEFAULT FALSE,
+  max_rack_slots  INTEGER NOT NULL DEFAULT 2 CHECK (max_rack_slots BETWEEN 1 AND 8),
+  last_rescue_at  TIMESTAMPTZ,
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Terrarium Tanks (1 per user in MVP; multi-tank & friend visits ready)
+-- Multi-Tank Shrimp Rack (up to 8 independent tanks per user)
 CREATE TABLE tanks (
   id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id           UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  name              TEXT NOT NULL DEFAULT 'My Cozy Jar',
-  jar_tier_id       TEXT NOT NULL DEFAULT 'mason_jar',
-  water_clarity     REAL NOT NULL DEFAULT 95.0,
-  algae_level       REAL NOT NULL DEFAULT 15.0,
+  rack_slot         INTEGER NOT NULL CHECK (rack_slot BETWEEN 1 AND 8),
+  name              TEXT NOT NULL DEFAULT 'Tank #1',
+  vessel_id         TEXT NOT NULL DEFAULT 'tank_5gal_starter',
+  substrate_id      TEXT NOT NULL DEFAULT 'sub_inert_gravel',
+  soil_buffering    REAL NOT NULL DEFAULT 0.0,     -- [0..100] for active aquasoil
+  soil_leach_hours  REAL NOT NULL DEFAULT 0.0,     -- remaining initial ammonia leach window
+
+  -- True authoritative chemistry (hidden from HUD until tested)
+  ammonia           REAL NOT NULL DEFAULT 0.0,     -- ppm
+  nitrite           REAL NOT NULL DEFAULT 0.0,     -- ppm
+  nitrate           REAL NOT NULL DEFAULT 5.0,     -- ppm
+  ph                REAL NOT NULL DEFAULT 7.2,
+  gh                REAL NOT NULL DEFAULT 7.0,
+  kh                REAL NOT NULL DEFAULT 4.0,
+  tds               REAL NOT NULL DEFAULT 190.0,
+  temperature       REAL NOT NULL DEFAULT 22.0,    -- Celsius
+  water_volume_pct  REAL NOT NULL DEFAULT 100.0,   -- drops with evaporation
+
+  -- Biology & Visuals
+  aob_colony        REAL NOT NULL DEFAULT 90.0,    -- [0..100]
+  nob_colony        REAL NOT NULL DEFAULT 90.0,    -- [0..100]
+  biofilm           REAL NOT NULL DEFAULT 65.0,    -- [0..100]
+  algae_level       REAL NOT NULL DEFAULT 15.0,    -- [0..100]
+  water_clarity     REAL NOT NULL DEFAULT 95.0,    -- [0..100]
+  is_cycled         BOOLEAN NOT NULL DEFAULT TRUE,
+
+  -- Milestone 2 Hazard Reserve
+  planaria_level    REAL NOT NULL DEFAULT 0.0,
+
+  -- Last player-measured test readings (JSONB of { value, testedAt } per param)
+  last_tested_json  JSONB NOT NULL DEFAULT '{}'::jsonb,
+
+  -- Social Visit Reserve
   is_public         BOOLEAN NOT NULL DEFAULT FALSE,
   share_slug        TEXT UNIQUE,
+
   last_simulated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (user_id, rack_slot)
 );
 
--- Individual Shrimp in a Tank
-CREATE TABLE shrimp (
+-- Installed Tank Hardware (filter, prefilter, heater, cooler, light, thermometer, feeding_dish)
+CREATE TABLE tank_equipment (
   id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tank_id         UUID NOT NULL REFERENCES tanks(id) ON DELETE CASCADE,
-  species_id      TEXT NOT NULL,              -- matches shared/catalog/shrimp.ts
-  nickname        TEXT,
-  life_stage      TEXT NOT NULL DEFAULT 'adult', -- 'shrimplet' | 'adult'
-  food_level      REAL NOT NULL DEFAULT 65.0, -- individual satiation [0..100]
-  is_berried      BOOLEAN NOT NULL DEFAULT FALSE,
-  berried_until   TIMESTAMPTZ,
-  hat_id          TEXT,                       -- optional equipped hat from shared/catalog/hats.ts
-  born_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+  slot            TEXT NOT NULL,
+  item_id         TEXT NOT NULL,
+  target_temp     REAL,
+  installed_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (tank_id, slot)
 );
 
--- Persisted Food Pellets sitting/sinking in a Tank
+-- Active Botanicals (Catappa leaf, Alder cones, Cholla wood)
+CREATE TABLE tank_botanicals (
+  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tank_id         UUID NOT NULL REFERENCES tanks(id) ON DELETE CASCADE,
+  item_id         TEXT NOT NULL,
+  added_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at      TIMESTAMPTZ NOT NULL
+);
+
+-- Individual Shrimp with Genetics, Grading & Mortality State
+CREATE TABLE shrimp (
+  id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tank_id             UUID NOT NULL REFERENCES tanks(id) ON DELETE CASCADE,
+  species_id          TEXT NOT NULL,
+  nickname            TEXT,
+  sex                 TEXT NOT NULL CHECK (sex IN ('male', 'female')),
+  color_line          TEXT NOT NULL DEFAULT 'red',
+  grade_score         REAL NOT NULL DEFAULT 30.0,        -- [0..100]
+  bee_alleles         TEXT[],                            -- e.g. ARRAY['C','TB'] for Caridina
+  tiger_alleles       TEXT[],                            -- e.g. ARRAY['N','T']
+  eye_alleles         TEXT[],                            -- e.g. ARRAY['N','OE']
+  pattern_gene        TEXT,                              -- e.g. 'striped' | 'mosura' | 'zebra_pinto' | 'galaxy_fishbone'
+  mother_id           UUID,
+  father_id           UUID,
+
+  life_stage          TEXT NOT NULL DEFAULT 'adult',     -- 'shrimplet' | 'adult'
+  health              REAL NOT NULL DEFAULT 100.0,       -- [0..100]
+  stress              REAL NOT NULL DEFAULT 5.0,         -- [0..100]
+  food_level          REAL NOT NULL DEFAULT 65.0,        -- [0..100]
+  status              TEXT NOT NULL DEFAULT 'thriving',  -- 'thriving' | 'normal' | 'stressed' | 'wrod_warning' | 'dead'
+  wrod_warning_until  TIMESTAMPTZ,
+  is_saddled          BOOLEAN NOT NULL DEFAULT FALSE,
+  is_berried          BOOLEAN NOT NULL DEFAULT FALSE,
+  berried_until       TIMESTAMPTZ,
+  acclimating_until   TIMESTAMPTZ,
+  hat_id              TEXT,                              -- optional cosmetic Shrimp Hat
+  born_at             TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Persisted Food Pellets
 CREATE TABLE tank_pellets (
   id                      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tank_id                 UUID NOT NULL REFERENCES tanks(id) ON DELETE CASCADE,
+  food_item_id            TEXT NOT NULL DEFAULT 'food_basic_pellet',
+  in_feeding_dish         BOOLEAN NOT NULL DEFAULT FALSE,
   x                       REAL NOT NULL,
   y                       REAL NOT NULL,
   bites_remaining         INTEGER NOT NULL DEFAULT 3 CHECK (bites_remaining > 0),
@@ -125,18 +195,18 @@ CREATE TABLE tank_pellets (
   last_eaten_by_shrimp_id UUID REFERENCES shrimp(id) ON DELETE SET NULL
 );
 
--- Placed Decor / Plants inside a Tank
+-- Placed Plants, Hardscape & Whimsical Decor
 CREATE TABLE placed_decor (
   id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tank_id         UUID NOT NULL REFERENCES tanks(id) ON DELETE CASCADE,
-  item_id         TEXT NOT NULL,              -- matches shared/catalog/decor.ts
-  x               INTEGER NOT NULL,           -- virtual pixel X inside jar bounds
-  y               INTEGER NOT NULL,           -- virtual pixel Y inside jar bounds
-  layer           TEXT NOT NULL DEFAULT 'midground', -- 'background' | 'midground' | 'surface'
+  item_id         TEXT NOT NULL,
+  x               INTEGER NOT NULL,
+  y               INTEGER NOT NULL,
+  layer           TEXT NOT NULL DEFAULT 'midground',
   flipped         BOOLEAN NOT NULL DEFAULT FALSE
 );
 
--- Unplaced Owned Decor & Unassigned Hat Wardrobe Inventory
+-- User Inventory (Consumables, Reagents, Remineralizers, Shipping Packs, Unplaced Gear/Decor/Hats)
 CREATE TABLE user_inventory (
   user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   item_id         TEXT NOT NULL,
@@ -144,21 +214,26 @@ CREATE TABLE user_inventory (
   PRIMARY KEY (user_id, item_id)
 );
 
--- Uncollected Molts / Pearls sitting on the substrate
-CREATE TABLE tank_collectibles (
+-- Rotating Specialty Breeder Orders
+CREATE TABLE market_orders (
   id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  tank_id         UUID NOT NULL REFERENCES tanks(id) ON DELETE CASCADE,
-  kind            TEXT NOT NULL DEFAULT 'pearl', -- 'pearl' | 'molt'
-  pearl_value     INTEGER NOT NULL DEFAULT 5,
-  x               INTEGER NOT NULL,
-  y               INTEGER NOT NULL,
-  created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+  user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title           TEXT NOT NULL,
+  species_id      TEXT NOT NULL,
+  min_grade       REAL NOT NULL,
+  require_oe      BOOLEAN NOT NULL DEFAULT FALSE,
+  quantity_needed INTEGER NOT NULL,
+  payout_cents    INTEGER NOT NULL,
+  reputation_gain INTEGER NOT NULL DEFAULT 10,
+  expires_at      TIMESTAMPTZ NOT NULL,
+  completed_at    TIMESTAMPTZ
 );
 
--- Shrimp Journal (Discovered Species per User)
+-- Breeder Journal (Discovered Morphs & Best Grade Achieved)
 CREATE TABLE journal_entries (
   user_id         UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   species_id      TEXT NOT NULL,
+  best_grade      REAL NOT NULL DEFAULT 0.0,
   discovered_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, species_id)
 );
@@ -166,46 +241,41 @@ CREATE TABLE journal_entries (
 
 ---
 
-## 5. REST API Surface (MVP)
+## 5. REST API Surface
 
 | Method & Path | Purpose |
 | :--- | :--- |
-| `POST /api/auth/register` | Create user, starter tank (`mason_jar`), 3 Red Cherry shrimp, and initial journal entry. |
-| `POST /api/auth/login` | Authenticate user and set HTTP-only session cookie. |
-| `POST /api/auth/logout` | Clear session cookie. |
-| `GET /api/auth/me` | Return current user profile & Pearl balance. |
-| `GET /api/tanks/active` | Catch up and return the user's active tank snapshot. |
-| `POST /api/tanks/:tankId/actions` | Apply a caretaking, decor, or hat action (`FEED`, `EAT_PELLET`, `REFRESH_WATER`, `SCRAPE_ALGAE`, `COLLECT_PEARL`, `PLACE_DECOR`, `MOVE_DECOR`, `FLIP_DECOR`, `REMOVE_DECOR`, `EQUIP_HAT`). |
-| `GET /api/shop` | Return catalog items, jar upgrades, and user unlock status. |
-| `POST /api/shop/buy` | Purchase shrimp, decor, hats, or jar upgrades with Pearls. |
-| `GET /api/journal` | Return discovered species and hints for undiscovered whimsical morphs. |
-
-*(Post-MVP adds `GET /api/tanks` for multi-tank switching and `GET /api/visit/:shareSlug` for friend tank visits.)*
+| `POST /api/auth/register` | Create user (`$35` starter cash), pre-cycled Tank #1 (5-gal, inert gravel, sponge filter, 4 low-grade Red Cherries), starter net & test kit. |
+| `POST /api/auth/login` / `logout` / `GET /api/auth/me` | Session auth, cash balance, reputation, room upgrades (RO/DI, TDS pen, drip kit), inventory. |
+| `GET /api/tanks` | List all tanks on the user's Shrimp Rack with summary status badges. |
+| `POST /api/tanks` | Buy and commission a new **uncycled** tank on the next rack slot (selecting vessel + substrate). |
+| `GET /api/tanks/:tankId` | Catch up and return full canonical `TankSnapshot` (including `lastTestedReadings`). |
+| `POST /api/tanks/:tankId/actions` | Execute tank care, testing, cycling, water prep, equipment, transfer/acclimation, or decor actions. |
+| `GET /api/shop` / `POST /api/shop/buy` | Browse and buy species broodstock, equipment, substrates, consumables, botanicals, shipping packs, decor, and hats. |
+| `GET /api/market` | View LFS buyback rates, Hobbyist Marketplace pack calculator, and active Specialty Breeder Orders. |
+| `POST /api/market/sell` | Sell selected shrimp via `LFS`, `MARKETPLACE` (pack + shipping), or fulfill a `BREEDER_ORDER`. |
+| `POST /api/market/rescue` | Trigger anti-soft-lock LFS Starter Rescue if `cash < $15` and 0 living shrimp. |
+| `GET /api/journal` | Discovered species/morphs, personal best grade achieved, and whimsical easter-egg hints. |
 
 ---
 
 ## 6. Swappable Pixel-Art Asset Pipeline
 
-Because the project owner will draw and drop in custom pixel-art assets later, the frontend **must** decouple visual rendering from simulation state via a central **Asset Registry**:
+The frontend strictly decouples simulation from visuals via `client/src/assets/assetManifest.ts`:
 
 ```ts
-// client/src/assets/assetManifest.ts
 export interface AssetSpec {
   key: string;
-  src?: string;                 // e.g. '/assets/shrimp/red_cherry.png' (optional until drawn)
+  src?: string;                 // e.g. '/assets/shrimp/car_blue_bolt.png' (optional until drawn)
   width: number;                // virtual pixel width (e.g. 12)
   height: number;               // virtual pixel height (e.g. 8)
   frames?: number;              // horizontal spritesheet frame count (default 1)
   placeholder: {
     shape: 'rect' | 'circle' | 'rounded' | 'triangle';
     color: string;
-    accentColor?: string;       // e.g. stripe for Crystal Red or eye pixel
+    accentColor?: string;       // e.g. Crystal white stripe, Orange Eye dot, or WROD ring
   };
 }
 ```
 
-### How Asset Swapping Works
-1. On startup, `SpriteLoader` iterates over `ASSET_MANIFEST`.
-2. If `spec.src` is defined and loads successfully (`200 OK`), it caches the `HTMLImageElement`.
-3. If `spec.src` is omitted or returns `404`, the renderer **silently and cleanly** draws `spec.placeholder` at the exact same `(width, height)` virtual pixel bounding box.
-4. **Result:** The owner can drop `client/public/assets/shrimp/red_cherry.png` into the repo at any time, add/verify its `src` in `assetManifest.ts`, and every Red Cherry shrimp in the game immediately upgrades from a red pixel square to the hand-drawn sprite with zero simulation or layout changes.
+If `src` is omitted or returns `404`, `SpriteLoader` silently draws `placeholder` at the exact same virtual pixel bounding box. Dropping custom PNGs into `client/public/assets/` upgrades visuals with zero simulation changes.

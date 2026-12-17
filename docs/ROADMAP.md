@@ -1,76 +1,66 @@
-# Implementation Roadmap — Shrimply Awesome
+# Implementation Roadmap — Shrimply Awesome (Hardcore Breeder Overhaul)
 
-This roadmap breaks development into small, verifiable milestones so each phase delivers a working slice of the cozy shrimp terrarium.
-
----
-
-## Milestone 0: Workspace & Toolchain Scaffold
-- Initialize npm/pnpm workspaces: `shared/`, `server/`, `client/`.
-- Configure strict TypeScript, ESLint/Prettier, and test runner (`vitest`).
-- Set up local PostgreSQL connection + versioned SQL migration runner in `server/`.
-- Update `AGENTS.md` with exact dev, build, lint, migrate, and test commands.
-
-**Exit Criteria:** `npm run dev` boots Vite frontend + Express API + Postgres health check; `npm test` passes.
+This roadmap sequences the `feat/hardcore-shrimp-sim` overhaul into verifiable phases so every layer is tested and playable before building the next.
 
 ---
 
-## Milestone 1: Pure Simulation Engine & Catalog (`shared/`)
-- Implement static catalogs in `shared/catalog/`:
-  - Real + whimsical shrimp roster ([SHRIMP_AND_ITEMS.md](SHRIMP_AND_ITEMS.md)).
-  - Plants, hardscape, whimsical decor, and jar upgrade tiers.
-- Implement pure simulation engine in `shared/sim/`:
-  - Four caretaking pillars (`waterClarity`, `foodLevel`, `algaeLevel`, `comfortScore`).
-  - Strict 24/7 elapsed-time catch-up (`simulateElapsedTime`) with deterministic step integration.
-  - Non-lethal mood states (`Thriving`, `Content`, `Sulking`), molt/pearl generation, and breeding/whimsical unlock checks.
-- Write comprehensive unit tests covering multi-day neglect, overfeeding, algae clamping, and zero-death invariants.
+## Phase 0: Clean-Slate Schema & Catalog Foundation (`shared/` + `server/migrations/`)
+- Define strict TypeScript domain types in `shared/src/types/` for multi-tank racks, water chemistry, nitrogen cycling, stale test readings, equipment slots, dual-system genetics, and market orders.
+- Implement static catalogs in `shared/src/catalog/`:
+  - `species.ts` (*Neocaridina*, *Caridina* PRL/PBL/TB/Mischling/Pinto/OEBT, *Amano*, *Opae Ula*, *Sulawesi*, whimsical easter eggs).
+  - `equipment.ts`, `substrates.ts`, `consumables.ts`, `vessels.ts`, `decor.ts`, `hats.ts`.
+- Write a clean-slate versioned PostgreSQL migration in `server/migrations/` matching [ARCHITECTURE.md](ARCHITECTURE.md).
 
-**Exit Criteria:** Simulation engine passes unit tests for 1-minute ticks, 7-day offline catch-up, and full tank recovery.
+**Exit Criteria:** `npm run typecheck` passes across all workspaces and `npm run migrate` cleanly provisions the new schema on local Postgres.
 
 ---
 
-## Milestone 2: Placeholder Pixel-Art Terrarium Canvas (`client/`)
-- Build the `320 × 200` pixel-crisp HTML5 Canvas 2D renderer (`imageSmoothingEnabled = false`, integer scaling).
-- Implement `assetManifest.ts` + `SpriteLoader` with clean placeholder shape fallback (colored squares for shrimp, distinct shapes for decor/moss/food/pearls).
-- Implement cozy local shrimp movement AI:
-  - Thriving shrimp swim, graze moss/pellets, and sparkle.
-  - Sulking shrimp dull in color and retreat near decor/moss hides.
-- Implement interactive tactile tools: **Inspect/Collect**, **Algae Scraper** (cell-by-cell glass scrubbing), **Water Pitcher** (bubbles + clarity restore), **Food Pinch** (sinking pellets), and **Decorate Mode** (place/move/flip).
+## Phase 1: Pure Hardcore Simulation & Genetics Engine (`shared/src/sim/`)
+- Implement pure, deterministic simulation modules:
+  - `nitrogen.ts`: `NH3 → NO2 → NO3`, `aobColony` / `nobColony` growth, active soil initial leach, sponge-filter seeding, biofilm maturation.
+  - `chemistry.ts`: evaporation TDS creep, water-change blending, osmotic shock delta checks, active aquasoil KH consumption & depletion, botanical tannins.
+  - `mortality.ts`: stress/health integration, ammonia/nitrite toxicity, WROD failed-molt warning & grace window, HOB pre-filter shrimplet hazard, **offline safety cap** (`health >= 20` during offline catch-up).
+  - `genetics.ts`: sexing, saddling → molt zoomies → berried → hatching, *Neocaridina* polygenic grading + wild-type reversion, *Caridina* Mendelian recessive alleles (PRL, TB, Mischlings, Tibee/Pinto, Orange Eye), whimsical easter-egg mutation rolls.
+  - `pricing.ts`: species/grade/purity/OE pricing and LFS / Marketplace / Breeder Order payout logic.
+- Write comprehensive Vitest unit tests covering full fishless cycling, sponge seeding, soil exhaustion, offline safety cap, WROD recovery, Mischling `F2` Mendelian ratios, and wild-type reversion.
 
-**Exit Criteria:** You can open the browser, scrub algae off a placeholder jar, feed red-square shrimp, watch them perk up, and place placeholder moss balls.
-
----
-
-## Milestone 3: Accounts, Cloud Sync & Persistence (`server/` + `client/`)
-- Run initial PostgreSQL migrations (`users`, `tanks`, `shrimp`, `placed_decor`, `user_inventory`, `tank_collectibles`, `journal_entries`).
-- Implement auth endpoints (`register`, `login`, `logout`, `me`) with password hashing and HTTP-only session cookies.
-- Implement authoritative `GET /api/tanks/active` (runs 24/7 catch-up on load) and `POST /api/tanks/:tankId/actions`.
-- Wire frontend state to backend API with optimistic visual feedback and automatic sync.
-
-**Exit Criteria:** Register a user, care for your tank, close the browser, log in on another browser/device, and see the exact real-time evolved tank.
+**Exit Criteria:** `npm test` passes with full coverage of all chemistry, mortality, offline safety, and genetics invariants.
 
 ---
 
-## Milestone 4: Shop, Breeding, Whimsical Unlocks & Shrimp Journal (MVP Complete)
-- Implement `GET /api/shop`, `POST /api/shop/buy`, and `GET /api/journal`.
-- Build cozy UI modals for:
-  - **Shrimp & Decor Shop** (buy shrimp morphs, plants, whimsical trinkets, and jar upgrades).
-  - **Shrimp Journal** (discovered morphs, lore blurbs, and hints for undiscovered whimsical variants).
-- Wire berried-shrimp incubation, shrimplet hatching, and whimsical variant unlock triggers.
-- Add gentle restoration bonus when bringing a Sulking tank back to Thriving.
+## Phase 2: Multi-Tank Backend API & Breeder Economy (`server/`)
+- Update auth registration to provision `$35` starter cash, pre-cycled Tank #1 (5-gal starter, inert gravel, sponge filter, 4 low-grade Red Cherries), and starter test kit.
+- Implement Multi-Tank Rack endpoints (`GET /api/tanks`, `POST /api/tanks` commissioning uncycled Tank #2+, `GET /api/tanks/:tankId`).
+- Implement authoritative `POST /api/tanks/:tankId/actions` for testing (`TEST_WATER`, `CHECK_TDS`), water prep (`WATER_CHANGE`, `TOP_OFF`), cycling (`DOSE_AMMONIA`, `DOSE_BACTERIA`, `SEED_SPONGE`), feeding, equipment/botanicals, substrate resets, and tank-to-tank shrimp transfers (with **Drip Acclimation**).
+- Implement `/api/shop`, `/api/market` (LFS bulk buyback, Hobbyist Marketplace packs with shipping & test transparency, rotating Specialty Breeder Orders), `/api/market/rescue` (anti-soft-lock), and `/api/journal`.
 
-**Exit Criteria:** Full cozy MVP gameplay loop playable end-to-end with cloud sync and placeholder pixel art.
+**Exit Criteria:** End-to-end API integration tests pass for multi-tank cycling, water testing, breeding, culling/transferring, and selling shrimp.
 
 ---
 
-## Milestone 5: Creator Pixel-Art Drop-In & Cozy Polish
-- Drop in custom hand-drawn pixel-art PNGs into `client/public/assets/` and map them in `assetManifest.ts` (zero simulation changes needed).
-- Add multi-frame shrimp swim/graze animations, plant sway, and jar glass highlights.
-- Add optional toggleable cozy soundscape (gentle bubbles, soft scraper sound, pearl chime).
-- Add cosmetic Shrimp Hats & inspect-mode wardrobe dressing.
-- Decouple food levels into per-shrimp hunger, persisted food pellets with 2-hour spoilage, individual shrimp moods, and per-shrimp feeding UI cues.
+## Phase 3: Hardcore Pixel-Art Frontend & Rack UX (`client/`)
+- Expand `assetManifest.ts` with placeholder specs for all new species, hardware, substrates, botanicals, and visual cues (saddle, berried eggs, WROD white ring, drip acclimation cup, feeding dish).
+- Build the **Shrimp Rack Switcher** UI and **Water Log Clipboard** (with stale test timestamps).
+- Build tactile hobbyist modals & tools:
+  - **Liquid Test Kit Vial Tray** & **Digital TDS Pen** interaction.
+  - **Water Prep & Maintenance Drawer** (water mix selector, change `%` slider with osmotic shock preview, sponge seeding).
+  - **Net & Grading Cup Inspector** (sex, grade, genetics/lineage, hat wardrobe, Cull / Drip-Transfer / Queue for Sale).
+  - **Shop** (Hardware, Substrates, Consumables, Broodstock, Vessels, Decor/Hats) and **Breeder Market** (LFS, Marketplace Packs, Specialty Orders).
+- Upgrade Canvas 2D renderer for substrates, mounted hardware, sponge bubbles, botanical tannins, breeding zoomies, WROD warning rings, and drip acclimation overlay.
+
+**Exit Criteria:** Full Milestone 1 Hardcore Breeder loop is playable end-to-end in the browser with cloud sync.
 
 ---
 
-## Milestone 6: Multi-Tank & Visiting Friends' Tanks (Post-MVP)
-- Unlock purchasing/creating additional terrariums (`GET /api/tanks`, `POST /api/tanks`) using the existing `tanks.user_id` schema.
-- Enable public sharing toggles (`is_public`, `share_slug`) and a read-only/treat-dropping visitor view (`GET /api/visit/:shareSlug`).
+## Phase 4 (Milestone 2): Pests, Parasites & Environmental Hazards
+- Add **Planaria** infestations (from substrate-spoiling food / unquarantined plants) + **Glass Planaria Traps** & **No-Planaria** treatments.
+- Add **Scutariella japonica** parasite + Grading Cup **Salt Dip** treatment.
+- Add **Seasonal Room Temperature Swings** (summer heatwaves threatening *Caridina* without cooling fans/chillers; winter cold snaps).
+- Add **Bacter AE Overdose** bacterial bloom & dissolved oxygen crash hazard.
+
+---
+
+## Phase 5 (Post-Overhaul): Creator Art Drop-In, Soundscape & Social Visits
+- Drop hand-drawn pixel-art PNGs into `client/public/assets/` and map them in `assetManifest.ts`.
+- Polish optional soundscape (sponge filter bubbles, test vial clinks, drip ticks, cash register chime).
+- Enable public Shrimp Room sharing (`is_public` & `share_slug`) for read-only friend visits.

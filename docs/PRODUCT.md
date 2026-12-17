@@ -1,33 +1,35 @@
-# Product Specification — Shrimply Awesome
+# Product Specification — Shrimply Awesome (Hardcore Breeder Edition)
 
 ## 1. Vision
 
-**Shrimply Awesome** is a cozy, pixel-art shrimp terrarium caretaking simulator for the web. Players tend a living glass jar in real time—scraping algae, refreshing water, pinching in food, arranging moss and decor, and raising a thriving colony of real and whimsical shrimp.
+**Shrimply Awesome** is a hardcore, pixel-art dwarf shrimp keeping and selective breeding simulator for the web. Players build and manage a living **Multi-Tank Shrimp Rack** in compressed 24/7 real time—cycling new aquariums, testing and dialing in real water chemistry, installing specialized gear, selectively breeding and culling shrimp lines, and selling graded offspring to fund ever-rarer colonies.
 
-The experience sits at the intersection of a **Tamagotchi-style living pet** and a **cozy aquascaping diorama**:
-- **Active, tactile caretaking** gives players a genuine reason to check in and interact with their tank.
-- **Zero-stress, non-lethal design** guarantees shrimp never die. Instead, neglect makes the jar feel sleepy and overgrown, making the act of cleaning and restoring it deeply satisfying.
-- **Discovery & collection** rewards consistent care with breeding, rare whimsical shrimp morphs, and new decor/jar upgrades.
+The experience sits at the intersection of a **Tamagotchi-style living ecosystem** and a **deep hobbyist breeder simulator**:
+- **Authentic Shrimp Husbandry:** Water chemistry (`NH3`, `NO2`, `NO3`, `pH`, `GH`, `KH`, `TDS`, `Temp`), nitrogen cycling, biofilm maturation, active aquasoil depletion, and drip acclimation all matter.
+- **Meaningful Stakes (Fair, Not Cruel):** Shrimp can die from ammonia spikes, failed molts (White Ring of Death), osmotic shock, or temperature extremes—with visible warning cues, a grace window to intervene, and an **offline safety cap** so colonies never silently wipe while you sleep.
+- **Deep Genetics & Selective Breeding:** Manage sexed colonies (`M/F`), prevent wild-type reversion in *Neocaridina*, unlock recessive *Caridina* Taiwan Bees through Mischling projects, cull low-grade shrimp into a dedicated Cull Tank, and breed show-grade Pintos and Sulawesi.
+- **Hobbyist Charm Preserved:** While the core simulation is grounded in real aquarium science, pixel-art charm shines through with tactile tools, optional cosmetic **Shrimp Hats**, and rare whimsical easter-egg morphs.
 
 ---
 
 ## 2. Core Gameplay Loop
 
-1. **Check In (24/7 Real-Time Evolution)**
-   - The terrarium evolves continuously in real time, even while the browser is closed.
-   - Returning after a few hours reveals freshly dropped molts/pearls, nibbled biofilm, and light algae specks.
-   - Returning after days reveals thick algae on the glass, cloudy water, and sulking shrimp tucked into the moss—ready to be nursed back to peak shimmer.
-2. **Tend the Tank (4 Caretaking Pillars)**
-   - **Refresh Water** (top-off / gentle water change) to restore clarity.
-   - **Feed Shrimp** (drop sinking pellets for hungry shrimp without leaving uneaten leftovers to spoil).
-   - **Manage Algae** (scrape glass with a tactile scraper; leave a little biofilm for grazing).
-   - **Curate Comfort** (place moss, stones, driftwood, and cozy trinkets to boost hiding spots and happiness).
-3. **Thrive & Earn**
-   - Happy, well-tended shrimp display vibrant colors, swim and graze actively, molt into collectible **Pearls / Molts** (soft currency), and occasionally become **berried** (carrying eggs) to hatch tiny shrimplets.
-4. **Expand & Collect**
-   - Spend currency in the **Shrimp Shop** on new shrimp morphs, plants, hardscape, whimsical decor, and jar size upgrades.
-   - Unlock rare **whimsical shrimp variants** (e.g., Matcha, Sakura, Starlight) by meeting cozy tank conditions or placing themed decor.
-   - Record every discovered morph in the **Shrimp Journal**.
+1. **Check In & Test (Compressed 24/7 Real-Time)**
+   - Your Shrimp Rack evolves continuously in compressed real time between sessions (with offline mortality protection).
+   - Exact water parameters are hidden/stale until you run tactile tests with your **Liquid Test Kit** (`NH3`, `NO2`, `NO3`, `pH`, `GH`, `KH`), dip your **Digital TDS Pen**, or check the **Thermometer**.
+2. **Maintain & Commission Tanks**
+   - **Day 1 Onboarding:** Tank #1 starts as a **pre-cycled 5-gallon starter tank** (seeded by the Local Fish Store with inert gravel, a sponge filter, and 4 starter low-grade Red Cherry shrimp) so you immediately feed, test, breed, and earn money.
+   - **Expand the Rack:** Every new tank you buy (Tank #2 up to Tank #8) starts **uncycled**. Dose ammonia (or ghost-feed) and wait ~2–3 real days—or squeeze a **mature sponge filter** from Tank #1 to seed bacteria and cut cycling time dramatically.
+   - **Water Prep & Care:** Perform parameter-matched `10–20%` water changes (using dechlorinated tap water for *Neocaridina*, or **RO/DI water + Remineralizers** for *Caridina* and *Sulawesi*), top off evaporation with pure RO/distilled water, feed via glass dishes without spoiling the water, and replenish botanicals.
+3. **Breed, Grade & Cull**
+   - Watch females develop **saddles**, molt to trigger male **zoomies**, become **berried**, and hatch biofilm-grazing **shrimplets**.
+   - Use your **Fine-Mesh Net & Grading Cup** to inspect each shrimp's sex, grade (`Wild` → `Painted Fire Red` or `C` → `SSS`), and lineage.
+   - **Cull** pale or off-pattern males and females into a **Cull / Skittles Tank** (using **Drip Acclimation** when moving between tanks with different parameters) so your primary breeding lines climb in grade.
+4. **Sell & Reinvest (`$` Breeder Economy)**
+   - **Local Fish Store (LFS):** Instant bulk buyer for culls and Skittles mixes.
+   - **Hobbyist Marketplace:** Sell graded packs at higher margins (requires shipping supplies like breather bags & insulated boxes, plus transparent water parameters).
+   - **Specialty Breeder Orders / Auctions:** High-value commissions for show-grade PRL, Taiwan Bees, Pintos, and Sulawesi.
+   - Reinvest `$` into additional rack tanks, an **RO/DI Unit**, **Active Buffering Aquasoil**, **Heaters/Chillers**, **UGF Boxes**, and elite starter broodstock.
 
 ---
 
@@ -35,39 +37,40 @@ The experience sits at the intersection of a **Tamagotchi-style living pet** and
 
 | Pillar | What It Means in Practice |
 | :--- | :--- |
-| **Cozy, Never Punishing** | No death states, no permanent loss, no harsh red warning alarms. Bad conditions look *overgrown and sleepy*, not gruesome. |
-| **Meaningful Care Incentive** | Caretaking visibly transforms the tank: dull, hiding shrimp perk up, shimmer, graze, breed, and drop currency once tended. |
-| **Tactile & Playful** | Tools feel good to use (scraping algae off the glass, dropping sinking pellets that shrimp swarm, tapping the glass gently). |
-| **Real + Whimsical Charm** | Grounded in lovable real shrimp behavior (molting, grazing, berried eggs, moss balls) spiced with charming fantasy variants. |
-| **Creator-Ready Pixel Art** | Built from day one on a crisp pixel grid with clean placeholder shapes so the owner can drop in hand-drawn pixel art seamlessly. |
+| **Real Hobby Science** | Every mechanic (nitrogen cycle, 0-KH active soil, WROD molting failure, Mischling recessive genes, drip acclimation) mirrors real dwarf shrimp keeping. |
+| **Fair Hardcore Stakes** | Mistakes have real consequences (mortality, dropped eggs, wild-type reversion), but clear visual/test warnings and an offline safety cap prevent cheap, unpreventable wipes. |
+| **Tactile & Readable** | Testing water with color-matching vials, netting shrimp into a grading cup, dripping acclimation lines, and scraping glass algae all feel hands-on. |
+| **Multi-Tank Mastery** | Incompatible species chemistry (*Neocaridina* vs. *Caridina* vs. *Sulawesi*) and culling naturally drive the classic hobbyist "Multiple Tank Syndrome" rack. |
+| **Creator-Ready Pixel Art** | Built on a crisp `320 × 200` pixel grid with placeholder shapes and a swappable asset manifest so hand-drawn sprites drop in with zero simulation changes. |
 
 ---
 
-## 4. MVP Scope vs. Future Milestones
+## 4. Scope & Phased Overhaul
 
-### In Scope for MVP (v1)
-- User authentication (sign up / sign in) and cloud-synced tank state in PostgreSQL.
-- **One upgradable terrarium** per player (starts as a small starter jar; can upgrade vessel capacity).
-- Full 24/7 real-time simulation engine for the 4 caretaking pillars.
-- Tactile tool bar: **Water Pitcher**, **Food Pinch**, **Algae Scraper**, **Decor Placement / Edit Mode**, and **Collect Molts/Pearls**.
-- Starter + unlockable catalog of **real & whimsical shrimp** and **plants/decor**.
-- Breeding (berried state -> shrimplets) and **Shrimp Journal** discovery log.
-- Placeholder-first pixel-art renderer with swappable asset manifest.
+### Milestone 1: Hardcore Breeder Core
+- Multi-tank **Shrimp Rack** (up to 8 independent tanks; Tank #1 pre-cycled starter, Tank #2+ uncycled).
+- Full water chemistry (`NH3`, `NO2`, `NO3`, `pH`, `GH`, `KH`, `TDS`, `Temp`, `Biofilm`, Active Soil depletion) + tactile testing gear.
+- Compressed 24/7 real-time simulation with mortality, grace windows, and offline safety cap.
+- Dual-system genetics: sexed breeding, polygenic grading + wild-type reversion (*Neocaridina*), and Mendelian recessive lines (*Caridina* PRL/TB/Mischling/Pinto).
+- Netting, culling, tank-to-tank transfers with **Drip Acclimation**.
+- Full equipment & consumables shop (filters, substrates, RO/DI, remineralizers, heaters/chillers, botanicals, feeding dishes, test kits, shipping gear).
+- Cash (`$`) economy across **LFS**, **Hobbyist Marketplace**, and **Specialty Breeder Orders** + anti-soft-lock safety net.
+- Preserved whimsical easter eggs: cosmetic **Shrimp Hats** & rare whimsical side-collectible mutations.
 
-### Implemented Post-MVP Polish (Milestone 5+)
-- **Toggleable cozy soundscape:** Optional gentle water, scraping, feed plop, and pearl chimes.
-- **Cosmetic Shrimp Hats:** Purchasable hats in the shop that can be equipped, swapped, and stored in Inspect mode.
+### Milestone 2: Pests, Parasites & Environmental Hazards
+- **Planaria** infestations (from overfeeding/unquarantined plants) + Glass Planaria Traps & No-Planaria treatments.
+- **Scutariella japonica** parasite + targeted salt-dip treatments.
+- **Seasonal Room Temperature Swings** (summer heatwaves threatening *Caridina* without cooling fans/chillers; winter cold snaps).
+- **Biofilm Booster (Bacter AE) Overdose** risk (bacterial bloom & dissolved oxygen crash).
 
-### Out of Scope for MVP (Planned for Post-MVP)
-- **Multiple tanks per user** (DB schema supports it from day one; UI comes in a later milestone).
-- **Visiting friends' tanks** (read-only/treat-dropping social visits via shareable link; `is_public` & `share_slug` reserved in DB).
-- Trading/gifting shrimp between players.
-- Native mobile apps (web-first, responsive layout).
+### Post-Overhaul Milestones
+- Creator custom pixel-art sprite drop-in & soundscape polish.
+- Friend Shrimp Room visits (`is_public` & `share_slug`) and player-to-player lineage trading.
 
 ---
 
 ## 5. Non-Goals
 
-- **No realistic aquarium failure simulation:** We are not modeling fatal ammonia spikes, pH crashes, or shrimp mortality.
-- **No aggressive monetization or gacha paywalls:** All shrimp morphs and decor are earnable through cozy play.
+- **No pay-to-win or gacha monetization:** All tanks, gear, and broodstock are earned purely through skillful breeding and trading.
+- **No unpreventable offline wipes:** Real-time stakes never punish players simply for sleeping or taking a weekend off.
 - **No heavy 3D/WebGL pipeline:** Stay strictly on crisp 2D HTML5 Canvas pixel art.

@@ -1,109 +1,160 @@
-# Simulation & Caretaking Mechanics — Shrimply Awesome
+# Simulation & Husbandry Mechanics — Shrimply Awesome
 
-This document defines the exact simulation rules, 24/7 real-time catch-up behavior, shrimp mood states, breeding, and economy. All rules live in a pure TypeScript simulation module (`shared/sim`) shared by both client and server.
-
----
-
-## 1. The Four Caretaking Pillars
-
-Three pillars are tracked as **tank-level environment stats** (`waterClarity`, `algaeLevel`, `comfortScore`), while **Food & Satiation** (`shrimp.foodLevel`) is tracked **per individual shrimp**, all normalized and clamped to `[0, 100]`:
-
-| Pillar | Stat Key | Sweet Spot | How It Decays / Shifts Over Time | Player Action |
-| :--- | :--- | :--- | :--- | :--- |
-| **Water Clarity** | `waterClarity` | `70 – 100` | Slowly decreases over real time (faster if overcrowded, plus extra clarity drops when uneaten pellets spoil). Low clarity tints the water murky green-amber. | **Water Pitcher**: Performs a gentle water refresh/top-off (`+25` to `+35`, short cooldown to encourage steady care). |
-| **Food & Satiation** | `shrimp.foodLevel` (per shrimp) | `40 – 100` | Each shrimp's hunger decays over real time (`-2.5 / hour` for adults, `-3.5 / hour` for shrimplets). Full shrimp (`>= 85`) ignore pellets; hungry shrimp (`< 85`) nibble pellets bite-by-bite until hitting `100`, leaving remaining bites for others. | **Food Pinch**: Drops **1 sinking pellet** (`3` bites × `+10` food = `+30` total). Dropping when all shrimp are full is allowed with a gentle warning that extra pellets may spoil. |
-| **Algae Balance** | `algaeLevel` | `10 – 35` | Grows steadily over real time (slowed slightly by grazing shrimp & live plants; boosted when uneaten pellets spoil). Above `50`, algae patches visibly coat the glass; at `100`, the glass is heavily clouded. | **Algae Scraper**: Click/drag across glass algae patches to scrape them away, lowering `algaeLevel` toward the sweet spot. |
-| **Comfort & Plants** | `comfortScore` | `60 – 100` | Computed from placed decor/plants, hiding spots, and jar capacity vs. shrimp count. Does not decay over time, but drops if the colony outgrows the jar. | **Decorate / Upgrade Jar**: Place moss, driftwood, stones, and cozy trinkets; upgrade jar tier when colony grows. |
-
-> **Design Note:** Notice that **Algae Balance** has a sweet spot (`10 – 35`), not `0`. A tiny bit of natural biofilm/algae is great for shrimp grazing; letting it overgrow (`> 50`) clouds the glass and makes shrimp sulk.
-
-### Per-Shrimp Feeding & Pellet Spoilage
-
-- **Uniform Starting Food:** Starter, newly bought, and newly hatched shrimp all start at `foodLevel = 65`.
-- **Persisted Pellets:** Dropping food (`FEED`) creates a first-class `TankPellet` in `TankState` (and `tank_pellets` in PostgreSQL) with `bitesRemaining = 3` (`+10` food per bite), up to an active cap of `24` pellets (`SIM_CONFIG.MAX_PELLETS`) in the jar at once so the floor stays tidy.
-- **Fullness & Sharing:** Shrimp ignore pellets at `foodLevel >= 85`. Hungry shrimp (`< 85`) swim to pellets, nibble bite-by-bite (`EAT_PELLET`), and stop mid-pellet upon reaching `100`, leaving any remaining bites for other hungry shrimp. Only the shrimp actively nibbling a pellet (`lastEatenByShrimpId`) may continue past `85` up to `100`, and fresh pellets require a brief sink/graze window (`PELLET_MIN_EAT_AGE_SECONDS`) before bites are accepted.
-- **2-Hour Spoilage Window:** Uneaten pellets stay edible for ~2 hours (`PELLET_SPOIL_SECONDS`). Any pellet still remaining at 2 hours spoils and dissolves into the water, lowering `waterClarity` and raising `algaeLevel` proportional to its remaining bites (replacing the old jar-level overfeeding penalty).
+This document defines the pure, deterministic simulation rules for **Shrimply Awesome (Hardcore Breeder Edition)**. All formulas live in `shared/src/sim/` with zero DOM, React, or Express dependencies so both client and server execute identical logic.
 
 ---
 
-## 2. Strict 24/7 Real-Time Clock (Tamagotchi Model)
+## 1. Compressed 24/7 Real-Time Clock & Offline Safety Cap
 
-The terrarium runs continuously in real time using UTC timestamps:
+Tanks run continuously in real time using UTC timestamps (`lastSimulatedAt`), but biological timelines are **compressed** so real-world multi-week milestones feel rewarding in browser play:
 
-- Every tank stores `lastSimulatedAt` (ISO-8601 UTC timestamp).
-- When the player loads the app (or syncs with the server), `elapsedSeconds = Math.max(0, (now - lastSimulatedAt) / 1000)`.
-- **No artificial 24-hour cap on decay:** If a player leaves for 5 days, 5 full days of real-time evolution are simulated deterministically.
-  - Algae will have grown thick (`algaeLevel -> 100`).
-  - Water will be murky (`waterClarity -> ~10-20`).
-  - Food will be depleted (`shrimp.foodLevel -> 0` for each shrimp).
-  - Shrimp will be **Sulking**—hiding in moss, dull in color, breeding paused.
-- **100% Recoverable, Zero Death:** Shrimp **never** die, disappear, or lose levels/unlocks. A few satisfying minutes of scraping the glass, refreshing the water, and dropping food pellets brings the colony right back to vibrant health.
-- **Deterministic Step Integration:** To avoid floating-point drift between 1-second live ticks and multi-day offline catch-up, offline catch-up integrates in fixed discrete steps (e.g., 1-minute or 5-minute buckets, capped at a reasonable max iteration count with analytical fast-forward for very long absences like >30 days).
-- **Live vs. Offline Pellet Handling:**
-  - During **live 1Hz ticks** and live action syncs (`POST /api/tanks/:tankId/actions`, `POST /api/shop/buy`), `simulateElapsedTime(..., { autoEatPellets: false })` decays each shrimp's `foodLevel` and expires/spoils any pellets that reach 2 hours old, while leaving fresh pellets for the client's visual shrimp AI to swim to and eat via `EAT_PELLET`.
-  - During **offline catch-up (`GET /api/tanks/active`) / time-skip**, `simulateElapsedTime(..., { autoEatPellets: true })` deterministically feeds hungry shrimp (`< 85`, hungriest first, stopping at `100`) from available edible pellets step-by-step before any leftover pellets spoil at 2 hours.
-
-### Baseline Decay Rates (Tunable Constants in `shared/sim/constants.ts`)
-
-| Metric | Suggested Starting Rate | Approximate Time to Neglect |
-| :--- | :--- | :--- |
-| `shrimp.foodLevel` (adult) | `-2.5 / hour` | ~1.5 days from full to hungry |
-| `shrimp.foodLevel` (shrimplet) | `-3.5 / hour` | ~1.1 days from full to hungry (growing shrimplets need a bit more attention) |
-| `waterClarity` | `-1.2 / hour` (plus penalties when uneaten pellets spoil or tank is overcrowded) | ~2.5–3 days from crystal clear to murky |
-| `algaeLevel` | `+1.8 / hour` (reduced by Amano/grazing bonus & plants; boosted when uneaten pellets spoil) | ~2 days to noticeable glass algae; ~3 days to thick |
-| Uneaten pellet spoilage | `2 hours` edible window | Dissolves after 2h, lowering `waterClarity` & raising `algaeLevel` proportional to remaining bites |
-
-*(All rates should be centralized in `SIM_CONFIG` so playtesting tweaks require editing one file.)*
-
----
-
-## 3. Tank Wellness & Shrimp Mood States
-
-Each shrimp computes its own **individual wellness** score (`0 – 100`) from the jar environment and its own hunger:
-
-- Weighted combination of jar `waterClarity` (30%), that shrimp's `foodSatisfaction(shrimp.foodLevel)` (25%; `100` when `>= 40` and ramping linearly down to `0` below `40`, with no upper penalty for being `100%` full), jar `algaeHealth` (25%, peaks in sweet spot `10–35` and falls off above `50`), and jar `comfortScore` (20%).
-- Each shrimp transitions smoothly between three visible mood states based on its **individual wellness** (plus its species `sulkingResilience`), which drives its own molt chance/multiplier and its own breeding & egg-incubation eligibility.
-- **`tankWellness`** is the average wellness across all shrimp in the jar, driving `tankMood` (top-bar status and the cozy restoration bonus).
-
-| Mood | Wellness Range | Visual & Behavioral Signals | Economy & Breeding Impact |
+| Biological Process | Real-World Hobby | Game Time (Compressed 24/7) | Notes |
 | :--- | :--- | :--- | :--- |
-| **Thriving** | `75 – 100` | Full vibrant colors, occasional shimmer particles, active swimming/grazing, eagerly swims to food pellets when hungry. | **1.5x** molt/pearl rate; eligible to become **berried** (breed); unlocks rare whimsical morph triggers. |
-| **Content** | `40 – 74` | Normal colors, calm cruising and grazing. | **1.0x** molt/pearl rate; low breeding chance. |
-| **Sulking** | `0 – 39` | Desaturated/dull tint, retreats into moss/decor hiding spots, slow movement, occasional tiny `"..."` or sleepy bubble emote. | **0x** breeding; molt/pearl drops pause until cared for. **Never dies.** |
+| **Fishless Tank Cycle (Fresh)** | 4 – 6 weeks | **48 – 72 real hours** (~2–3 days) | Cut to **12 – 24 hours** when seeded with a mature sponge filter |
+| **Active Soil Ammonia Leach** | 2 – 4 weeks | **18 – 24 real hours** | New active aquasoil automatically leaches `NH3`, kickstarting the cycle |
+| **Egg Gestation (Berried)** | 25 – 30 days | **12 – 24 real hours** | Faster for *Neocaridina* (~12h), slower for *Caridina* (~18h) & *Sulawesi* (~24h) |
+| **Shrimplet → Adult** | 6 – 10 weeks | **24 – 36 real hours** | Requires mature `biofilm >= 30` to survive |
+| **Active Soil Buffering Life** | 12 – 18 months | **21 – 30 real days** | Depletes faster if hard (`KH > 2`) tap water is poured into it |
+| **Pellet Spoilage** | 2 – 4 hours | **2 real hours** | Spoils into `NH3` (ammonia) and `algaeLevel`; glass feeding dish halves substrate fouling |
+
+### Offline Safety Cap (No Unfair Overnight Wipes)
+- Offline catch-up integrates in fixed discrete steps (e.g., 5-minute buckets).
+- **Offline Mortality Protection:** During unattended offline catch-up (`isOfflineCatchup: true`), shrimp `health` is clamped at a **critical floor of `20`** and lethal mortality rolls (ammonia death, WROD death, heat death) are suspended.
+- When the player logs back in, neglected tanks show clear warning states (stressed shrimp, murky/algal water, expired soil, stale readings) and give a **grace window** during active play to intervene before lethal ticks resume.
 
 ---
 
-## 4. Economy: Molts & Pearls
+## 2. The Nitrogen Cycle & Biofilm
 
-To reward attentive care without feeling grindy:
+Every tank independently tracks nitrogen chemistry and biological colonies:
 
-- **Currency Name:** **Pearls** (working name; could also display as *Shimmer Pearls* or *Molt Pearls*—keep currency label configurable in UI copy).
-- **How Pearls Are Earned:**
-  1. **Natural Molts (Passive + Active Collect):** Content and Thriving shrimp periodically molt, leaving a collectible shimmering molt/pearl on the substrate (up to a visual cap in the tank, e.g., 10 uncollected items so the floor stays tidy). Clicking/sweeping them collects Pearls.
-  2. **Care Milestones / Daily Restoration Bonus:** Restoring a tank from Sulking back to Thriving, or scraping a big patch of algae, awards a small cozy bonus of Pearls so players are never soft-locked out of buying food/decor.
-  3. **Journal Discovery Bonus:** Discovering a new shrimp morph awards a one-time Pearl bonus.
-- **How Pearls Are Spent:**
-  - Buying new shrimp morphs in the Shop.
-  - Buying plants, hardscape, substrates, and whimsical decor.
-  - Upgrading the terrarium jar tier (increases shrimp capacity & decor slots).
-- **Basic Care Tools Are Always Free:** The Water Pitcher, Algae Scraper, and basic Food Pinch **never** cost Pearls—players can always care for their shrimp regardless of balance. (Optional premium treats like *Blanched Spinach* or *Spirulina Lollipop* can be bought in the shop for temporary Thrive boosts.)
+| Variable | Range / Unit | Ideal (Cycled) | Description |
+| :--- | :--- | :--- | :--- |
+| `ammonia` (`NH3`) | `0.0 – 8.0 ppm` | `0.00 ppm` | Produced by shrimp waste, rotting food pellets, active soil leaching, or manual `DOSE_AMMONIA`. Toxic above `0.25 ppm`. |
+| `nitrite` (`NO2`) | `0.0 – 8.0 ppm` | `0.00 ppm` | Produced as `aobColony` converts `NH3 → NO2`. Toxic above `0.25 ppm`. |
+| `nitrate` (`NO3`) | `0.0 – 160 ppm` | `< 15 ppm` | Produced as `nobColony` converts `NO2 → NO3`. Consumed slowly by live plants; removed by partial water changes. Stressful above `30 ppm`. |
+| `aobColony` | `0 – 100` | `80 – 100` | Ammonia-oxidizing bacteria living on filter media & substrate. Grows when `NH3 > 0.1` and a filter is running. |
+| `nobColony` | `0 – 100` | `80 – 100` | Nitrite-oxidizing bacteria. Grows when `NO2 > 0.1` (lags behind AOB, producing the classic nitrite spike). |
+| `biofilm` | `0 – 100` | `40 – 100` | Microscopic grazing layer on sponges, wood, moss, and botanicals. Essential for shrimplet survival (`>= 30`). |
 
----
-
-## 5. Breeding & Shrimplets
-
-- **Eligibility:** Requires at least 2 adult shrimp in the tank, available jar capacity (`shrimpCount < jar.maxCapacity`), and an unberried adult shrimp whose individual mood is not **Sulking** (higher chance when **Thriving**, lower when **Content**; egg incubation also pauses if that shrimp is **Sulking**).
-- **Berried State:** An eligible adult shrimp has a periodic chance to become **berried** (carrying visible tiny eggs under its belly) for a cozy real-time incubation window (e.g., 4–6 hours).
-- **Hatching:** When incubation completes, 1–2 tiny **shrimplets** appear in the tank! Shrimplets are smaller (rendered at shrimplet sprite scale) and grow into adults over ~12–24 real-time hours.
-- **Morph Inheritance & Whimsical Mutations:**
-  - Normally, shrimplets inherit one of the parents' morphs.
-  - If the tank meets a **Whimsical Unlock Condition** (e.g., specific decor + high wellness + matching parent colors; see [SHRIMP_AND_ITEMS.md](SHRIMP_AND_ITEMS.md)), there is a boosted chance for the shrimplet to hatch as a rare **whimsical variant**!
+### Cycling Rules
+- **Tank #1 (Onboarding):** Starts pre-cycled (`aobColony = 90`, `nobColony = 90`, `biofilm = 65`, `NH3 = 0`, `NO2 = 0`, `NO3 = 5`).
+- **Tank #2+ (Uncycled):** Starts sterile (`aobColony = 2`, `nobColony = 2`, `biofilm = 5`).
+- **Cycled Threshold:** A tank is considered **Cycled** when `aobColony >= 80 && nobColony >= 80 && ammonia < 0.05 && nitrite < 0.05`.
+- **Sponge-Filter Seeding (`SEED_SPONGE`):** Squeezing a mature sponge filter from a cycled tank into an uncycled tank transfers bacteria (`+45 aobColony`, `+45 nobColony`, `+20 biofilm`), dramatically accelerating commissioning.
+- **Filter Capacity:** Running a tank without a filter caps bacterial growth at `20` and prevents safe stocking.
 
 ---
 
-## 6. Anti-Abuse & Sync Integrity
+## 3. Water Chemistry, Evaporation & Active Soil
 
-Because the backend is PostgreSQL + Express:
-- The **server is authoritative** for `lastSimulatedAt`, Pearl balance, inventory, purchases, and offline catch-up.
-- Client performs smooth local simulation ticks (`requestAnimationFrame` for visuals, 1Hz for stat interpolation) and sends player actions (`FEED`, `EAT_PELLET`, `REFRESH_WATER`, `SCRAPE_ALGAE`, `COLLECT_PEARL`, `BUY_ITEM`, `PLACE_DECOR`) to the API.
-- Server validates actions against current server-simulated state, applies the mutation, persists to Postgres, and returns the canonical tank snapshot.
+Every tank tracks 6 physical/chemical parameters alongside `algaeLevel` (`0–100`) and `waterClarity` (`0–100`):
+
+- **`ph`** (`4.5 – 9.0`), **`gh`** (`0 – 20 dGH`), **`kh`** (`0 – 15 dKH`), **`tds`** (`0 – 600 ppm`), **`temperature`** (`14 – 34°C`), and **`soilBuffering`** (`0 – 100`, only for active aquasoil).
+
+### Key Chemistry Dynamics
+1. **Evaporation & Top-Offs:** Pure water slowly evaporates (`waterVolumePct` drops ~3–5% per real day), concentrating dissolved minerals and steadily **raising `tds`, `gh`, and `kh`**. Topping off with **Pure RO/Distilled Water** restores volume and returns TDS to baseline; topping off with tap or remineralized water causes TDS creep!
+2. **Partial Water Changes (`10–25%`):** Replaces a fraction of tank water with the player's selected water mix (`TAP_DECHLORINATED`, `RO_PURE`, `RO_GH_KH`, `RO_GH_ONLY`, `RO_SULAWESI`, `BRACKISH_SALT`), blending `NO3`, `pH`, `GH`, `KH`, `TDS`, and `Temp` linearly.
+   - **Osmotic Shock Penalty:** A water change `> 30%`, or one that shifts `TDS` by `> 35 ppm`, `pH` by `> 0.4`, or `Temp` by `> 3°C` in one step spikes shrimp `stress` (`+30 to +60`) and risks failed molts.
+3. **Active Aquasoil Buffering:** While `soilBuffering > 0`, active soil actively absorbs `kh` (pulling it toward `0`) and buffers `ph` toward `5.8 – 6.2`. Every unit of `kh` neutralized drains `soilBuffering`. Once exhausted (`0`), `ph` drifts back toward source water until the player performs a **Substrate Reset**.
+4. **Botanicals (Tannins):** Indian Almond Leaves, Alder Cones, and Cholla Wood gently lower `ph` (`-0.1 to -0.3`), boost `biofilm` growth, and reduce baseline shrimp `stress`, decaying over several real days before needing replacement.
+5. **Tactile Testing & Stale Readings:** Exact chemistry values are **not** shown live for free. Each tank stores `lastTestedReadings` (value + `testedAt` timestamp). Players refresh readings using:
+   - **Master Liquid Test Kit** (consumable reagent drops → updates `NH3`, `NO2`, `NO3`, `pH`).
+   - **GH/KH Drop Test Kit** (consumable → updates `GH`, `KH`).
+   - **Digital TDS Pen** (permanent tool → instant `TDS` reading).
+   - **Tank Thermometer** (installed accessory → continuous live `Temp` reading).
+
+---
+
+## 4. Species Parameter Bands & Mortality Mechanics
+
+### Species Tolerance Bands
+
+| Genus / Species | Ideal pH | Ideal GH | Ideal KH | Ideal TDS | Ideal Temp | Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Neocaridina** | `6.5 – 7.8` | `6 – 12` | `2 – 8` | `150 – 250` | `18 – 26°C` | Hardy; thrives in dechlorinated tap + inert sand/gravel |
+| **Caridina (Bee / Taiwan / Pinto / Tiger)** | `5.4 – 6.5` | `4 – 6` | `0 – 1` | `100 – 160` | `20 – 23°C` | Sensitive; requires RO + `GH+` + active aquasoil; heat-sensitive above `24°C` |
+| **Amano Shrimp** | `6.5 – 7.8` | `6 – 12` | `2 – 8` | `150 – 300` | `18 – 26°C` | Hardy algae grazer (`-12%` algae growth per shrimp); does not breed in freshwater |
+| **Opae Ula** | `7.5 – 8.4` | `8 – 16` | `4 – 10` | `Brackish (1.010 SG)` | `18 – 27°C` | Ultra-resilient brackish volcano shrimp; very slow breeder |
+| **Sulawesi Cardinal** | `7.8 – 8.5` | `6 – 8` | `4 – 6` | `120 – 180` | `27 – 29°C` | Endgame boss; requires RO + `Sulawesi 8.5` + heater; extreme swing sensitivity |
+
+### Stress, Health & Mortality Rules
+Each shrimp tracks `health` (`0–100`), `stress` (`0–100`), `foodLevel` (`0–100`), and `status` (`thriving`, `normal`, `stressed`, `wrod_warning`, `dead`):
+
+1. **Ammonia / Nitrite Poisoning:** `NH3 > 0.25` or `NO2 > 0.25` increases `stress` rapidly and drains `health` proportional to concentration.
+2. **Failed Molts — White Ring of Death (WROD):** Shrimp molt periodically as they grow/breed. If tank `GH` or `KH` is outside the species' tolerance band—or `stress >= 65`—a molt roll can fail, placing the shrimp in `wrod_warning` (visible white carapace band) for a **grace window (~2–4 hours active)** before dying unless minerals stabilize.
+3. **Osmotic Shock:** Transferring a shrimp between tanks without **Drip Acclimation** when `|ΔTDS| > 35` or `|ΔpH| > 0.4` inflicts immediate shock (`+50 stress`, `-35 health`). Drip acclimation smoothly equalizes the shrimp over a short acclimation timer with zero shock.
+4. **Temperature Extremes:** Exceeding species temp bounds (e.g., *Caridina* `> 25°C`, *Sulawesi* `< 24°C`) drains `health` and halts breeding.
+5. **Shrimplet Biofilm & Filter Hazards:** Shrimplets (`lifeStage === 'shrimplet'`) lose `health` if `biofilm < 25`, and face a periodic intake-loss risk if the tank uses an **HOB Filter without an Intake Pre-Filter Sponge**.
+6. **Dropped Eggs:** If a berried female's `stress` exceeds `75`, she may drop her egg clutch (`isBerried = false`) instead of hatching.
+
+---
+
+## 5. Dual-System Genetics, Breeding & Grading
+
+### Breeding Life Cycle
+1. **Sexing:** Every shrimp is `male` or `female`.
+2. **Saddling:** Healthy adult females (`health >= 70`, `stress <= 35`, `foodLevel >= 40`, not berried) develop a visible **saddle** (`isSaddled = true`).
+3. **Molt & Zoomies:** When a saddled female completes a healthy molt in a tank containing at least one compatible adult male, pheromone **zoomies** trigger and she becomes **berried** (`isBerried = true`, `berriedUntil = now + gestationDuration`).
+4. **Hatching:** When `now >= berriedUntil` (and tank has capacity), `2 – 6` **shrimplets** hatch, inheriting genetics from both parents (`motherId`, `fatherId`).
+
+### System A: Neocaridina (Polygenic Color Grade + Wild-Type Reversion)
+- **Color Lines:** `red`, `blue`, `yellow`, `orange`, `green`, `black`, `wild`.
+- **Same-Line Breeding:** Offspring inherits the parents' `colorLine`. `gradeScore` (`0–100`) is computed as:
+  `clamp(0, 100, (mother.gradeScore + father.gradeScore) / 2 + normalRand(mean: 0, sd: 8))`
+  *(Because both parents contribute 50%, culling pale **males** is just as vital as culling pale females!)*
+- **Cross-Line Mixing (Wild-Type Reversion):** Crossing two different *Neocaridina* color lines (e.g., `red` × `blue`) has an **85% chance** to produce `wild` (`gradeScore: 5–20`) and a **15% chance** to produce a low-grade (`15–35`) version of one parent's line.
+- **Neocaridina Grade Labels:**
+  - `0 – 19`: **Wild-Type** (`WT`)
+  - `20 – 39`: **Low Cherry / Low-Grade** (`C`)
+  - `40 – 59`: **Sakura / Mid-Grade** (`B`)
+  - `60 – 74`: **High-Grade Sakura** (`A`)
+  - `75 – 89`: **Fire / High-Grade** (`S`)
+  - `90 – 100`: **Painted / Super-Grade** (`SS`)
+
+### System B: Caridina (Mendelian Recessive + Pattern Lines)
+Each *Caridina* shrimp stores explicit Mendelian genotypes + a polygenic `gradeScore` (`0–100`):
+- `beeAlleles: [BeeAllele, BeeAllele]` — `'C'` (Crystal, dominant) vs. `'TB'` (Taiwan Bee, recessive).
+  - `C/C` = **Pure Red/Black Line (PRL/PBL)**
+  - `C/TB` = **Mischling** (visually looks like a Crystal Red/Black, but carries the hidden `TB` gene!)
+  - `TB/TB` = **Taiwan Bee** (expresses *Blue Bolt*, *Black King Kong*, *Red Panda*, or *Wine Red*)
+- `tigerAlleles: [TigerAllele, TigerAllele]` — `'N'` (Normal) vs. `'T'` (Tiger). Crossing Tiger × Bee/TB produces **Tibee** / **Taitibee**; backcrossing to `TB` unlocks **Pinto** patterns (`zebra_pinto`, `spotted_head`, `galaxy_fishbone`).
+- `eyeAlleles: [EyeAllele, EyeAllele]` — `'N'` (Dark Eye) vs. `'OE'` (Recessive **Orange Eye** — huge multiplier on Tigers and Pintos!).
+- **Caridina Grade Labels:** `0–29 (C)`, `30–49 (B)`, `50–64 (A)`, `65–79 (S)`, `80–91 (SS)`, `92–100 (SSS / Show-Grade)`.
+
+### Whimsical Easter-Egg Mutations
+When a tank is thriving (`stress < 15`, `biofilm >= 60`) and contains a matching rare trinket (e.g., *Ceramic Teacup*, *Moon Pebble*, *Marimo Trio*), there is a **2% mutation chance** per hatched clutch for one shrimplet to appear as a rare whimsical collectible (*Matcha*, *Starlight*, *Boba*). Whimsical morphs are cherished collectibles with bonus prestige value in the Shrimp Journal.
+
+---
+
+## 6. Breeder Economy (`$`), Sales Channels & Anti-Soft-Lock
+
+Currency is **Cash (`$`)** (stored as integer cents or whole dollars; display `$12.50` or `$12`).
+
+### Pricing Formula
+`unitPrice = speciesBasePrice × gradeMultiplier × linePurityMultiplier × orangeEyeBonus`
+
+### Three Sales Channels
+1. **Local Fish Store (LFS) Trade-In:**
+   - Instant liquidity for any shrimp, especially **culls** and wild-type **Skittles**.
+   - Pays `~40%` of base market value (`$1 – $2` for culls); requires no shipping supplies.
+2. **Hobbyist Marketplace (Graded Packs):**
+   - Sell packs of **5 or 10** matching-line shrimp (or labeled F1 Mischlings) at `~100%` market value.
+   - Requires **Shipping Supplies** (`1× Breather Bag Pack + Insulated Box`) and **Parameter Transparency** (the tank must have been tested within the last 24h so buyers see verified `pH / GH / KH / TDS`).
+3. **Specialty Breeder Orders & Auctions:**
+   - Rotating high-value commissions (e.g., *"6× Painted Fire Red, Grade 90+"* or *"3× Orange Eye Galaxy Pinto, SSS"*).
+   - Pays **`135% – 175%`** of market value plus Breeder Reputation.
+
+### Anti-Soft-Lock Safety Net
+- Basic dechlorinated tap water changes and sponge-filter rinsing always cost **`$0`**.
+- If a player ever reaches `cash < $15` with `0` living shrimp across all tanks, the **Local Fish Store Starter Rescue** button becomes available (once per 24h), granting 2 free low-grade Red Cherry shrimp and 5 free test drops so recovery is always possible.
+
+---
+
+## 7. Milestone 2 Hazards (Planned Extension)
+
+Designed cleanly into the same `TankState` architecture for Milestone 2:
+- **Planaria (`planariaLevel: 0..100`):** Triggered by chronic overfeeding (spoiling pellets outside a feeding dish) or unquarantined plants; hunts shrimplets and molting adults until removed with **Glass Planaria Traps** or **No-Planaria** (warning: lethal to ornamental snails).
+- **Scutariella japonica:** White snout-parasite on shrimp; treated via targeted **Salt Dip** in the grading cup.
+- **Seasonal Room Temp Swings:** Ambient room temperature gently drifts warmer in summer (threatening *Caridina* without a cooling fan/chiller) and cooler in winter (requiring a heater).
+- **Bacter AE Overdose:** Dosing excessive biofilm powder spikes dissolved oxygen demand, risking oxygen crash if aeration is weak.

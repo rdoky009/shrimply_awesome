@@ -1,64 +1,70 @@
-# Visual, Pixel-Art & UX Design — Shrimply Awesome
+# Visual, Pixel-Art & UX Design — Shrimply Awesome (Hardcore Breeder Edition)
 
-## 1. Visual Direction: Placeholder-First Pixel Art
+## 1. Visual Direction: Crisp Pixel-Art Shrimp Room
 
-**Shrimply Awesome** is a cozy pixel-art game. During initial development, all sprites are rendered as **clean, expressive geometric placeholder shapes** (e.g., red squares for Red Cherry shrimp, green blocks for moss balls) so gameplay, caretaking feel, and architecture come first. Custom pixel-art sprites will be dropped in later by the creator.
+**Shrimply Awesome** retains its warm, readable **placeholder-first pixel-art** identity while upgrading the workspace from a single cozy jar to a tactile **hobbyist shrimp rack**. Custom pixel-art sprites will drop in seamlessly via `assetManifest.ts`.
 
 ### Virtual Pixel Resolution & Scaling
-- **Virtual Canvas Resolution:** `320 × 200` (16:10 cozy desktop diorama) or `320 × 240` (4:3 classic Tamagotchi/retro feel). Let's standardize on **`320 × 200`** virtual pixels for the scene canvas (jar centered on a cozy desk shelf with room for tools/HUD around it).
+- **Virtual Canvas Resolution:** `320 × 200` virtual pixels per active tank view.
 - **Crisp Integer Scaling:**
-  - Always set `ctx.imageSmoothingEnabled = false` on the Canvas 2D context.
-  - Apply CSS `image-rendering: pixelated; image-rendering: crisp-edges;` on the `<canvas>` element.
-  - Scale the canvas display size by integer multiples (`2x`, `3x`, `4x`) whenever viewport space allows so every virtual pixel is razor-sharp.
-  - Snap all entity draw positions to integer virtual pixels (`Math.round(x)`, `Math.round(y)`).
+  - Always set `ctx.imageSmoothingEnabled = false`.
+  - Apply CSS `image-rendering: pixelated; image-rendering: crisp-edges;`.
+  - Scale display size by clean integer multiples (`2x`, `3x`, `4x`) and snap all entity coordinates with `Math.round(x)`, `Math.round(y)`.
 
 ---
 
-## 2. Placeholder Shape Conventions
+## 2. Placeholder Shape & Visual Cue Conventions
 
-Placeholders should be immediately readable and charming on their own, while matching the exact bounding boxes of future pixel sprites:
+Every hardcore biological state is readable directly on the pixel canvas without cluttering the screen with spreadsheets:
 
-| Entity Type | Virtual Bounding Box | Placeholder Visual | Mood / State Cue |
+| Entity / State | Virtual Size | Placeholder Visual | Live Gameplay Cues |
 | :--- | :--- | :--- | :--- |
-| **Adult Shrimp** | `10 × 6` px (or `12 × 8` px) | Solid colored rectangle/square using the species' `placeholder.color` + 1px dark eye dot on the facing side. | **Thriving:** Full color + occasional 1px white sparkle.<br>**Sulking:** 50% desaturated tint + hides near decor + tiny `...` pixel bubble.<br>**Hungry (`< 40%`):** Subtle hungry pixel cue on canvas.<br>**Food Tool Active:** Tiny pixel fullness bar above every shrimp.<br>**Hover (Inspect):** Pixel name tag appends food `%`.<br>**Berried:** 2–3 tiny yellow/gold 1px dots underneath. |
-| **Shrimplet** | `5 × 4` px | Mini colored square in species color. | Moves with cute quick hops. |
-| **Shrimp Hats** | `6×4` to `8×6` px | Miniature pixel silhouettes (leaf cap, beanie, sun hat, beret, top hat, wizard hat, crown) seated above the shrimp's head. | Desaturates slightly when the wearing shrimp is sulking; flips with shrimp facing. |
-| **Food Pellet** | `3 × 3` px | Warm brown pixel dot (`#8D5B4C`) dropped 1 per click (`3` bites × `+10` food); sinks gently to the substrate and shrinks as hungry shrimp graze it, puffing tiny pixel nibble crumbs on each bite. | Hungry shrimp (`< 85%`) steer toward pellets and stop mid-pellet upon hitting `100%`; full shrimp ignore pellets. Aging pellets subtly tint murky as they approach their 2-hour spoilage window. |
-| **Molt / Pearl** | `5 × 5` px | Pale iridescent square/diamond (`#F8F9FA` with `#A8DADC` glint) resting on substrate. | Subtle 2-frame pulse so players spot and click it. |
-| **Plants & Decor** | `10×10` to `24×20` px | Distinct colored silhouettes (circle for Marimo moss ball, layered rects for driftwood/torii) using catalog colors. | Subtle 1px sway for plants. |
-| **Glass Algae** | Grid of `8 × 8` px cells over jar glass | Semi-transparent pixel-dithered green squares (`rgba(76, 149, 108, alpha)`) that grow outward as `algaeLevel` rises. | Disappear cell-by-cell under the Algae Scraper cursor! |
-| **Water Clarity** | Full jar interior overlay | Subtle tint shifting from crystal pale cyan (`clarity 100`) to murky olive-amber (`clarity < 40`). | Smoothly clears with bubbles when Water Pitcher is used. |
+| **Adult Shrimp** | `12 × 8` px | Species base color + accent stripe (Caridina) + 1px eye dot (`#FF9F1C` for Orange Eye!). | **Grade opacity:** Low grades look slightly translucent; `SS/SSS` glow with rich solid pigment.<br>**Saddled (Female):** Tiny yellow/gold 2×1px dot behind the head.<br>**Berried:** 3 tiny egg dots under the tail.<br>**Zoomies:** Rapid darting swim animation after a female molts.<br>**Stressed:** Desaturated tint + hides near moss/filter.<br>**WROD Warning:** Distinct **1px bright white vertical ring** behind the carapace!<br>**Acclimating:** Shown inside a corner drip-cup overlay with falling water drops. |
+| **Shrimplet** | `5 × 4` px | Mini colored pixel square. | Stays near moss, sponge filter, and botanicals grazing biofilm. |
+| **Dead Shrimp** | `12 × 8` px | Pale pinkish-gray flipped silhouette on substrate until netted/removed. | Gently warns player to remove before it adds `NH3`! |
+| **Sponge Filter / HOB / UGF** | `16 × 24` px | Distinct pixel silhouettes mounted in back corners with rising 1px air bubbles. | Unseeded/new sponge looks clean gray; mature biofilm-rich sponge tints warm olive-brown. |
+| **Heater / Cooling Fan** | `6 × 22` / `14 × 8` px | Glass tube with tiny red heating LED / top-rim spinning pixel fan blades. | LED glows amber when actively heating. |
+| **Substrate Bed** | Full tank floor | Inert gravel (speckled warm sand), Lava/Aragonite (pale volcanic), or Active Aquasoil (dark rounded pellets). | Exhausted active soil subtly shifts from rich dark brown-black to faded dusty gray. |
+| **Glass Feeding Dish** | `16 × 5` px | Translucent pale cyan rimmed dish on the substrate. | Pellets dropped over it land neatly inside, keeping substrate clean. |
+| **Botanicals** | `12 × 6` px | Amber leaf (Catappa), tiny dark cones (Alder), perforated tube (Cholla). | Gently tints water a warm blackwater tea hue as tannins release. |
+| **Shrimp Hats (Optional)** | `6×4` to `8×6` px | Miniature pixel hats seated above the shrimp's head. | Purely cosmetic charm; flips with shrimp facing. |
+| **Glass Algae & Clarity** | `8 × 8` px grid + water tint | Dithered green cells scraped away cell-by-cell; murky green/milky bloom tint during bacterial or ammonia spikes. | Immediate visual signal to test water or scrape glass. |
 
 ---
 
-## 3. Cozy UI & Tactile Interaction
+## 3. UI Layout & Tactile Hobbyist Tools
 
-The UI should feel like a warm, uncluttered desk nook—never a spreadsheet or dashboard:
+The UI feels like a clean, atmospheric **breeder's workbench**—never an overwhelming wall of raw numbers:
 
-### Layout
-- **Centerpiece:** The pixel-art terrarium canvas takes 70–80% of the viewport.
-- **Top Bar (Minimal):** Tank name, Jar Tier badge, Mood badge, Pearl counter, quick buttons for **Shop**, **Shrimp Journal**, **Sound** toggle, account/cloud sync controls, and a **`+12h Preview`** button (shown in local preview mode only) to preview real-time catch-up locally.
-- **Bottom Tool Dock (Tactile Caretaking):**
-  1. **Inspect / Hand (Default):** Click shrimp to see nickname, species, mood, **individual food bar & fullness status**, and equip or swap **Shrimp Hats** from your wardrobe (hovering appends food `%` to the pixel name tag); click Pearls/Molts to collect; gently tap glass to make thriving shrimp hop.
-  2. **Algae Scraper:** Cursor becomes a tiny pixel squeegee; click-and-drag across the jar glass to scrub algae cells off in real time.
-  3. **Water Pitcher:** Click the jar to pour a refreshing stream of pixel water bubbles, boosting `waterClarity`.
-  4. **Food Pinch:** Click inside the jar to drop **1 sinking pellet** (`+30` food over 3 bites, up to `24` active pellets in the jar at once). While holding the Food tool, tiny pixel fullness bars appear above every shrimp so you can see who is hungry. Dropping food when all shrimp are already full (`>= 85%`) is allowed with a gentle warning that uneaten pellets may spoil.
-  5. **Decorate Mode:** Drag-and-drop owned plants/decor inside the jar, flip horizontally, or stow back into inventory.
-- **Subtle Tank Health Indicators:** Three small, cozy pixel-bar meters for jar environment (**Clarity**, **Algae Sweet-Spot**, **Comfort**) tucked neatly beside or below the jar—using warm greens/golds/muted ambers rather than harsh red danger alerts. Food/hunger is tracked and displayed per individual shrimp rather than as a jar meter.
+### Top Bar & Shrimp Rack Switcher
+- **Shrimp Rack Strip:** Horizontal shelf tabs (`Tank #1`, `Tank #2`, ... `+ Add Tank`) showing each tank's name, vessel icon, cycling badge (`Cycling...` / `Cycled`), and a subtle amber/red warning dot if a tank has stale tests or stressed shrimp.
+- **Breeder Header:** Cash (`$`) balance, Breeder Reputation badge, RO/DI status indicator, and quick buttons for **Shop**, **Market (Sell)**, **Journal**, **Sound**, and **Account**.
+
+### Side Parameter Clipboard (Stale-Until-Tested)
+- Displays the tank's **Water Log** clipboard: `NH3`, `NO2`, `NO3`, `pH`, `GH`, `KH`, `TDS`, `Temp`, and `Soil Buffer %`.
+- Readings show their **last tested value + timestamp** (e.g., `pH 6.1 · 4h ago`). Values older than 24h fade to italicized stale text until re-tested; installed **Thermometer** updates `Temp` live.
+
+### Bottom Tactile Tool Dock
+1. **Net & Grading Cup (Inspect / Cull / Move):** Click any shrimp to scoop it into a pixel **Grading Cup** modal showing:
+   - Species, Sex (`♂`/`♀`), Color Line, Grade Tier (`Fire Red — 82/100` or `SSS PRL`), visible genetics (e.g., `Carries hidden TB gene?` shown for bred Mischlings), Parents/Lineage, Health/Stress/Food bars, and optional **Shrimp Hat** equip.
+   - Quick actions: **Move to Another Tank** (triggers **Drip Acclimation** if parameters differ), **Send to Cull Tank**, **Remove Dead**, or **Queue for Sale**.
+2. **Water Testing Kit:** Opens a tactile **Color-Matching Vial Tray**—click `Test NH3/NO2/NO3/pH` (consumes 1 Master Kit reagent), `Test GH/KH` (consumes 1 GH/KH reagent), or `Dip TDS Pen` (free if owned) with animated vial color fills.
+3. **Water Prep & Maintenance:** Perform **Top-Off** (Pure RO vs. Tap), **Water Change** (`10%`, `20%`, `30%+` with source mix selector & live ΔTDS/ΔpH shock warning!), **Dose Ammonia / Quick-Start** (for uncycled tanks), or **Seed Sponge** from another mature tank.
+4. **Feed:** Select owned food (`Basic Pellet`, `Snowflake`, `Mineral Ball`, `Bacter AE`) and click to drop—aim for the **Glass Feeding Dish** to avoid fouling the soil.
+5. **Algae Scraper:** Click-and-drag across the tank glass to scrub algae patches cell-by-cell.
+6. **Aquascape & Hardware:** Install/swap filters, heaters, coolers, lights, botanicals, plants, hardscape, and whimsical trinkets.
 
 ---
 
 ## 4. Color Palette & Typography
 
-- **UI Chrome Palette:** Warm cream/parchment (`#F6F1E7`), soft sage (`#84A98C`), deep forest ink (`#2F3E46`), terracotta accent (`#E07A5F`), and pearl gold (`#F2CC8F`).
-- **Typography:** Pair a crisp pixel/retro heading font (e.g., *Silkscreen*, *Press Start 2P*, or *VT323*) with a highly legible rounded body font for shop descriptions and journal lore so long text stays easy to read.
+- **UI Chrome Palette:** Warm parchment (`#F6F1E7`), muted sage (`#84A98C`), deep slate ink (`#2F3E46`), terracotta warning (`#E07A5F`), danger crimson (`#C1121F` reserved strictly for lethal ammonia/WROD alerts), and cash/grade gold (`#E9C46A`).
+- **Typography:** Crisp pixel heading font (*Silkscreen* / *Press Start 2P*) paired with a clean sans-serif body font for water logs, genetics badges, and marketplace tables.
 
 ---
 
-## 5. Author Asset Drop-In Guide (For Future Art)
+## 5. Author Asset Drop-In Guide
 
-When you are ready to replace placeholder shapes with your own pixel art:
-1. Export sprites as transparent `.png` files at **1× native virtual pixel size** (e.g., `12×8` px for an adult shrimp, or `48×8` px for a 4-frame horizontal walk/swim strip).
-2. Place files in `client/public/assets/` matching the logical folder structure (`shrimp/`, `decor/`, `jars/`, `ui/`).
-3. Point the item's `src` and `frames` count in `client/src/assets/assetManifest.ts`.
-4. Reload—the renderer automatically switches from placeholder shape to your pixel art with nearest-neighbor scaling.
+1. Export sprites as transparent `.png` files at **1× native virtual pixel size** (e.g., `12×8` px for an adult shrimp, `48×8` px for a 4-frame swim strip).
+2. Place files under `client/public/assets/` (`shrimp/`, `hardware/`, `substrates/`, `botanicals/`, `decor/`, `hats/`, `ui/`).
+3. Set `src` and `frames` in `client/src/assets/assetManifest.ts` and reload.
