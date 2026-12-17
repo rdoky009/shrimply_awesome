@@ -61,7 +61,7 @@ shrimply_awesome/
    - `requestAnimationFrame` renders crisp `320 × 200` pixel-art movement (grazing, breeding zoomies, sinking pellets, sponge bubbles, algae cells).
    - Lightweight 1Hz local tick advances active timers (acclimation timers, pellet age, subtle visual cues) using `shared/sim`.
 3. **On Player Action (`POST /api/tanks/:tankId/actions`):**
-   - Client sends typed actions (`TEST_WATER`, `CHECK_TDS`, `WATER_CHANGE`, `TOP_OFF`, `DOSE_AMMONIA`, `DOSE_BACTERIA`, `SEED_SPONGE`, `FEED`, `EAT_PELLET`, `SCRAPE_ALGAE`, `INSTALL_EQUIPMENT`, `ADD_BOTANICAL`, `RESET_SUBSTRATE`, `TRANSFER_SHRIMP`, `PLACE_DECOR`, `MOVE_DECOR`, `FLIP_DECOR`, `REMOVE_DECOR`, `EQUIP_HAT`).
+   - Client sends typed actions (`TEST_WATER`, `CHECK_TDS`, `CHECK_SALINITY`, `PREP_SULAWESI_85`, `WATER_CHANGE`, `TOP_OFF`, `DOSE_AMMONIA`, `DOSE_BACTERIA`, `SEED_SPONGE`, `FEED`, `EAT_PELLET`, `SCRAPE_ALGAE`, `INSTALL_EQUIPMENT`, `SET_TEMP`, `ADD_BOTANICAL`, `RESET_SUBSTRATE`, `HOT_SWAP_UGF`, `TRANSFER_SHRIMP`, `PLACE_DECOR`, `MOVE_DECOR`, `FLIP_DECOR`, `REMOVE_DECOR`, `EQUIP_HAT`).
    - Server catches up to `now` (with `isOfflineCatchup: false` for short live intervals), validates costs/inventory, applies the mutation atomically in Postgres, and returns the updated snapshot.
 
 ---
@@ -79,9 +79,12 @@ CREATE TABLE users (
   password_hash   TEXT NOT NULL,
   cash_cents      INTEGER NOT NULL DEFAULT 3500 CHECK (cash_cents >= 0), -- $35.00 starter budget
   reputation      INTEGER NOT NULL DEFAULT 0 CHECK (reputation >= 0),
-  has_rodi_unit   BOOLEAN NOT NULL DEFAULT FALSE,
-  has_tds_pen     BOOLEAN NOT NULL DEFAULT FALSE,
-  has_drip_kit    BOOLEAN NOT NULL DEFAULT FALSE,
+  has_rodi_unit             BOOLEAN NOT NULL DEFAULT FALSE,
+  has_tds_pen               BOOLEAN NOT NULL DEFAULT FALSE,
+  has_drip_kit              BOOLEAN NOT NULL DEFAULT FALSE,
+  has_refractometer         BOOLEAN NOT NULL DEFAULT FALSE,
+  sulawesi_85_prep_ready_at TIMESTAMPTZ,
+  sulawesi_85_batches_ready INTEGER NOT NULL DEFAULT 0 CHECK (sulawesi_85_batches_ready >= 0),
   max_rack_slots  INTEGER NOT NULL DEFAULT 2 CHECK (max_rack_slots BETWEEN 1 AND 8),
   last_rescue_at  TIMESTAMPTZ,
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -103,15 +106,17 @@ CREATE TABLE tanks (
   nitrite           REAL NOT NULL DEFAULT 0.0,     -- ppm
   nitrate           REAL NOT NULL DEFAULT 5.0,     -- ppm
   ph                REAL NOT NULL DEFAULT 7.2,
-  gh                REAL NOT NULL DEFAULT 7.0,
-  kh                REAL NOT NULL DEFAULT 4.0,
-  tds               REAL NOT NULL DEFAULT 190.0,
-  temperature       REAL NOT NULL DEFAULT 22.0,    -- Celsius
-  water_volume_pct  REAL NOT NULL DEFAULT 100.0,   -- drops with evaporation
+  gh                     REAL NOT NULL DEFAULT 7.0,
+  kh                     REAL NOT NULL DEFAULT 4.0,
+  non_hardness_tds       REAL NOT NULL DEFAULT 20.0,    -- non-GH/KH dissolved salts (incl. brackish marine salts)
+  tds                    REAL NOT NULL DEFAULT 185.0,   -- derived stoichiometrically from GH, KH, non_hardness_tds & NO3
+  temperature            REAL NOT NULL DEFAULT 22.0,    -- Celsius
+  water_volume_pct       REAL NOT NULL DEFAULT 100.0,   -- drops with evaporation
 
   -- Biology & Visuals
-  aob_colony        REAL NOT NULL DEFAULT 90.0,    -- [0..100]
-  nob_colony        REAL NOT NULL DEFAULT 90.0,    -- [0..100]
+  aob_colony             REAL NOT NULL DEFAULT 90.0,    -- [0..100] AOA / comammox / AOB guild
+  nob_colony             REAL NOT NULL DEFAULT 90.0,    -- [0..100] NOB / comammox guild
+  biofilter_ph_affinity  REAL NOT NULL DEFAULT 7.2,     -- pH regime the nitrifier guild adapted to
   biofilm           REAL NOT NULL DEFAULT 65.0,    -- [0..100]
   algae_level       REAL NOT NULL DEFAULT 15.0,    -- [0..100]
   water_clarity     REAL NOT NULL DEFAULT 95.0,    -- [0..100]

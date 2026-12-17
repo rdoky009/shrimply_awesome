@@ -1,4 +1,4 @@
-import type { HatItemDef } from '../types.js';
+import type { HatItemDef } from '../types/index.js';
 
 export const HAT_CATALOG: readonly HatItemDef[] = [
   {
@@ -10,7 +10,7 @@ export const HAT_CATALOG: readonly HatItemDef[] = [
     accentColor: '#2D6A4F',
     width: 6,
     height: 4,
-    shopPrice: 10,
+    priceCents: 800,
     description: 'A fresh little moss-leaf cap for nature-loving shrimp.',
   },
   {
@@ -22,7 +22,7 @@ export const HAT_CATALOG: readonly HatItemDef[] = [
     accentColor: '#F6F1E7',
     width: 6,
     height: 4,
-    shopPrice: 12,
+    priceCents: 1000,
     description: 'A warm terracotta knit cap topped with a tiny pom-pom.',
   },
   {
@@ -34,8 +34,8 @@ export const HAT_CATALOG: readonly HatItemDef[] = [
     accentColor: '#52796F',
     width: 8,
     height: 4,
-    shopPrice: 15,
-    description: 'A woven straw sun hat with a sage ribbon for sunlit desk days.',
+    priceCents: 1200,
+    description: 'A woven straw sun hat with a sage ribbon.',
   },
   {
     hatId: 'hat_berry_beret',
@@ -46,7 +46,7 @@ export const HAT_CATALOG: readonly HatItemDef[] = [
     accentColor: '#370617',
     width: 7,
     height: 4,
-    shopPrice: 18,
+    priceCents: 1400,
     description: 'A jaunty crimson beret for cultured crustaceans.',
   },
   {
@@ -58,7 +58,7 @@ export const HAT_CATALOG: readonly HatItemDef[] = [
     accentColor: '#F2CC8F',
     width: 7,
     height: 5,
-    shopPrice: 25,
+    priceCents: 1800,
     description: 'A distinguished miniature silk top hat with a golden band.',
   },
   {
@@ -70,20 +70,20 @@ export const HAT_CATALOG: readonly HatItemDef[] = [
     accentColor: '#F2CC8F',
     width: 8,
     height: 6,
-    shopPrice: 35,
+    priceCents: 2400,
     description: 'A pointy twilight-indigo hat stitched with a tiny golden star.',
   },
   {
     hatId: 'hat_mini_crown',
-    displayName: 'Tiny Pearl Crown',
+    displayName: 'Tiny Breeder Crown',
     style: 'crown',
     assetKey: 'hat_mini_crown',
     placeholderColor: '#F4A261',
     accentColor: '#F8F9FA',
     width: 6,
     height: 4,
-    shopPrice: 50,
-    description: 'Fit for the undisputed royalty of the terrarium.',
+    priceCents: 3500,
+    description: 'Fit for your highest-grade SSS champion shrimp.',
   },
 ] as const;
 

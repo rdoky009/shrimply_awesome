@@ -1,82 +1,177 @@
+import crypto from 'node:crypto';
 import {
-  DECOR_CATALOG,
-  HAT_CATALOG,
-  JAR_CATALOG,
-  SHRIMP_CATALOG,
-  applyShopPurchase,
-  type ShopPurchaseKind,
-  type SimulationEvent,
-  type TankState,
+  createBroodstockShrimp,
+  createRng,
+  getConsumableDef,
+  getDecorItem,
+  getEquipmentDef,
+  getHatItem,
+  getSpeciesDef,
+  getSubstrateDef,
+  getVesselDef,
+  hashStringToSeed,
+  isRoomUpgradeOwned,
+  toTankSnapshot,
+  type BuyItemRequest,
+  type ShopItemType,
+  type TankSnapshot,
+  type UserProfile,
 } from '@shrimply/shared';
-import { getPool } from '../db/pool.js';
-import { withCaughtUpTankTransaction } from './tankService.js';
+import { withTransaction } from '../db/pool.js';
+import { ServiceError, loadAndSimulateTank, persistTankState } from './tankPersistence.js';
+import {
+  addInventory,
+  getUserProfile,
+  recordJournalDiscoveries,
+  spendCash,
+} from './userService.js';
 
-export async function getShopOverview(userId: string) {
-  const [userRes, tankRes, invRes, journalRes] = await Promise.all([
-    getPool().query<{ pearls: number }>(`SELECT pearls FROM users WHERE id = $1`, [userId]),
-    getPool().query<{ id: string; jar_tier_id: string }>(
-      `SELECT id, jar_tier_id FROM tanks WHERE user_id = $1 ORDER BY created_at ASC LIMIT 1`,
-      [userId],
-    ),
-    getPool().query<{ item_id: string; quantity: number }>(
-      `SELECT item_id, quantity FROM user_inventory WHERE user_id = $1`,
-      [userId],
-    ),
-    getPool().query<{ species_id: string }>(
-      `SELECT species_id FROM journal_entries WHERE user_id = $1`,
-      [userId],
-    ),
-  ]);
+export type { BuyItemRequest, ShopItemType };
 
-  const inventory: Record<string, number> = {};
-  for (const row of invRes.rows) {
-    inventory[row.item_id] = row.quantity;
-  }
+const ROOM_UPGRADE_SQL_COLUMN: Readonly<Record<string, string>> = {
+  rodi_unit: 'has_rodi_unit',
+  tool_tds_pen: 'has_tds_pen',
+  tool_drip_kit: 'has_drip_kit',
+  tool_refractometer: 'has_refractometer',
+};
 
-  return {
-    pearls: userRes.rows[0]?.pearls ?? 0,
-    currentJarId: tankRes.rows[0]?.jar_tier_id ?? 'mason_jar',
-    discoveredSpecies: journalRes.rows.map((r) => r.species_id),
-    inventory,
-    shrimpCatalog: SHRIMP_CATALOG,
-    decorCatalog: DECOR_CATALOG,
-    hatCatalog: HAT_CATALOG,
-    jarCatalog: JAR_CATALOG,
-  };
+export interface BuyItemResponse {
+  user: UserProfile;
+  tank?: TankSnapshot;
+  message: string;
 }
 
-export type PurchaseServiceResult =
-  | { ok: true; status: 200; tank: TankState; events: SimulationEvent[] }
-  | { ok: false; status: 400 | 404; error: string };
-
-export async function purchaseShopItem(
+export async function buyShopItem(
   userId: string,
-  kind: ShopPurchaseKind,
-  itemId: string,
-): Promise<PurchaseServiceResult> {
-  const result = await withCaughtUpTankTransaction<PurchaseServiceResult>(
-    userId,
-    { autoEatPellets: false },
-    ({ caughtUp, nowIso }) => {
-      const purchaseRes = applyShopPurchase(caughtUp.state, { kind, itemId }, nowIso);
-      if (!purchaseRes.ok) {
+  req: BuyItemRequest,
+): Promise<BuyItemResponse> {
+  const nowIso = new Date().toISOString();
+
+  return withTransaction(async (client) => {
+    const user = await getUserProfile(client, userId);
+
+    switch (req.itemType) {
+      case 'species': {
+        const sp = getSpeciesDef(req.itemId);
+        if (!sp || sp.shopPriceCents === null) {
+          throw new ServiceError(400, 'This species is bred-only and cannot be bought directly.');
+        }
+        if (sp.requiresRodiUnlock && !user.hasRodiUnit && user.reputation < 100) {
+          throw new ServiceError(
+            400,
+            `${sp.displayName} broodstock requires an Under-Sink RO/DI Unit or 100+ Breeder Reputation.`,
+          );
+        }
+        if (!req.tankId) {
+          throw new ServiceError(400, 'Select a target tank to add broodstock.');
+        }
+        const { tank } = await loadAndSimulateTank(client, req.tankId, userId, nowIso, {
+          isActive: true,
+        });
+        const vessel = getVesselDef(tank.vesselId);
+        const living = tank.shrimp.filter((s) => s.status !== 'dead').length;
+        if (living >= (vessel?.maxShrimp ?? 15)) {
+          throw new ServiceError(400, `${tank.name} is at full shrimp capacity.`);
+        }
+        const paid = await spendCash(client, userId, sp.shopPriceCents);
+        if (!paid) {
+          throw new ServiceError(
+            400,
+            `Not enough cash ($${(sp.shopPriceCents / 100).toFixed(2)} needed).`,
+          );
+        }
+
+        const rng = createRng(hashStringToSeed(`${userId}:${nowIso}:${tank.shrimp.length}`));
+        const sex = req.sex ?? (rng.next() < 0.5 ? 'female' : 'male');
+        const gradeScore = Math.round(rng.range(35, 58));
+        const newShrimp = createBroodstockShrimp({
+          id: crypto.randomUUID(),
+          speciesId: sp.speciesId,
+          sex,
+          gradeScore,
+          nowIso,
+        });
+        tank.shrimp.push(newShrimp);
+        await persistTankState(client, tank);
+        await recordJournalDiscoveries(client, userId, [newShrimp]);
+        const updated = await getUserProfile(client, userId);
         return {
-          commit: false,
-          result: { ok: false, status: 400, error: purchaseRes.error },
+          user: updated,
+          tank: toTankSnapshot(tank),
+          message: `Added ${sex === 'female' ? '♀' : '♂'} ${sp.displayName} (Grade ${gradeScore}) to ${tank.name}.`,
         };
       }
-      return {
-        commit: true,
-        nextState: purchaseRes.state,
-        result: {
-          ok: true,
-          status: 200,
-          tank: purchaseRes.state,
-          events: [...caughtUp.events, ...purchaseRes.events],
-        },
-      };
-    },
-  );
 
-  return result ?? { ok: false, status: 404, error: 'No active tank found' };
+      case 'equipment': {
+        const eq = getEquipmentDef(req.itemId);
+        if (!eq) throw new ServiceError(400, 'Invalid equipment item');
+        const paid = await spendCash(client, userId, eq.priceCents);
+        if (!paid) throw new ServiceError(400, 'Not enough cash.');
+        await addInventory(client, userId, eq.itemId, 1);
+        const updated = await getUserProfile(client, userId);
+        return { user: updated, message: `Purchased ${eq.displayName}. Install it in any tank!` };
+      }
+
+      case 'substrate': {
+        const sub = getSubstrateDef(req.itemId);
+        if (!sub) throw new ServiceError(400, 'Invalid substrate');
+        const paid = await spendCash(client, userId, sub.priceCents);
+        if (!paid) throw new ServiceError(400, 'Not enough cash.');
+        await addInventory(client, userId, sub.substrateId, 1);
+        const updated = await getUserProfile(client, userId);
+        return { user: updated, message: `Purchased bag of ${sub.displayName}.` };
+      }
+
+      case 'consumable': {
+        const c = getConsumableDef(req.itemId);
+        if (!c) throw new ServiceError(400, 'Invalid consumable');
+        if (c.itemId === 'tool_shrimp_net' || c.priceCents === 0) {
+          throw new ServiceError(400, `You already own the starter ${c.displayName}.`);
+        }
+        if (c.category === 'room_upgrade') {
+          if (isRoomUpgradeOwned(user, c.itemId)) {
+            throw new ServiceError(400, `You already own ${c.displayName}.`);
+          }
+          const column = ROOM_UPGRADE_SQL_COLUMN[c.itemId];
+          if (!column) {
+            throw new ServiceError(400, `Unsupported room upgrade: ${c.itemId}`);
+          }
+          const paid = await spendCash(client, userId, c.priceCents);
+          if (!paid) throw new ServiceError(400, 'Not enough cash.');
+          await client.query(`UPDATE users SET ${column} = TRUE WHERE id = $1`, [userId]);
+          const updated = await getUserProfile(client, userId);
+          return { user: updated, message: `Installed room upgrade: ${c.displayName}!` };
+        }
+
+        const paid = await spendCash(client, userId, c.priceCents);
+        if (!paid) throw new ServiceError(400, 'Not enough cash.');
+        await addInventory(client, userId, c.itemId, c.usesPerPurchase);
+        const updated = await getUserProfile(client, userId);
+        return {
+          user: updated,
+          message: `Purchased ${c.displayName} (+${c.usesPerPurchase} uses).`,
+        };
+      }
+
+      case 'decor': {
+        const d = getDecorItem(req.itemId);
+        if (!d) throw new ServiceError(400, 'Invalid decor item');
+        const paid = await spendCash(client, userId, d.priceCents);
+        if (!paid) throw new ServiceError(400, 'Not enough cash.');
+        await addInventory(client, userId, d.decorId, 1);
+        const updated = await getUserProfile(client, userId);
+        return { user: updated, message: `Purchased ${d.displayName}.` };
+      }
+
+      case 'hat': {
+        const h = getHatItem(req.itemId);
+        if (!h) throw new ServiceError(400, 'Invalid hat item');
+        const paid = await spendCash(client, userId, h.priceCents);
+        if (!paid) throw new ServiceError(400, 'Not enough cash.');
+        await addInventory(client, userId, h.hatId, 1);
+        const updated = await getUserProfile(client, userId);
+        return { user: updated, message: `Purchased ${h.displayName}! Equip it in the Grading Cup.` };
+      }
+    }
+  });
 }

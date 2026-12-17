@@ -1,4 +1,7 @@
-export { SHRIMP_CATALOG, SHRIMP_BY_ID, getShrimpSpecies } from './shrimp.js';
-export { DECOR_CATALOG, DECOR_BY_ID, getDecorItem } from './decor.js';
-export { JAR_CATALOG, JAR_BY_ID, getJarTier } from './jars.js';
-export { HAT_CATALOG, HAT_BY_ID, getHatItem } from './hats.js';
+export * from './species.js';
+export * from './equipment.js';
+export * from './substrates.js';
+export * from './consumables.js';
+export * from './vessels.js';
+export * from './decor.js';
+export * from './hats.js';

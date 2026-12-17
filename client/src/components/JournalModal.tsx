@@ -1,98 +1,54 @@
-import { useEffect, useState } from 'react';
-import { SHRIMP_CATALOG } from '@shrimply/shared';
-import { getJournal } from '../api/client';
+import {
+  SPECIES_CATALOG,
+  getGradeBadge,
+  type JournalEntry,
+} from '@shrimply/shared';
+import { getAssetSpec } from '../assets/assetManifest';
 
 interface JournalModalProps {
-  discoveredSpecies: string[];
-  discoveredAt: Record<string, string>;
-  isAuthenticated: boolean;
+  entries: JournalEntry[];
   onClose: () => void;
 }
 
-function formatDiscoveryDate(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
-
-export function JournalModal({
-  discoveredSpecies,
-  discoveredAt,
-  isAuthenticated,
-  onClose,
-}: JournalModalProps) {
-  const [cloudDates, setCloudDates] = useState<Record<string, string>>({});
-
-  useEffect(() => {
-    if (!isAuthenticated) return;
-    let active = true;
-    getJournal()
-      .then((res) => {
-        if (!active) return;
-        const map: Record<string, string> = {};
-        for (const entry of res.entries) {
-          if (entry.discovered && entry.discoveredAt) {
-            map[entry.speciesId] = entry.discoveredAt;
-          }
-        }
-        setCloudDates(map);
-      })
-      .catch(() => {
-        // Fall back to tank's local discoveredAt map
-      });
-    return () => {
-      active = false;
-    };
-  }, [isAuthenticated]);
-
-  const mergedDates = { ...discoveredAt, ...cloudDates };
-  const discoveredSet = new Set([...discoveredSpecies, ...Object.keys(mergedDates)]);
+export function JournalModal({ entries, onClose }: JournalModalProps) {
+  const byId = new Map(entries.map((e) => [e.speciesId, e]));
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header-row">
+      <div className="modal-card modal-xl" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
           <h2>
-            Shrimp Journal ({discoveredSet.size}/{SHRIMP_CATALOG.length})
+            Breeder Journal ({entries.length} / {SPECIES_CATALOG.length} Discovered)
           </h2>
           <button type="button" className="btn-small" onClick={onClose}>
             Close
           </button>
         </div>
 
-        <div className="catalog-grid">
-          {SHRIMP_CATALOG.map((species) => {
-            const discovered = discoveredSet.has(species.speciesId);
-            const firstSeenIso = mergedDates[species.speciesId];
+        <div className="shop-grid">
+          {SPECIES_CATALOG.map((sp) => {
+            const entry = byId.get(sp.speciesId);
+            const badge = entry ? getGradeBadge(sp.speciesId, entry.bestGrade) : null;
             return (
               <div
-                key={species.speciesId}
-                className={`catalog-card ${discovered ? '' : 'catalog-undiscovered'}`}
+                key={sp.speciesId}
+                className={`shop-card ${entry ? '' : 'journal-locked'}`}
               >
-                <div className="catalog-title-row">
+                <div className="shop-card-top">
                   <span
                     className="color-swatch"
                     style={{
-                      backgroundColor: discovered ? species.placeholderColor : '#9EA7A2',
+                      background: entry ? getAssetSpec(sp.assetKey).placeholder.color : '#A5A5A5',
                     }}
                   />
-                  <strong>{discovered ? species.displayName : '???'}</strong>
-                  <span className="badge">{species.category}</span>
+                  <strong>{entry ? sp.displayName : '???'}</strong>
+                  {badge && <span className="badge">{badge.tier}</span>}
                 </div>
-                <p className="catalog-desc">
-                  {discovered ? species.lore : `Hint: ${species.unlockHint}`}
+                <p className="muted-note">
+                  {entry
+                    ? `Best Grade: ${Math.round(entry.bestGrade)}/100 · ${sp.description}`
+                    : `Hint: ${sp.discoveryHint}`}
                 </p>
-                {discovered && firstSeenIso && (
-                  <div className="catalog-footer">
-                    <span className="badge" title={firstSeenIso}>
-                      Discovered {formatDiscoveryDate(firstSeenIso)}
-                    </span>
-                  </div>
-                )}
               </div>
             );
           })}

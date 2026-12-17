@@ -1,77 +1,76 @@
-import { APP_NAME, JAR_BY_ID, type TankState } from '@shrimply/shared';
-import type { AuthUser } from '../api/client';
+import type { UserProfile } from '@shrimply/shared';
+import { formatCash } from '../utils/format';
 
 interface TopBarProps {
-  tank: TankState;
-  user: AuthUser | null;
+  user: UserProfile | null;
   soundEnabled: boolean;
-  onOpenShop: () => void;
-  onOpenJournal: () => void;
   onToggleSound: () => void;
+  onOpenShop: () => void;
+  onOpenMarket: () => void;
+  onOpenJournal: () => void;
   onOpenAuth: () => void;
   onLogout: () => void;
-  onTimeSkip: (hours: number) => void;
 }
 
 export function TopBar({
-  tank,
   user,
   soundEnabled,
-  onOpenShop,
-  onOpenJournal,
   onToggleSound,
+  onOpenShop,
+  onOpenMarket,
+  onOpenJournal,
   onOpenAuth,
   onLogout,
-  onTimeSkip,
 }: TopBarProps) {
-  const jarDef = JAR_BY_ID[tank.jarId];
-
   return (
     <header className="top-bar">
       <div className="brand-group">
-        <h1 className="brand-title" title={APP_NAME}>
-          {tank.name}
-        </h1>
-        <span className="badge">{jarDef?.displayName ?? 'Starter Jar'}</span>
-        <span className={`badge badge-${tank.tankMood}`}>Mood: {tank.tankMood}</span>
+        <h1 className="brand-title">SHRIMPLY AWESOME</h1>
+        <span className="badge badge-hardcore">BREEDER ROOM</span>
+        {user && (
+          <div className="room-badges">
+            {user.hasRodiUnit && <span className="badge badge-thriving">RO/DI</span>}
+            {user.hasTdsPen && <span className="badge badge-content">TDS PEN</span>}
+            {user.hasDripKit && <span className="badge badge-content">DRIP KIT</span>}
+            {user.hasRefractometer && <span className="badge badge-content">REFRACT</span>}
+          </div>
+        )}
       </div>
+
       <div className="top-actions">
-        <span className="pearl-pill">Pearls: {tank.pearls}</span>
-        <button type="button" className="btn-small" onClick={onOpenShop}>
-          Shop
-        </button>
-        <button type="button" className="btn-small" onClick={onOpenJournal}>
-          Journal ({tank.discoveredSpecies.length})
-        </button>
         <button
           type="button"
-          className="btn-small"
+          className={`btn-small ${soundEnabled ? 'btn-accent' : ''}`}
           onClick={onToggleSound}
-          title="Toggle cozy ambient bubbles and tool sounds"
+          title="Toggle ambient bubble soundscape"
         >
           {soundEnabled ? 'Sound: On' : 'Sound: Off'}
         </button>
         {user ? (
           <>
-            <span className="badge">@{user.username}</span>
+            <span className="pearl-pill" title="Breeder Cash Balance">
+              {formatCash(user.cashCents)}
+            </span>
+            <span className="badge" title="Breeder Reputation">
+              REP {user.reputation}
+            </span>
+            <button type="button" className="btn-small" onClick={onOpenShop}>
+              Shop
+            </button>
+            <button type="button" className="btn-small btn-accent" onClick={onOpenMarket}>
+              Market (Sell)
+            </button>
+            <button type="button" className="btn-small" onClick={onOpenJournal}>
+              Journal
+            </button>
             <button type="button" className="btn-small" onClick={onLogout}>
-              Log Out
+              {user.username} (Sign Out)
             </button>
           </>
         ) : (
-          <>
-            <button type="button" className="btn-small" onClick={onOpenAuth}>
-              Cloud Sync / Sign In
-            </button>
-            <button
-              type="button"
-              className="btn-small"
-              onClick={() => onTimeSkip(12)}
-              title="Preview 12 hours of real-time catch-up"
-            >
-              +12h Preview
-            </button>
-          </>
+          <button type="button" className="btn-small btn-accent" onClick={onOpenAuth}>
+            Sign In / Register
+          </button>
         )}
       </div>
     </header>

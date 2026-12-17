@@ -1,46 +1,33 @@
 import { Router } from 'express';
-import { SHRIMP_CATALOG } from '@shrimply/shared';
-import { getPool } from '../db/pool.js';
 import { type AuthenticatedRequest, requireAuth } from '../auth/middleware.js';
+import { getPool } from '../db/pool.js';
 
 export const journalRouter = Router();
-
 journalRouter.use(requireAuth);
 
 journalRouter.get('/', async (req: AuthenticatedRequest, res) => {
   try {
-    const result = await getPool().query<{ species_id: string; discovered_at: Date }>(
-      `SELECT species_id, discovered_at FROM journal_entries WHERE user_id = $1`,
+    const result = await getPool().query<{
+      species_id: string;
+      best_grade: number;
+      discovered_at: Date | string;
+    }>(
+      `SELECT species_id, best_grade, discovered_at
+       FROM journal_entries
+       WHERE user_id = $1
+       ORDER BY discovered_at ASC`,
       [req.userId],
     );
 
-    const discoveredMap = new Map<string, string>();
-    for (const row of result.rows) {
-      discoveredMap.set(row.species_id, row.discovered_at.toISOString());
-    }
-
-    const entries = SHRIMP_CATALOG.map((species) => {
-      const discoveredAt = discoveredMap.get(species.speciesId) ?? null;
-      return {
-        speciesId: species.speciesId,
-        displayName: discoveredAt ? species.displayName : '???',
-        category: species.category,
-        tier: species.tier,
-        placeholderColor: species.placeholderColor,
-        discovered: Boolean(discoveredAt),
-        discoveredAt,
-        lore: discoveredAt ? species.lore : null,
-        unlockHint: species.unlockHint,
-      };
-    });
-
     res.json({
-      discoveredCount: discoveredMap.size,
-      totalCount: SHRIMP_CATALOG.length,
-      entries,
+      entries: result.rows.map((r) => ({
+        speciesId: r.species_id,
+        bestGrade: r.best_grade,
+        discoveredAt: new Date(r.discovered_at).toISOString(),
+      })),
     });
   } catch (err) {
-    console.error('[journal/get]', err);
-    res.status(500).json({ error: 'Failed to load shrimp journal' });
+    console.error('[GET /api/journal]', err);
+    res.status(500).json({ error: 'Failed to load breeder journal' });
   }
 });

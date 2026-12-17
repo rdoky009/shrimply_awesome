@@ -1,241 +1,374 @@
 import { useState } from 'react';
 import {
+  CONSUMABLE_CATALOG,
   DECOR_CATALOG,
+  EQUIPMENT_CATALOG,
   HAT_CATALOG,
-  JAR_BY_ID,
-  JAR_CATALOG,
-  SHRIMP_CATALOG,
-  type ShopPurchaseKind,
-  type TankState,
+  MAX_RACK_SLOTS,
+  SPECIES_CATALOG,
+  SUBSTRATE_CATALOG,
+  VESSEL_CATALOG,
+  isRoomUpgradeOwned,
+  type BuyItemRequest,
+  type ShopItemType,
+  type TankSnapshot,
+  type UserProfile,
 } from '@shrimply/shared';
+import { getAssetSpec } from '../assets/assetManifest';
+import { formatCash } from '../utils/format';
 
-export type ShopTab = 'shrimp' | 'decor' | 'hats' | 'jars';
+type ShopTab = 'broodstock' | 'hardware' | 'substrates' | 'chem' | 'food' | 'vessels' | 'decor';
 
 interface ShopModalProps {
-  tank: TankState;
-  initialTab?: ShopTab;
-  onBuy: (kind: ShopPurchaseKind, itemId: string) => Promise<void>;
+  user: UserProfile;
+  activeTank: TankSnapshot | null;
+  tankCount: number;
+  onBuy: (payload: BuyItemRequest) => Promise<void>;
+  onCommissionTank: (payload: {
+    name: string;
+    vesselId: string;
+    substrateId: string;
+  }) => Promise<void>;
   onClose: () => void;
 }
 
-export function ShopModal({ tank, initialTab = 'shrimp', onBuy, onClose }: ShopModalProps) {
-  const [tab, setTab] = useState<ShopTab>(initialTab);
+export function ShopModal({
+  user,
+  activeTank,
+  tankCount,
+  onBuy,
+  onCommissionTank,
+  onClose,
+}: ShopModalProps) {
+  const [tab, setTab] = useState<ShopTab>('broodstock');
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [vesselSubId, setVesselSubId] = useState('sub_inert_gravel');
+  const maxSlots = Math.min(user.maxRackSlots, MAX_RACK_SLOTS);
 
-  const currentJar = JAR_BY_ID[tank.jarId];
-  const currentTier = currentJar?.tier ?? 1;
-  const maxShrimp = currentJar?.maxShrimp ?? 6;
-
-  const handlePurchase = async (kind: ShopPurchaseKind, itemId: string) => {
-    setError(null);
-    setBusyId(itemId);
+  async function handleBuy(
+    itemType: ShopItemType,
+    itemId: string,
+    sex?: 'male' | 'female',
+  ) {
+    setBusyId(`${itemId}:${sex ?? ''}`);
     try {
-      await onBuy(kind, itemId);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Purchase failed');
+      await onBuy({ itemType, itemId, tankId: activeTank?.id, sex });
     } finally {
       setBusyId(null);
     }
-  };
+  }
+
+  async function handleBuyVessel(vesselId: string) {
+    setBusyId(`vessel:${vesselId}`);
+    try {
+      await onCommissionTank({
+        name: `Tank #${tankCount + 1}`,
+        vesselId,
+        substrateId: vesselSubId,
+      });
+      onClose();
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header-row">
-          <h2>Cozy Shrimp &amp; Decor Shop</h2>
-          <div className="top-actions">
-            <span className="pearl-pill">Pearls: {tank.pearls}</span>
-            <button type="button" className="btn-small" onClick={onClose}>
-              Close
+      <div className="modal-card modal-xl" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <h2>Breeder Supply Shop — Cash: {formatCash(user.cashCents)}</h2>
+          <button type="button" className="btn-small" onClick={onClose}>
+            Close
+          </button>
+        </div>
+
+        <div className="tab-strip">
+          {(
+            [
+              ['broodstock', 'Broodstock'],
+              ['hardware', 'Hardware'],
+              ['substrates', 'Substrates'],
+              ['chem', 'Test & Water Chem'],
+              ['food', 'Food, Botanicals & Ship'],
+              ['vessels', 'Vessels'],
+              ['decor', 'Plants, Decor & Hats'],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              className={`btn-small ${tab === key ? 'btn-accent' : ''}`}
+              onClick={() => setTab(key)}
+            >
+              {label}
             </button>
-          </div>
+          ))}
         </div>
 
-        <div className="tab-row">
-          <button
-            type="button"
-            className={`btn-small ${tab === 'shrimp' ? 'tab-active' : ''}`}
-            onClick={() => setTab('shrimp')}
-          >
-            Shrimp ({tank.shrimp.length}/{maxShrimp})
-          </button>
-          <button
-            type="button"
-            className={`btn-small ${tab === 'decor' ? 'tab-active' : ''}`}
-            onClick={() => setTab('decor')}
-          >
-            Plants &amp; Decor
-          </button>
-          <button
-            type="button"
-            className={`btn-small ${tab === 'hats' ? 'tab-active' : ''}`}
-            onClick={() => setTab('hats')}
-          >
-            Shrimp Hats
-          </button>
-          <button
-            type="button"
-            className={`btn-small ${tab === 'jars' ? 'tab-active' : ''}`}
-            onClick={() => setTab('jars')}
-          >
-            Jar Upgrades
-          </button>
-        </div>
-
-        {error && <div className="modal-error">{error}</div>}
-        {tab === 'hats' && (
-          <p className="catalog-desc">
-            Click any shrimp in <strong>Inspect / Collect</strong> mode to put on or swap their hat!
-          </p>
-        )}
-
-        <div className="catalog-grid">
-          {tab === 'shrimp' &&
-            SHRIMP_CATALOG.filter((s) => s.shopPrice !== null).map((s) => {
-              const price = s.shopPrice!;
-              const lockedByTier = currentTier < s.requiredJarTier;
-              const fullTank = tank.shrimp.length >= maxShrimp;
-              const disabled = lockedByTier || fullTank || tank.pearls < price || busyId === s.speciesId;
+        <div className="shop-grid">
+          {tab === 'broodstock' &&
+            SPECIES_CATALOG.filter((s) => s.shopPriceCents !== null).map((sp) => {
+              const rodiLocked =
+                sp.requiresRodiUnlock === true && !user.hasRodiUnit && user.reputation < 100;
               return (
-                <div key={s.speciesId} className="catalog-card">
-                  <div className="catalog-title-row">
+                <div key={sp.speciesId} className="shop-card">
+                  <div className="shop-card-top">
                     <span
                       className="color-swatch"
-                      style={{ backgroundColor: s.placeholderColor }}
+                      style={{ background: getAssetSpec(sp.assetKey).placeholder.color }}
                     />
-                    <strong>{s.displayName}</strong>
+                    <strong>{sp.displayName}</strong>
+                    <span>{formatCash(sp.shopPriceCents!)}</span>
                   </div>
-                  <p className="catalog-desc">{s.lore}</p>
-                  <div className="catalog-footer">
-                    <span className="badge">{price} Pearls</span>
+                  <p className="muted-note">
+                    <em>{sp.scientificName}</em> —{' '}
+                    {rodiLocked
+                      ? 'Locked: Requires Under-Sink RO/DI Unit or 100+ Reputation.'
+                      : sp.description}
+                  </p>
+                  <div className="inline-row">
+                    <button
+                      type="button"
+                      className="btn-small btn-accent"
+                      disabled={
+                        rodiLocked ||
+                        !activeTank ||
+                        user.cashCents < sp.shopPriceCents! ||
+                        busyId !== null
+                      }
+                      onClick={() => handleBuy('species', sp.speciesId, 'female')}
+                    >
+                      Buy ♀ to {activeTank?.name ?? 'Tank'}
+                    </button>
                     <button
                       type="button"
                       className="btn-small"
-                      disabled={disabled}
-                      onClick={() => handlePurchase('shrimp', s.speciesId)}
+                      disabled={
+                        rodiLocked ||
+                        !activeTank ||
+                        user.cashCents < sp.shopPriceCents! ||
+                        busyId !== null
+                      }
+                      onClick={() => handleBuy('species', sp.speciesId, 'male')}
                     >
-                      {lockedByTier
-                        ? `Tier ${s.requiredJarTier}`
-                        : fullTank
-                          ? 'Jar Full'
-                          : busyId === s.speciesId
-                            ? '...'
-                            : 'Buy'}
+                      Buy ♂
                     </button>
                   </div>
                 </div>
               );
             })}
 
-          {tab === 'decor' &&
-            DECOR_CATALOG.map((d) => {
-              const inInventory = tank.ownedDecor[d.decorId] ?? 0;
-              const placedCount = tank.placedDecor.filter((p) => p.decorId === d.decorId).length;
-              const totalOwned = inInventory + placedCount;
-              const disabled = tank.pearls < d.shopPrice || busyId === d.decorId;
+          {tab === 'hardware' &&
+            EQUIPMENT_CATALOG.map((eq) => (
+              <div key={eq.itemId} className="shop-card">
+                <div className="shop-card-top">
+                  <strong>{eq.displayName}</strong>
+                  <span>{formatCash(eq.priceCents)}</span>
+                </div>
+                <p className="muted-note">{eq.description}</p>
+                <div className="inline-row">
+                  <small>In bag: {user.inventory[eq.itemId] ?? 0}</small>
+                  <button
+                    type="button"
+                    className="btn-small btn-accent"
+                    disabled={user.cashCents < eq.priceCents || busyId !== null}
+                    onClick={() => handleBuy('equipment', eq.itemId)}
+                  >
+                    Buy
+                  </button>
+                </div>
+              </div>
+            ))}
+
+          {tab === 'substrates' &&
+            SUBSTRATE_CATALOG.map((sub) => (
+              <div key={sub.substrateId} className="shop-card">
+                <div className="shop-card-top">
+                  <span
+                    className="color-swatch"
+                    style={{ background: getAssetSpec(sub.assetKey).placeholder.color }}
+                  />
+                  <strong>{sub.displayName}</strong>
+                  <span>{formatCash(sub.priceCents)}</span>
+                </div>
+                <p className="muted-note">{sub.description}</p>
+                <div className="inline-row">
+                  <small>Bags owned: {user.inventory[sub.substrateId] ?? 0}</small>
+                  <button
+                    type="button"
+                    className="btn-small btn-accent"
+                    disabled={user.cashCents < sub.priceCents || busyId !== null}
+                    onClick={() => handleBuy('substrate', sub.substrateId)}
+                  >
+                    Buy Bag
+                  </button>
+                </div>
+              </div>
+            ))}
+
+          {tab === 'chem' &&
+            CONSUMABLE_CATALOG.filter(
+              (c) =>
+                c.priceCents > 0 &&
+                (c.category === 'testing' ||
+                  c.category === 'room_upgrade' ||
+                  c.category === 'water_chem' ||
+                  c.category === 'remineralizer'),
+            ).map((c) => {
+              const alreadyOwned = isRoomUpgradeOwned(user, c.itemId);
               return (
-                <div key={d.decorId} className="catalog-card">
-                  <div className="catalog-title-row">
+                <div key={c.itemId} className="shop-card">
+                  <div className="shop-card-top">
+                    <strong>{c.displayName}</strong>
+                    <span>{formatCash(c.priceCents)}</span>
+                  </div>
+                  <p className="muted-note">{c.description}</p>
+                  <div className="inline-row">
+                    <small>
+                      {c.isPermanent
+                        ? alreadyOwned
+                          ? 'Installed'
+                          : 'Room Upgrade'
+                        : `Uses left: ${user.inventory[c.itemId] ?? 0}`}
+                    </small>
+                    <button
+                      type="button"
+                      className="btn-small btn-accent"
+                      disabled={alreadyOwned || user.cashCents < c.priceCents || busyId !== null}
+                      onClick={() => handleBuy('consumable', c.itemId)}
+                    >
+                      {alreadyOwned ? 'Owned' : `Buy${c.usesPerPurchase > 1 ? ` (+${c.usesPerPurchase})` : ''}`}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+
+          {tab === 'food' &&
+            CONSUMABLE_CATALOG.filter(
+              (c) =>
+                c.category === 'food' || c.category === 'botanical' || c.category === 'shipping',
+            ).map((c) => (
+              <div key={c.itemId} className="shop-card">
+                <div className="shop-card-top">
+                  <strong>{c.displayName}</strong>
+                  <span>{formatCash(c.priceCents)}</span>
+                </div>
+                <p className="muted-note">{c.description}</p>
+                <div className="inline-row">
+                  <small>Owned: {user.inventory[c.itemId] ?? 0}</small>
+                  <button
+                    type="button"
+                    className="btn-small btn-accent"
+                    disabled={user.cashCents < c.priceCents || busyId !== null}
+                    onClick={() => handleBuy('consumable', c.itemId)}
+                  >
+                    Buy (+{c.usesPerPurchase})
+                  </button>
+                </div>
+              </div>
+            ))}
+
+          {tab === 'vessels' && (
+            <>
+              <div className="shop-card" style={{ gridColumn: '1 / -1' }}>
+                <div className="inline-row">
+                  <label>
+                    Starting Substrate for New Tank ({tankCount}/{maxSlots} Rack Slots Used):
+                    <select value={vesselSubId} onChange={(e) => setVesselSubId(e.target.value)}>
+                      {SUBSTRATE_CATALOG.map((s) => (
+                        <option key={s.substrateId} value={s.substrateId}>
+                          {s.displayName} (+{formatCash(s.priceCents)})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              </div>
+              {VESSEL_CATALOG.map((v) => {
+                const sub = SUBSTRATE_CATALOG.find((s) => s.substrateId === vesselSubId);
+                const total = v.priceCents + (sub?.priceCents ?? 0);
+                const rackFull = tankCount >= maxSlots;
+                return (
+                  <div key={v.vesselId} className="shop-card">
+                    <div className="shop-card-top">
+                      <strong>
+                        {v.displayName} ({v.gallons}g)
+                      </strong>
+                      <span>{formatCash(v.priceCents)}</span>
+                    </div>
+                    <p className="muted-note">
+                      Max {v.maxShrimp} shrimp · Max {v.maxDecor} decor · {v.description}
+                    </p>
+                    <div className="inline-row">
+                      <small>With substrate: {formatCash(total)}</small>
+                      <button
+                        type="button"
+                        className="btn-small btn-accent"
+                        disabled={rackFull || user.cashCents < total || busyId !== null}
+                        onClick={() => handleBuyVessel(v.vesselId)}
+                      >
+                        {rackFull ? 'Rack Full' : 'Commission Tank'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </>
+          )}
+
+          {tab === 'decor' && (
+            <>
+              {DECOR_CATALOG.map((d) => (
+                <div key={d.decorId} className="shop-card">
+                  <div className="shop-card-top">
                     <span
                       className="color-swatch"
-                      style={{ backgroundColor: d.placeholderColor }}
+                      style={{ background: getAssetSpec(d.assetKey).placeholder.color }}
                     />
                     <strong>{d.displayName}</strong>
-                    {totalOwned > 0 && <span className="badge">Owned: {totalOwned}</span>}
+                    <span>{formatCash(d.priceCents)}</span>
                   </div>
-                  <p className="catalog-desc">
-                    {d.description} (+{d.comfortBonus} comfort
-                    {d.algaeReductionBonus > 0
-                      ? `, -${Math.round(d.algaeReductionBonus * 100)}% algae`
-                      : ''}
-                    )
-                  </p>
-                  <div className="catalog-footer">
-                    <span className="badge">{d.shopPrice} Pearls</span>
+                  <p className="muted-note">{d.description}</p>
+                  <div className="inline-row">
+                    <small>In bag: {user.inventory[d.decorId] ?? 0}</small>
                     <button
                       type="button"
-                      className="btn-small"
-                      disabled={disabled}
-                      onClick={() => handlePurchase('decor', d.decorId)}
+                      className="btn-small btn-accent"
+                      disabled={user.cashCents < d.priceCents || busyId !== null}
+                      onClick={() => handleBuy('decor', d.decorId)}
                     >
-                      {busyId === d.decorId ? '...' : 'Buy'}
+                      Buy
                     </button>
                   </div>
                 </div>
-              );
-            })}
-
-          {tab === 'hats' &&
-            HAT_CATALOG.map((hat) => {
-              const inWardrobe = tank.ownedHats[hat.hatId] ?? 0;
-              const wornCount = tank.shrimp.filter((s) => s.hatId === hat.hatId).length;
-              const totalOwned = inWardrobe + wornCount;
-              const disabled = tank.pearls < hat.shopPrice || busyId === hat.hatId;
-              return (
-                <div key={hat.hatId} className="catalog-card">
-                  <div className="catalog-title-row">
+              ))}
+              {HAT_CATALOG.map((h) => (
+                <div key={h.hatId} className="shop-card">
+                  <div className="shop-card-top">
                     <span
                       className="color-swatch"
-                      style={{
-                        background: hat.accentColor
-                          ? `linear-gradient(135deg, ${hat.placeholderColor} 60%, ${hat.accentColor} 60%)`
-                          : hat.placeholderColor,
-                      }}
+                      style={{ background: getAssetSpec(h.assetKey).placeholder.color }}
                     />
-                    <strong>{hat.displayName}</strong>
-                    {totalOwned > 0 && <span className="badge">Owned: {totalOwned}</span>}
+                    <strong>🎩 {h.displayName}</strong>
+                    <span>{formatCash(h.priceCents)}</span>
                   </div>
-                  <p className="catalog-desc">{hat.description}</p>
-                  <div className="catalog-footer">
-                    <span className="badge">{hat.shopPrice} Pearls</span>
+                  <p className="muted-note">{h.description}</p>
+                  <div className="inline-row">
+                    <small>In bag: {user.inventory[h.hatId] ?? 0}</small>
                     <button
                       type="button"
-                      className="btn-small"
-                      disabled={disabled}
-                      onClick={() => handlePurchase('hat', hat.hatId)}
+                      className="btn-small btn-accent"
+                      disabled={user.cashCents < h.priceCents || busyId !== null}
+                      onClick={() => handleBuy('hat', h.hatId)}
                     >
-                      {busyId === hat.hatId ? '...' : 'Buy'}
+                      Buy Hat
                     </button>
                   </div>
                 </div>
-              );
-            })}
-
-          {tab === 'jars' &&
-            JAR_CATALOG.map((j) => {
-              const owned = j.tier <= currentTier;
-              const disabled = owned || tank.pearls < j.unlockCost || busyId === j.jarId;
-              return (
-                <div key={j.jarId} className="catalog-card">
-                  <div className="catalog-title-row">
-                    <span
-                      className="color-swatch"
-                      style={{ backgroundColor: j.placeholderColor }}
-                    />
-                    <strong>
-                      Tier {j.tier}: {j.displayName}
-                    </strong>
-                  </div>
-                  <p className="catalog-desc">
-                    Holds up to {j.maxShrimp} shrimp and {j.maxDecorSlots} decor items.
-                  </p>
-                  <div className="catalog-footer">
-                    <span className="badge">
-                      {owned ? 'Owned' : `${j.unlockCost} Pearls`}
-                    </span>
-                    <button
-                      type="button"
-                      className="btn-small"
-                      disabled={disabled}
-                      onClick={() => handlePurchase('jar', j.jarId)}
-                    >
-                      {owned ? 'Active' : busyId === j.jarId ? '...' : 'Upgrade'}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+              ))}
+            </>
+          )}
         </div>
       </div>
     </div>

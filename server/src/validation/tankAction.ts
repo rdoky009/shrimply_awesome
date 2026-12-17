@@ -1,74 +1,173 @@
-import type { TankAction } from '@shrimply/shared';
+import { WATER_MIX_PROFILES, type TankAction, type WaterMixType } from '@shrimply/shared';
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+const VALID_WATER_MIXES = new Set<string>(Object.keys(WATER_MIX_PROFILES));
+const VALID_LAYERS = new Set(['background', 'midground', 'surface']);
 
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().length > 0;
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value);
-}
-
-/**
- * Validates and normalizes an incoming HTTP request body into a strict `TankAction`.
- * Returns `null` if the payload is malformed or contains invalid field types/bounds.
- */
 export function parseTankAction(body: unknown): TankAction | null {
-  if (!isRecord(body) || typeof body.type !== 'string') {
-    return null;
-  }
+  if (!body || typeof body !== 'object') return null;
+  const raw = body as Record<string, unknown>;
+  const type = raw.type;
+  if (typeof type !== 'string') return null;
 
-  switch (body.type) {
-    case 'FEED': {
-      if (body.amount !== undefined) return null;
-      if (body.x !== undefined && !isFiniteNumber(body.x)) return null;
-      // Intentionally ignore client-supplied `pelletId` so the DB always assigns a fresh UUID.
-      return body.x !== undefined ? { type: 'FEED', x: body.x } : { type: 'FEED' };
-    }
-    case 'EAT_PELLET': {
-      if (!isNonEmptyString(body.pelletId) || !isNonEmptyString(body.shrimpId)) return null;
-      if (body.bites !== undefined) return null;
-      return { type: 'EAT_PELLET', pelletId: body.pelletId, shrimpId: body.shrimpId };
-    }
-    case 'REFRESH_WATER': {
-      if (body.amount !== undefined) return null;
-      return { type: 'REFRESH_WATER' };
-    }
-    case 'SCRAPE_ALGAE': {
-      if (!isFiniteNumber(body.amount) || body.amount <= 0 || body.amount > 100) return null;
-      return { type: 'SCRAPE_ALGAE', amount: body.amount };
-    }
-    case 'COLLECT_PEARL': {
-      if (!isNonEmptyString(body.collectibleId)) return null;
-      return { type: 'COLLECT_PEARL', collectibleId: body.collectibleId };
-    }
-    case 'EQUIP_HAT': {
-      if (!isNonEmptyString(body.shrimpId)) return null;
-      if (body.hatId !== null && !isNonEmptyString(body.hatId)) return null;
-      return { type: 'EQUIP_HAT', shrimpId: body.shrimpId, hatId: body.hatId };
-    }
-    case 'PLACE_DECOR': {
-      if (!isNonEmptyString(body.decorId)) return null;
-      if (!isFiniteNumber(body.x) || !isFiniteNumber(body.y)) return null;
-      // Intentionally ignore client-supplied `placedDecorId` so the DB always assigns a fresh UUID.
-      return { type: 'PLACE_DECOR', decorId: body.decorId, x: body.x, y: body.y };
-    }
-    case 'MOVE_DECOR': {
-      if (!isNonEmptyString(body.placedDecorId)) return null;
-      if (!isFiniteNumber(body.x) || !isFiniteNumber(body.y)) return null;
-      return { type: 'MOVE_DECOR', placedDecorId: body.placedDecorId, x: body.x, y: body.y };
-    }
-    case 'FLIP_DECOR': {
-      if (!isNonEmptyString(body.placedDecorId)) return null;
-      return { type: 'FLIP_DECOR', placedDecorId: body.placedDecorId };
-    }
-    case 'REMOVE_DECOR': {
-      if (!isNonEmptyString(body.placedDecorId)) return null;
-      return { type: 'REMOVE_DECOR', placedDecorId: body.placedDecorId };
-    }
+  switch (type) {
+    case 'TEST_WATER':
+      if (raw.kitType !== 'master' && raw.kitType !== 'gh_kh') return null;
+      return { type, kitType: raw.kitType };
+
+    case 'CHECK_TDS':
+    case 'CHECK_SALINITY':
+    case 'PREP_SULAWESI_85':
+      return { type };
+
+    case 'WATER_CHANGE':
+      if (
+        typeof raw.percent !== 'number' ||
+        !Number.isFinite(raw.percent) ||
+        raw.percent < 5 ||
+        raw.percent > 80 ||
+        typeof raw.waterMix !== 'string' ||
+        !VALID_WATER_MIXES.has(raw.waterMix)
+      ) {
+        return null;
+      }
+      return { type, percent: Math.round(raw.percent), waterMix: raw.waterMix as WaterMixType };
+
+    case 'TOP_OFF':
+      if (raw.waterMix !== 'RO_PURE' && raw.waterMix !== 'TAP_DECHLORINATED') return null;
+      return { type, waterMix: raw.waterMix };
+
+    case 'DOSE_AMMONIA':
+    case 'DOSE_BACTERIA':
+    case 'RINSE_SPONGE':
+      return { type };
+
+    case 'SEED_SPONGE':
+      if (typeof raw.sourceTankId !== 'string' || !raw.sourceTankId) return null;
+      return { type, sourceTankId: raw.sourceTankId };
+
+    case 'FEED':
+      if (typeof raw.foodItemId !== 'string' || !raw.foodItemId) return null;
+      return {
+        type,
+        foodItemId: raw.foodItemId,
+        x: typeof raw.x === 'number' && Number.isFinite(raw.x) ? raw.x : undefined,
+        y: typeof raw.y === 'number' && Number.isFinite(raw.y) ? raw.y : undefined,
+      };
+
+    case 'EAT_PELLET':
+      if (typeof raw.pelletId !== 'string' || typeof raw.shrimpId !== 'string') return null;
+      return { type, pelletId: raw.pelletId, shrimpId: raw.shrimpId };
+
+    case 'SCRAPE_ALGAE':
+      return {
+        type,
+        amount: typeof raw.amount === 'number' && Number.isFinite(raw.amount) ? raw.amount : undefined,
+      };
+
+    case 'INSTALL_EQUIPMENT':
+      if (typeof raw.itemId !== 'string' || !raw.itemId) return null;
+      return {
+        type,
+        itemId: raw.itemId,
+        targetTemp:
+          typeof raw.targetTemp === 'number' && Number.isFinite(raw.targetTemp)
+            ? raw.targetTemp
+            : undefined,
+      };
+
+    case 'SET_TEMP':
+      if (typeof raw.targetTemp !== 'number' || !Number.isFinite(raw.targetTemp)) return null;
+      return {
+        type,
+        targetTemp: raw.targetTemp,
+        slot: raw.slot === 'heater' || raw.slot === 'cooler' ? raw.slot : undefined,
+      };
+
+    case 'ADD_BOTANICAL':
+      if (typeof raw.itemId !== 'string' || !raw.itemId) return null;
+      return { type, itemId: raw.itemId };
+
+    case 'RESET_SUBSTRATE':
+    case 'HOT_SWAP_UGF':
+      if (typeof raw.substrateId !== 'string' || !raw.substrateId) return null;
+      return { type, substrateId: raw.substrateId };
+
+    case 'TRANSFER_SHRIMP':
+      if (
+        typeof raw.shrimpId !== 'string' ||
+        typeof raw.targetTankId !== 'string' ||
+        typeof raw.useDripAcclimation !== 'boolean'
+      ) {
+        return null;
+      }
+      return {
+        type,
+        shrimpId: raw.shrimpId,
+        targetTankId: raw.targetTankId,
+        useDripAcclimation: raw.useDripAcclimation,
+      };
+
+    case 'REMOVE_DEAD_SHRIMP':
+      if (typeof raw.shrimpId !== 'string' || !raw.shrimpId) return null;
+      return { type, shrimpId: raw.shrimpId };
+
+    case 'RENAME_TANK':
+      if (typeof raw.name !== 'string' || raw.name.trim().length < 1 || raw.name.trim().length > 40) {
+        return null;
+      }
+      return { type, name: raw.name.trim() };
+
+    case 'RENAME_SHRIMP':
+      if (typeof raw.shrimpId !== 'string' || typeof raw.nickname !== 'string') return null;
+      return { type, shrimpId: raw.shrimpId, nickname: raw.nickname.trim().slice(0, 24) };
+
+    case 'PLACE_DECOR':
+      if (
+        typeof raw.itemId !== 'string' ||
+        typeof raw.x !== 'number' ||
+        !Number.isFinite(raw.x) ||
+        typeof raw.y !== 'number' ||
+        !Number.isFinite(raw.y)
+      ) {
+        return null;
+      }
+      return {
+        type,
+        itemId: raw.itemId,
+        x: Math.round(raw.x),
+        y: Math.round(raw.y),
+        layer:
+          typeof raw.layer === 'string' && VALID_LAYERS.has(raw.layer)
+            ? (raw.layer as 'background' | 'midground' | 'surface')
+            : undefined,
+      };
+
+    case 'MOVE_DECOR':
+      if (
+        typeof raw.placedDecorId !== 'string' ||
+        typeof raw.x !== 'number' ||
+        !Number.isFinite(raw.x) ||
+        typeof raw.y !== 'number' ||
+        !Number.isFinite(raw.y)
+      ) {
+        return null;
+      }
+      return { type, placedDecorId: raw.placedDecorId, x: Math.round(raw.x), y: Math.round(raw.y) };
+
+    case 'FLIP_DECOR':
+    case 'REMOVE_DECOR':
+      if (typeof raw.placedDecorId !== 'string' || !raw.placedDecorId) return null;
+      return { type, placedDecorId: raw.placedDecorId };
+
+    case 'EQUIP_HAT':
+      if (
+        typeof raw.shrimpId !== 'string' ||
+        (raw.hatId !== null && typeof raw.hatId !== 'string')
+      ) {
+        return null;
+      }
+      return { type, shrimpId: raw.shrimpId, hatId: raw.hatId };
+
     default:
       return null;
   }

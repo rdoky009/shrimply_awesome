@@ -53,8 +53,10 @@ This roadmap sequences the `feat/hardcore-shrimp-sim` overhaul into verifiable p
 ---
 
 ## Phase 4 (Milestone 2): Pests, Parasites & Environmental Hazards
-- Add **Planaria** infestations (from substrate-spoiling food / unquarantined plants) + **Glass Planaria Traps** & **No-Planaria** treatments.
-- Add **Scutariella japonica** parasite + Grading Cup **Salt Dip** treatment.
+- Add **Planaria** infestations (triangle-headed eyespotted flatworms vs. harmless *Rhabdocoela*) + **Glass Planaria Traps** & **No-Planaria** treatments (with multi-month residual snail toxicity requiring activated carbon & substrate flushing).
+- Add **Hydra** (stinging polyps on glass/decor) treated via tank-wide dewormer or pausing powdered fry foods to starve blooms.
+- Add ***Scutariella japonica*** rostrum flatworm + Grading Cup **30–60s Salt Dip** + **21-day shed-molt removal**.
+- Add **Authentic Copper Hazards** (copper fish meds, copper plumbing, unquarantined nursery plants—not planted-tank fertilizers).
 - Add **Seasonal Room Temperature Swings** (summer heatwaves threatening *Caridina* without cooling fans/chillers; winter cold snaps).
 - Add **Bacter AE Overdose** bacterial bloom & dissolved oxygen crash hazard.
 

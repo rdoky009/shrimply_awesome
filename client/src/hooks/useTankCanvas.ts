@@ -1,0 +1,312 @@
+import { useEffect, useRef } from 'react';
+import {
+  DEFAULT_VESSEL_BOUNDS,
+  VIRTUAL_HEIGHT,
+  VIRTUAL_WIDTH,
+  getDecorItem,
+  getSpeciesDef,
+  getVesselDef,
+  type TankSnapshot,
+} from '@shrimply/shared';
+import {
+  renderTankCanvas,
+  type BubbleParticle,
+  type ShrimpVisualPose,
+} from '../game/renderer';
+
+export type ActiveTool = 'net' | 'feed' | 'scrape';
+
+interface UseTankCanvasOptions {
+  tank: TankSnapshot | null;
+  activeTool: ActiveTool;
+  selectedShrimpId: string | null;
+  onSelectShrimp: (shrimpId: string | null) => void;
+  onFeedAt: (x: number, y: number) => void;
+  onEatPellet: (pelletId: string, shrimpId: string) => void;
+  onScrapeAlgae: () => void;
+}
+
+export function useTankCanvas({
+  tank,
+  activeTool,
+  selectedShrimpId,
+  onSelectShrimp,
+  onFeedAt,
+  onEatPellet,
+  onScrapeAlgae,
+}: UseTankCanvasOptions) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const posesRef = useRef<Map<string, ShrimpVisualPose>>(new Map());
+  const bubblesRef = useRef<BubbleParticle[]>([]);
+  const tankRef = useRef<TankSnapshot | null>(tank);
+  const selectedRef = useRef<string | null>(selectedShrimpId);
+  const hoveredShrimpIdRef = useRef<string | null>(null);
+  const toolRef = useRef<ActiveTool>(activeTool);
+  const lastScrapeMsRef = useRef(0);
+  const draggingRef = useRef(false);
+  const scrapedCellsRef = useRef<Set<number>>(new Set());
+  const eatCooldownRef = useRef<Map<string, number>>(new Map());
+  const onEatPelletRef = useRef(onEatPellet);
+
+  tankRef.current = tank;
+  selectedRef.current = selectedShrimpId;
+  toolRef.current = activeTool;
+  onEatPelletRef.current = onEatPellet;
+
+  // Reset locally scrubbed algae cells when switching tanks or when algae clears
+  useEffect(() => {
+    scrapedCellsRef.current.clear();
+  }, [tank?.id]);
+
+  useEffect(() => {
+    let rafId = 0;
+    let lastTime = performance.now();
+
+    const loop = (now: number) => {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      const currentTank = tankRef.current;
+      const canvas = canvasRef.current;
+      if (currentTank && canvas) {
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          updateVisualPoses(
+            currentTank,
+            posesRef.current,
+            bubblesRef.current,
+            dt,
+            eatCooldownRef.current,
+            (pelletId, shrimpId) => onEatPelletRef.current(pelletId, shrimpId),
+          );
+          renderTankCanvas(ctx, {
+            tank: currentTank,
+            poses: posesRef.current,
+            bubbles: bubblesRef.current,
+            selectedShrimpId: selectedRef.current,
+            hoveredShrimpId: hoveredShrimpIdRef.current,
+            scrapedAlgaeCells: scrapedCellsRef.current,
+            timeSec: now / 1000,
+          });
+        }
+      }
+
+      rafId = requestAnimationFrame(loop);
+    };
+
+    rafId = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(rafId);
+  }, []);
+
+  function toVirtualCoords(clientX: number, clientY: number): { x: number; y: number } | null {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const x = ((clientX - rect.left) / rect.width) * VIRTUAL_WIDTH;
+    const y = ((clientY - rect.top) / rect.height) * VIRTUAL_HEIGHT;
+    return { x, y };
+  }
+
+  function findShrimpAt(x: number, y: number): string | null {
+    let closestId: string | null = null;
+    let closestDist = 14;
+    for (const [id, pose] of posesRef.current.entries()) {
+      const dist = Math.hypot(pose.x - x, pose.y - y);
+      if (dist < closestDist) {
+        closestDist = dist;
+        closestId = id;
+      }
+    }
+    return closestId;
+  }
+
+  function scrubAlgaeAt(currentTank: TankSnapshot, x: number, y: number): void {
+    const vessel = getVesselDef(currentTank.vesselId);
+    const b = vessel?.bounds ?? DEFAULT_VESSEL_BOUNDS;
+    const evapDropPx = Math.round(((100 - currentTank.waterVolumePct) / 40) * 24);
+    const waterY = b.waterlineY + evapDropPx;
+    if (x < b.x || x > b.x + b.width || y < waterY || y > b.substrateY) return;
+
+    const col = Math.floor((x - b.x) / 8);
+    const row = Math.floor((y - waterY) / 8);
+    const cellKey = col + row * 100;
+    const newlyScrubbed = !scrapedCellsRef.current.has(cellKey);
+    scrapedCellsRef.current.add(cellKey);
+
+    const now = Date.now();
+    if (newlyScrubbed && now - lastScrapeMsRef.current > 350) {
+      lastScrapeMsRef.current = now;
+      onScrapeAlgae();
+    }
+  }
+
+  function handlePointerDown(e: React.PointerEvent<HTMLCanvasElement>): void {
+    const pt = toVirtualCoords(e.clientX, e.clientY);
+    const currentTank = tankRef.current;
+    if (!pt || !currentTank) return;
+
+    if (toolRef.current === 'scrape') {
+      draggingRef.current = true;
+      scrubAlgaeAt(currentTank, pt.x, pt.y);
+      return;
+    }
+
+    if (toolRef.current === 'feed') {
+      onFeedAt(Math.round(pt.x), Math.round(pt.y));
+      return;
+    }
+
+    // Net / Inspect mode: hit-test nearest shrimp
+    onSelectShrimp(findShrimpAt(pt.x, pt.y));
+  }
+
+  function handlePointerMove(e: React.PointerEvent<HTMLCanvasElement>): void {
+    const pt = toVirtualCoords(e.clientX, e.clientY);
+    const currentTank = tankRef.current;
+    hoveredShrimpIdRef.current = pt && currentTank ? findShrimpAt(pt.x, pt.y) : null;
+
+    if (!draggingRef.current || toolRef.current !== 'scrape' || !pt || !currentTank) return;
+    scrubAlgaeAt(currentTank, pt.x, pt.y);
+  }
+
+  function handlePointerUp(): void {
+    draggingRef.current = false;
+  }
+
+  function handlePointerLeave(): void {
+    draggingRef.current = false;
+    hoveredShrimpIdRef.current = null;
+  }
+
+  return {
+    canvasRef,
+    handlePointerDown,
+    handlePointerMove,
+    handlePointerUp,
+    handlePointerLeave,
+  };
+}
+
+function updateVisualPoses(
+  tank: TankSnapshot,
+  poses: Map<string, ShrimpVisualPose>,
+  bubbles: BubbleParticle[],
+  dt: number,
+  eatCooldowns: Map<string, number>,
+  onEatPellet: (pelletId: string, shrimpId: string) => void,
+): void {
+  const nowMs = Date.now();
+  const vessel = getVesselDef(tank.vesselId);
+  const b = vessel?.bounds ?? DEFAULT_VESSEL_BOUNDS;
+
+  const minX = b.x + 12;
+  const maxX = b.x + b.width - 12;
+  const minY = b.waterlineY + 14;
+  const maxY = b.substrateY - 5;
+
+  // Prune removed shrimp
+  const aliveIds = new Set(tank.shrimp.map((s) => s.id));
+  for (const id of poses.keys()) {
+    if (!aliveIds.has(id)) poses.delete(id);
+  }
+
+  // Update each shrimp pose
+  for (const s of tank.shrimp) {
+    let pose = poses.get(s.id);
+    if (!pose) {
+      const startX = minX + Math.random() * (maxX - minX);
+      const startY = maxY - Math.random() * 24;
+      pose = {
+        id: s.id,
+        x: startX,
+        y: startY,
+        facing: Math.random() < 0.5 ? 'left' : 'right',
+        targetX: startX,
+        targetY: startY,
+        waitTimer: Math.random() * 1.5,
+      };
+      poses.set(s.id, pose);
+    }
+
+    if (s.status === 'dead') {
+      pose.y = maxY;
+      continue;
+    }
+
+    // Planktonic zoea larvae (Opae Ula) drift suspended in the water column!
+    const sp = getSpeciesDef(s.speciesId);
+    const isPlanktonicLarva =
+      s.lifeStage === 'shrimplet' && sp?.hatchlingType === 'planktonic_zoea';
+
+    // Breeding zoomies for adult males when a saddled female is present!
+    const isZooming = tank.hasActiveZoomies && s.sex === 'male' && s.lifeStage === 'adult';
+    const speed = isZooming ? 38 : isPlanktonicLarva ? 7 : s.lifeStage === 'shrimplet' ? 10 : 16;
+
+    // Seek nearest food pellet if hungry and not acclimating (yolk-fed larvae do not seek pellets!)
+    const isAcclimating = s.acclimatingUntil !== null && Date.parse(s.acclimatingUntil) > nowMs;
+    const pellet = !isAcclimating && !isPlanktonicLarva ? tank.pellets[0] : undefined;
+    const seekingPellet = Boolean(pellet && s.foodLevel < 85 && !isZooming);
+    if (seekingPellet && pellet) {
+      pose.targetX = pellet.x;
+      pose.targetY = pellet.y - 2;
+    } else if (pose.waitTimer > 0) {
+      pose.waitTimer -= dt;
+      continue;
+    }
+
+    const dx = pose.targetX - pose.x;
+    const dy = pose.targetY - pose.y;
+    const dist = Math.hypot(dx, dy);
+
+    if (seekingPellet && pellet && dist < 3.5) {
+      const lastAte = eatCooldowns.get(pellet.id) ?? 0;
+      if (nowMs - lastAte > 2200) {
+        eatCooldowns.set(pellet.id, nowMs);
+        onEatPellet(pellet.id, s.id);
+      }
+      pose.waitTimer = 0.6;
+    } else if (dist < 2.5) {
+      pose.waitTimer = isZooming ? 0.15 : 0.8 + Math.random() * 2.2;
+      if (s.status === 'stressed' && !isPlanktonicLarva) {
+        // Stressed shrimp hide near moss/hiding-spot decor or back-left filter corner
+        const hidingDecor = tank.decor.find((d) => getDecorItem(d.itemId)?.isHidingSpot);
+        const hideX = hidingDecor ? hidingDecor.x : b.x + 18;
+        const hideY = hidingDecor ? Math.min(maxY, hidingDecor.y + 4) : maxY - 4;
+        pose.targetX = Math.max(minX, Math.min(maxX, hideX + (Math.random() * 16 - 8)));
+        pose.targetY = Math.max(minY, Math.min(maxY, hideY + (Math.random() * 8 - 4)));
+      } else {
+        pose.targetX = minX + Math.random() * (maxX - minX);
+        pose.targetY = isPlanktonicLarva
+          ? minY + Math.random() * Math.max(12, (maxY - minY) * 0.65)
+          : isZooming
+            ? minY + Math.random() * (maxY - minY)
+            : maxY - Math.random() * (s.lifeStage === 'shrimplet' ? 14 : 38);
+      }
+    } else {
+      const step = Math.min(dist, speed * dt);
+      pose.x += (dx / dist) * step;
+      pose.y += (dy / dist) * step;
+      if (Math.abs(dx) > 0.3) {
+        pose.facing = dx > 0 ? 'right' : 'left';
+      }
+    }
+  }
+
+  // Update rising air-driven filter bubbles (Sponge & UGF filters; HOB has no air uplift)
+  const filterEq = tank.equipment.find((e) => e.slot === 'filter');
+  const hasAirDrivenFilter = Boolean(filterEq && filterEq.itemId !== 'filter_hob');
+  if (hasAirDrivenFilter && bubbles.length < 10 && Math.random() < dt * 4) {
+    bubbles.push({
+      x: b.x + 17 + (Math.random() * 4 - 2),
+      y: b.substrateY - 26,
+      speed: 14 + Math.random() * 10,
+    });
+  }
+  for (let i = bubbles.length - 1; i >= 0; i--) {
+    const bub = bubbles[i]!;
+    bub.y -= bub.speed * dt;
+    if (bub.y < b.waterlineY) {
+      bubbles.splice(i, 1);
+    }
+  }
+}

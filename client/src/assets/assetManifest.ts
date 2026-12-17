@@ -1,161 +1,193 @@
-import { DECOR_CATALOG, HAT_CATALOG, JAR_CATALOG, SHRIMP_CATALOG } from '@shrimply/shared';
-import { JAR_RECT } from '../game/tankVisuals';
-
-export type PlaceholderShape = 'rect' | 'circle' | 'diamond' | 'arch' | 'jar' | 'plant' | 'surface_plant';
+import {
+  CONSUMABLE_CATALOG,
+  DECOR_CATALOG,
+  EQUIPMENT_CATALOG,
+  HAT_CATALOG,
+  SPECIES_CATALOG,
+  SUBSTRATE_CATALOG,
+  VESSEL_CATALOG,
+} from '@shrimply/shared';
 
 export interface AssetSpec {
   key: string;
-  /** Optional path under client/public/assets/ for author-supplied pixel art PNGs. */
   src?: string;
-  /** Number of horizontal animation frames in the sprite sheet (defaults to 1). */
-  frames?: number;
-  /** Milliseconds per animation frame when `frames > 1` (defaults to 220). */
-  frameDurationMs?: number;
   width: number;
   height: number;
+  frames?: number;
   placeholder: {
-    shape: PlaceholderShape;
+    shape: 'rect' | 'circle' | 'rounded' | 'triangle';
     color: string;
     accentColor?: string;
   };
 }
 
 /**
- * Drop-in overrides for author-supplied pixel-art PNGs in `client/public/assets/`.
- * Add an entry here (e.g. `shrimp_red_cherry: { src: '/assets/shrimp/red_cherry.png', frames: 4 }`)
- * to swap out any placeholder with zero simulation changes.
+ * Author-supplied PNG drop-in overrides.
+ * Drop transparent 1x pixel-art PNGs into `client/public/assets/` and add an entry here
+ * (e.g. `shrimp_neo_red_cherry: { src: '/assets/shrimp_neo_red_cherry.png', frames: 4 }`)
+ * — zero renderer or simulation code edits required!
  */
-export const ASSET_OVERRIDES: Partial<
-  Record<string, Pick<AssetSpec, 'src' | 'frames' | 'frameDurationMs'>>
-> = {};
+export const ASSET_OVERRIDES: Partial<Record<string, { src: string; frames?: number }>> = {};
 
-function buildManifest(): Record<string, AssetSpec> {
-  const manifest: Record<string, AssetSpec> = {};
-
-  // Shrimp species from shared catalog
-  for (const species of SHRIMP_CATALOG) {
-    manifest[species.assetKey] = {
-      key: species.assetKey,
-      width: species.width,
-      height: species.height,
-      placeholder: {
-        shape: 'rect',
-        color: species.placeholderColor,
-        accentColor: species.accentColor,
-      },
-    };
-  }
-
-  // Decor items from shared catalog
-  for (const decor of DECOR_CATALOG) {
-    let shape: PlaceholderShape = 'rect';
-    let accentColor: string | undefined;
-    if (decor.layer === 'surface') {
-      shape = 'surface_plant';
-      accentColor = '#2D6A4F';
-    } else if (decor.decorId === 'marimo_moss_ball') {
-      shape = 'circle';
-    } else if (decor.decorId === 'mini_torii') {
-      shape = 'arch';
-    } else if (decor.category === 'plants') {
-      shape = 'plant';
-    }
-
-    manifest[decor.assetKey] = {
-      key: decor.assetKey,
-      width: decor.width,
-      height: decor.height,
-      placeholder: {
-        shape,
-        color: decor.placeholderColor,
-        ...(accentColor ? { accentColor } : {}),
-      },
-    };
-  }
-
-  // Jar tiers from shared catalog
-  for (const jar of JAR_CATALOG) {
-    manifest[jar.assetKey] = {
-      key: jar.assetKey,
-      width: JAR_RECT.width,
-      height: JAR_RECT.height,
-      placeholder: {
-        shape: 'jar',
-        color: jar.placeholderColor,
-      },
-    };
-  }
-
-  // Shrimp hats from shared catalog
-  for (const hat of HAT_CATALOG) {
-    manifest[hat.assetKey] = {
-      key: hat.assetKey,
-      width: hat.width,
-      height: hat.height,
-      placeholder: {
-        shape: 'rect',
-        color: hat.placeholderColor,
-        accentColor: hat.accentColor,
-      },
-    };
-  }
-
-  // Shared game objects (pellets, pearls, bubbles)
-  manifest['item_food_pellet'] = {
-    key: 'item_food_pellet',
-    width: 3,
-    height: 3,
-    placeholder: {
-      shape: 'rect',
-      color: '#8D5B4C',
-    },
+function withOverride(spec: AssetSpec): AssetSpec {
+  const ov = ASSET_OVERRIDES[spec.key];
+  if (!ov) return spec;
+  return {
+    ...spec,
+    src: ov.src,
+    frames: ov.frames ?? spec.frames,
   };
-
-  manifest['item_molt_pearl'] = {
-    key: 'item_molt_pearl',
-    width: 5,
-    height: 5,
-    placeholder: {
-      shape: 'diamond',
-      color: '#F8F9FA',
-      accentColor: '#A8DADC',
-    },
-  };
-
-  manifest['tool_algae_scraper'] = {
-    key: 'tool_algae_scraper',
-    width: 12,
-    height: 8,
-    placeholder: {
-      shape: 'rect',
-      color: '#E07A5F',
-      accentColor: '#2F3E46',
-    },
-  };
-
-  // Apply any creator-supplied pixel-art overrides
-  for (const [key, override] of Object.entries(ASSET_OVERRIDES)) {
-    const existing = manifest[key];
-    if (existing && override) {
-      manifest[key] = { ...existing, ...override };
-    }
-  }
-
-  return manifest;
 }
 
-export const ASSET_MANIFEST: Record<string, AssetSpec> = buildManifest();
+const manifest: Record<string, AssetSpec> = {};
 
-export function getAssetSpec(key: string): AssetSpec {
-  const spec = ASSET_MANIFEST[key];
-  if (spec) return spec;
-  return {
-    key,
-    width: 10,
-    height: 10,
+// Register all shrimp species & morphs
+for (const sp of SPECIES_CATALOG) {
+  manifest[sp.assetKey] = withOverride({
+    key: sp.assetKey,
+    width: 12,
+    height: 8,
+    frames: 1,
+    placeholder: {
+      shape: 'rounded',
+      color: sp.placeholderColor,
+      accentColor: sp.accentColor,
+    },
+  });
+}
+
+// Register all equipment hardware
+for (const eq of EQUIPMENT_CATALOG) {
+  manifest[eq.assetKey] = withOverride({
+    key: eq.assetKey,
+    width: eq.width,
+    height: eq.height,
     placeholder: {
       shape: 'rect',
-      color: '#D4A373',
+      color: eq.placeholderColor,
+      accentColor: eq.accentColor,
     },
-  };
+  });
+}
+
+// Register substrates
+for (const sub of SUBSTRATE_CATALOG) {
+  manifest[sub.assetKey] = withOverride({
+    key: sub.assetKey,
+    width: 32,
+    height: 12,
+    placeholder: {
+      shape: 'rect',
+      color: sub.placeholderColor,
+      accentColor: sub.exhaustedColor,
+    },
+  });
+}
+
+// Register consumables, botanicals, foods, testing tools
+for (const c of CONSUMABLE_CATALOG) {
+  const isFood = c.category === 'food';
+  const isBotanical = c.category === 'botanical';
+  manifest[c.assetKey] = withOverride({
+    key: c.assetKey,
+    width: isFood ? 4 : 12,
+    height: isFood ? 4 : isBotanical ? 6 : 8,
+    placeholder: {
+      shape: 'rounded',
+      color: c.placeholderColor,
+      accentColor: c.accentColor,
+    },
+  });
+}
+
+// Register decor
+for (const d of DECOR_CATALOG) {
+  manifest[d.assetKey] = withOverride({
+    key: d.assetKey,
+    width: d.width,
+    height: d.height,
+    placeholder: {
+      shape: d.category === 'plants' ? 'circle' : 'rounded',
+      color: d.placeholderColor,
+    },
+  });
+}
+
+// Register cosmetic Shrimp Hats
+for (const h of HAT_CATALOG) {
+  manifest[h.assetKey] = withOverride({
+    key: h.assetKey,
+    width: h.width,
+    height: h.height,
+    placeholder: {
+      shape: 'rounded',
+      color: h.placeholderColor,
+      accentColor: h.accentColor,
+    },
+  });
+}
+
+// Register vessels
+for (const v of VESSEL_CATALOG) {
+  manifest[v.assetKey] = withOverride({
+    key: v.assetKey,
+    width: v.bounds.width,
+    height: v.bounds.height,
+    placeholder: {
+      shape: 'rect',
+      color: '#D8ECF2',
+      accentColor: '#2F3E46',
+    },
+  });
+}
+
+// Register biological & tool visual cues (swappable PNGs)
+manifest['cue_saddle'] = withOverride({
+  key: 'cue_saddle',
+  width: 2,
+  height: 1,
+  placeholder: { shape: 'rect', color: '#F4D35E' },
+});
+manifest['cue_berried'] = withOverride({
+  key: 'cue_berried',
+  width: 5,
+  height: 2,
+  placeholder: { shape: 'circle', color: '#F4A261' },
+});
+manifest['cue_wrod'] = withOverride({
+  key: 'cue_wrod',
+  width: 1,
+  height: 6,
+  placeholder: { shape: 'rect', color: '#FFFFFF' },
+});
+manifest['cue_dead_shrimp'] = withOverride({
+  key: 'cue_dead_shrimp',
+  width: 12,
+  height: 8,
+  placeholder: { shape: 'rect', color: '#D8B4A0', accentColor: '#B89B8C' },
+});
+manifest['cue_zoea_larva'] = withOverride({
+  key: 'cue_zoea_larva',
+  width: 5,
+  height: 4,
+  placeholder: { shape: 'rounded', color: '#FFD6E0', accentColor: '#FF9EB5' },
+});
+manifest['cue_drip_cup'] = withOverride({
+  key: 'cue_drip_cup',
+  width: 32,
+  height: 24,
+  placeholder: { shape: 'rect', color: '#CAF0F8', accentColor: '#0077B6' },
+});
+
+export const ASSET_MANIFEST: Readonly<Record<string, AssetSpec>> = manifest;
+
+const FALLBACK_ASSET: AssetSpec = {
+  key: 'fallback',
+  width: 10,
+  height: 10,
+  placeholder: { shape: 'rect', color: '#E07A5F' },
+};
+
+export function getAssetSpec(key: string): AssetSpec {
+  return ASSET_MANIFEST[key] ?? FALLBACK_ASSET;
 }

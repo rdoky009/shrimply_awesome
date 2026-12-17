@@ -1,91 +1,60 @@
-export const SIM_CONFIG = {
-  /** Per-shrimp food & pellet constants. */
-  MIN_SHRIMP_FOOD_LEVEL: 0,
-  MAX_SHRIMP_FOOD_LEVEL: 100,
-  STARTING_SHRIMP_FOOD_LEVEL: 65,
-  ADULT_FOOD_DECAY_PER_HOUR: 2.5,
-  SHRIMPLET_FOOD_DECAY_PER_HOUR: 3.5,
-  /** Shrimp ignore pellets at >= 85; hungry shrimp (< 85) nibble up to 100. */
-  SHRIMP_HUNGRY_THRESHOLD: 85,
-  PELLET_INITIAL_BITES: 3,
-  PELLET_FOOD_PER_BITE: 10,
-  MAX_PELLETS: 24,
-  PELLET_MIN_EAT_AGE_SECONDS: 0.4,
-  PELLET_SPOIL_SECONDS: 2 * 3600,
-  PELLET_SPOIL_CLARITY_PENALTY_PER_BITE: 2.0,
-  PELLET_SPOIL_ALGAE_BONUS_PER_BITE: 1.5,
+export const APP_NAME = 'Shrimply Awesome';
 
-  /** Base hourly environment rates (tunable in one place). */
-  WATER_CLARITY_DECAY_PER_HOUR: 1.2,
-  WATER_CLARITY_OVERCROWD_DECAY_PER_HOUR: 1.0,
-  /** Minimum water clarity floor (murky, never completely dead/unrecoverable). */
-  MIN_WATER_CLARITY: 5,
+export const VIRTUAL_WIDTH = 320;
+export const VIRTUAL_HEIGHT = 200;
 
-  ALGAE_GROWTH_PER_HOUR: 1.8,
-  /** Maximum fractional reduction in algae growth from plants + Amano shrimp. */
-  MAX_ALGAE_REDUCTION_BONUS: 0.65,
-  THICK_ALGAE_THRESHOLD: 80,
+export const SIM_STEP_SECONDS = 300; // 5-minute fixed simulation buckets
+export const MAX_CATCHUP_SECONDS = 7 * 24 * 3600; // cap catch-up at 7 real days
 
-  /** Sweet spots. */
-  FOOD_SWEET_MIN: 40,
-  ALGAE_SWEET_MIN: 10,
-  ALGAE_SWEET_MAX: 35,
-  ALGAE_NOTICEABLE_THRESHOLD: 50,
+export const OFFLINE_HEALTH_FLOOR = 20;
+export const POST_LOGIN_GRACE_MINUTES = 10;
+export const WROD_GRACE_HOURS = 3;
+export const DRIP_ACCLIMATION_MINUTES = 15;
+export const STALE_TEST_HOURS = 24;
 
-  /** Wellness weights (must sum to 1.0). */
-  WELLNESS_WEIGHT_WATER: 0.3,
-  WELLNESS_WEIGHT_FOOD: 0.25,
-  WELLNESS_WEIGHT_ALGAE: 0.25,
-  WELLNESS_WEIGHT_COMFORT: 0.2,
+export const AMBIENT_ROOM_TEMP_C = 22.0;
+export const EVAPORATION_PCT_PER_DAY = 4.0;
 
-  /** Mood thresholds. */
-  THRIVING_THRESHOLD: 75,
-  CONTENT_THRESHOLD: 40,
+// Cycled threshold & nitrifier stall
+export const CYCLED_AOB_MIN = 80;
+export const CYCLED_NOB_MIN = 80;
+export const CYCLED_NH3_MAX = 0.05;
+export const CYCLED_NO2_MAX = 0.05;
+export const NITRIFIER_STALL_THRESHOLD = 5.0; // >5 ppm TAN or NO2 stalls nitrifiers
 
-  /** Comfort calculation. */
-  BASE_COMFORT_SCORE: 45,
-  OVERCROWD_COMFORT_PENALTY_PER_SHRIMP: 15,
+// Sulawesi 8.5 external CO2 + aeration prep loop
+export const SULAWESI_85_PREP_HOURS = 4;
+export const SULAWESI_85_BATCHES_PER_PREP = 3;
 
-  /** Economy: Molts & Pearls. */
-  STARTING_PEARLS: 50,
-  MAX_COLLECTIBLES: 10,
-  MOLT_ROLL_INTERVAL_SECONDS: 3600, // Roll once per hour
-  BASE_MOLT_CHANCE_PER_SHRIMP_PER_HOUR: 0.12,
-  THRIVING_MOLT_MULTIPLIER: 1.5,
-  BASE_PEARL_VALUE: 5,
-  RESTORATION_BONUS_PEARLS: 15,
-  ALGAE_SCRAPE_BONUS_THRESHOLD: 25,
-  ALGAE_SCRAPE_BONUS_PEARLS: 5,
+// Brackish / TDS meter constants
+export const BRACKISH_TDS_THRESHOLD = 1500;
+export const TDS_PEN_MAX_PPM = 999;
+export const SG_TDS_DIVISOR = 1_350_000;
 
-  /** Breeding & Shrimplets. */
-  BREEDING_ROLL_INTERVAL_SECONDS: 3600, // Roll once per hour
-  THRIVING_BREEDING_CHANCE_PER_HOUR: 0.08,
-  CONTENT_BREEDING_CHANCE_PER_HOUR: 0.015,
-  BERRIED_INCUBATION_SECONDS: 5 * 3600, // 5 hours
-  SHRIMPLET_MATURITY_SECONDS: 18 * 3600, // 18 hours
-  WHIMSICAL_MUTATION_CHANCE: 0.45,
+// Emerson (1975) un-ionized NH3 toxicity thresholds (mg/L)
+export const NH3_CHRONIC_THRESHOLD = 0.015;
+export const NH3_ACUTE_THRESHOLD = 0.03;
+export const NH3_SEVERE_THRESHOLD = 0.05;
 
-  /** Player action defaults. */
-  DEFAULT_WATER_REFRESH_AMOUNT: 30,
-  WATER_REFRESH_COOLDOWN_SECONDS: 30,
+// Osmotic shock thresholds
+export const SHOCK_WATER_CHANGE_PCT = 30;
+export const SHOCK_TDS_DELTA = 35;
+export const SHOCK_SG_DELTA = 0.002;
+export const SHOCK_PH_DELTA = 0.4;
+export const SHOCK_TEMP_DELTA = 3.0;
 
-  /** Step integration bounds. */
-  FINE_STEP_SECONDS: 60, // 1-minute steps
-  COARSE_STEP_SECONDS: 300, // 5-minute steps
-  FINE_STEP_CUTOFF_SECONDS: 7 * 24 * 3600, // Use 1-min steps up to 7 days
-  FAST_FORWARD_CUTOFF_SECONDS: 30 * 24 * 3600, // Analytical fast-forward beyond 30 days
-} as const;
+// Starter economy & anti-soft-lock
+export const STARTER_CASH_CENTS = 3500; // $35.00
+export const RESCUE_CASH_THRESHOLD_CENTS = 1500; // $15.00
+export const RESCUE_COOLDOWN_HOURS = 24;
+export const MAX_RACK_SLOTS = 8;
 
-/** Logical water & substrate bounds inside the jar in virtual pixels. */
-export const TANK_WATER_BOUNDS = {
-  waterX: 76,
-  waterY: 42,
-  waterWidth: 168,
-  substrateY: 146,
-} as const;
+export function clamp(value: number, min: number, max: number): number {
+  if (Number.isNaN(value)) return min;
+  return Math.max(min, Math.min(max, value));
+}
 
-/** Default virtual-pixel footprint when a placed decor ID is missing from the catalog. */
-export const DEFAULT_DECOR_DIMENSIONS = {
-  width: 16,
-  height: 16,
-} as const;
+export function roundTo(value: number, decimals: number): number {
+  const factor = 10 ** decimals;
+  return Math.round(value * factor) / factor;
+}

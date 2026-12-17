@@ -20,7 +20,7 @@ Every hardcore biological state is readable directly on the pixel canvas without
 | Entity / State | Virtual Size | Placeholder Visual | Live Gameplay Cues |
 | :--- | :--- | :--- | :--- |
 | **Adult Shrimp** | `12 × 8` px | Species base color + accent stripe (Caridina) + 1px eye dot (`#FF9F1C` for Orange Eye!). | **Grade opacity:** Low grades look slightly translucent; `SS/SSS` glow with rich solid pigment.<br>**Saddled (Female):** Tiny yellow/gold 2×1px dot behind the head.<br>**Berried:** 3 tiny egg dots under the tail.<br>**Zoomies:** Rapid darting swim animation after a female molts.<br>**Stressed:** Desaturated tint + hides near moss/filter.<br>**WROD Warning:** Distinct **1px bright white vertical ring** behind the carapace!<br>**Acclimating:** Shown inside a corner drip-cup overlay with falling water drops. |
-| **Shrimplet** | `5 × 4` px | Mini colored pixel square. | Stays near moss, sponge filter, and botanicals grazing biofilm. |
+| **Shrimplet / Zoea** | `5 × 4` px | Mini colored pixel square (benthic) or floating pale-pink larva (*Opae Ula* planktonic zoea). | Benthic shrimplets graze moss/biofilm; *Opae Ula* zoea float yolk-fed in the water column. |
 | **Dead Shrimp** | `12 × 8` px | Pale pinkish-gray flipped silhouette on substrate until netted/removed. | Gently warns player to remove before it adds `NH3`! |
 | **Sponge Filter / HOB / UGF** | `16 × 24` px | Distinct pixel silhouettes mounted in back corners with rising 1px air bubbles. | Unseeded/new sponge looks clean gray; mature biofilm-rich sponge tints warm olive-brown. |
 | **Heater / Cooling Fan** | `6 × 22` / `14 × 8` px | Glass tube with tiny red heating LED / top-rim spinning pixel fan blades. | LED glows amber when actively heating. |
@@ -41,15 +41,15 @@ The UI feels like a clean, atmospheric **breeder's workbench**—never an overwh
 - **Breeder Header:** Cash (`$`) balance, Breeder Reputation badge, RO/DI status indicator, and quick buttons for **Shop**, **Market (Sell)**, **Journal**, **Sound**, and **Account**.
 
 ### Side Parameter Clipboard (Stale-Until-Tested)
-- Displays the tank's **Water Log** clipboard: `NH3`, `NO2`, `NO3`, `pH`, `GH`, `KH`, `TDS`, `Temp`, and `Soil Buffer %`.
+- Displays the tank's **Water Log** clipboard: `TAN (NH3/NH4+)` (with live computed un-ionized `NH3` toxicity readout!), `NO2`, `NO3`, `pH`, `GH`, `KH`, `TDS`, `Salinity (SG)` (for brackish), `Temp`, and `Soil Buffer %`.
 - Readings show their **last tested value + timestamp** (e.g., `pH 6.1 · 4h ago`). Values older than 24h fade to italicized stale text until re-tested; installed **Thermometer** updates `Temp` live.
 
 ### Bottom Tactile Tool Dock
 1. **Net & Grading Cup (Inspect / Cull / Move):** Click any shrimp to scoop it into a pixel **Grading Cup** modal showing:
    - Species, Sex (`♂`/`♀`), Color Line, Grade Tier (`Fire Red — 82/100` or `SSS PRL`), visible genetics (e.g., `Carries hidden TB gene?` shown for bred Mischlings), Parents/Lineage, Health/Stress/Food bars, and optional **Shrimp Hat** equip.
    - Quick actions: **Move to Another Tank** (triggers **Drip Acclimation** if parameters differ), **Send to Cull Tank**, **Remove Dead**, or **Queue for Sale**.
-2. **Water Testing Kit:** Opens a tactile **Color-Matching Vial Tray**—click `Test NH3/NO2/NO3/pH` (consumes 1 Master Kit reagent), `Test GH/KH` (consumes 1 GH/KH reagent), or `Dip TDS Pen` (free if owned) with animated vial color fills.
-3. **Water Prep & Maintenance:** Perform **Top-Off** (Pure RO vs. Tap), **Water Change** (`10%`, `20%`, `30%+` with source mix selector & live ΔTDS/ΔpH shock warning!), **Dose Ammonia / Quick-Start** (for uncycled tanks), or **Seed Sponge** from another mature tank.
+2. **Water Testing Kit:** Opens a tactile **Color-Matching Vial Tray**—click `Test TAN/NO2/NO3/pH` (consumes 1 Master Kit reagent and computes toxic un-ionized `NH3`), `Test GH/KH` (consumes 1 GH/KH reagent), `Dip TDS Pen` (free freshwater check), or `Read Refractometer` (free brackish `SG` check).
+3. **Water Prep & Maintenance:** Perform **Top-Off** (Pure RO vs. Tap), **Water Change** (`10%`, `20%`, `30%+` with source mix selector—including instant **Sulawesi 7.5** and CO₂-prepped **Sulawesi 8.5**—plus live ΔTDS/ΔpH shock warning!), **Dose Ammonia / Quick-Start** (with high-leach soil warning), **Seed Sponge** (with pH-affinity note), or **UGF Hot-Swap** (zero-shock active soil swap).
 4. **Feed:** Select owned food (`Basic Pellet`, `Snowflake`, `Mineral Ball`, `Bacter AE`) and click to drop—aim for the **Glass Feeding Dish** to avoid fouling the soil.
 5. **Algae Scraper:** Click-and-drag across the tank glass to scrub algae patches cell-by-cell.
 6. **Aquascape & Hardware:** Install/swap filters, heaters, coolers, lights, botanicals, plants, hardscape, and whimsical trinkets.

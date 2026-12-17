@@ -1,4 +1,4 @@
-import { ASSET_MANIFEST, type AssetSpec, getAssetSpec } from './assetManifest';
+import { type AssetSpec, getAssetSpec } from './assetManifest';
 
 export interface LoadedAsset {
   spec: AssetSpec;
@@ -39,12 +39,6 @@ class SpriteLoader {
     }
 
     return { spec, image: null };
-  }
-
-  preloadAll(): void {
-    for (const key of Object.keys(ASSET_MANIFEST)) {
-      this.getAsset(key);
-    }
   }
 }
 

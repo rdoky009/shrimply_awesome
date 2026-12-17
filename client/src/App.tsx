@@ -1,605 +1,484 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  DECOR_BY_ID,
-  HAT_BY_ID,
-  JAR_BY_ID,
-  SHRIMP_BY_ID,
-  SIM_CONFIG,
-  applyPlayerAction,
-  applyShopPurchase,
-  clampPlacedDecorList,
-  createStarterTank,
-  simulateElapsedTime,
-  type ShopPurchaseKind,
-  type SimulationEvent,
-  type TankState,
-} from '@shrimply/shared';
-import {
-  type AuthUser,
-  buyShopItem,
-  getActiveTank,
-  getMe,
-  logoutUser,
-} from './api/client';
-import { spriteLoader } from './assets/SpriteLoader';
-import { cozyAudio } from './audio/cozyAudio';
-import { AuthModal } from './components/AuthModal';
-import { DecorTray } from './components/DecorTray';
-import { JournalModal } from './components/JournalModal';
-import { ShopModal, type ShopTab } from './components/ShopModal';
-import { ShrimpInspectPanel } from './components/ShrimpInspectPanel';
-import { TankMeters } from './components/TankMeters';
-import { ToolDock } from './components/ToolDock';
-import { TopBar } from './components/TopBar';
-import type { ActiveTool } from './game/renderer';
-import {
-  JAR_RECT,
-  type PelletBiteEvent,
   VIRTUAL_HEIGHT,
   VIRTUAL_WIDTH,
-  addFloatingText,
-  clearTransientCrumbs,
-  createTankVisualWorld,
-  getDefaultDecorPlacement,
-  reconcileAlgaeGrid,
-  syncAlgaeGridToLevel,
-  syncVisualWorldWithTank,
-} from './game/tankVisuals';
-import { useCloudTankSync } from './hooks/useCloudTankSync';
-import { usePreviewClock } from './hooks/usePreviewClock';
-import { useTerrariumCanvas } from './hooks/useTerrariumCanvas';
+  tickTankSnapshotTimers,
+  type BuyItemRequest,
+  type JournalEntry,
+  type MarketResponse,
+  type SellRequest,
+  type TankAction,
+  type TankSnapshot,
+  type TankSummary,
+  type UserProfile,
+} from '@shrimply/shared';
+import { api } from './api/client';
+import { cozyAudio } from './audio/cozyAudio';
+import { AuthModal } from './components/AuthModal';
+import { GradingCupModal } from './components/GradingCupModal';
+import { HardwareModal } from './components/HardwareModal';
+import { JournalModal } from './components/JournalModal';
+import { MarketModal } from './components/MarketModal';
+import { RackSwitcher } from './components/RackSwitcher';
+import { ShopModal } from './components/ShopModal';
+import { TestKitModal } from './components/TestKitModal';
+import { TopBar } from './components/TopBar';
+import { ToolDock } from './components/ToolDock';
+import { WaterLogClipboard } from './components/WaterLogClipboard';
+import { WaterPrepModal } from './components/WaterPrepModal';
+import { useTankCanvas, type ActiveTool } from './hooks/useTankCanvas';
+import { formatCash } from './utils/format';
 import './styles.css';
 
-function normalizeTank(tankState: TankState): TankState {
-  return {
-    ...tankState,
-    placedDecor: clampPlacedDecorList(tankState.placedDecor),
-  };
-}
-
-function createLocalPreviewTank(): TankState {
-  const starter = normalizeTank(
-    createStarterTank({
-      id: 'local_starter_tank',
-      name: 'Sunlit Desk Jar',
-      nowIso: new Date().toISOString(),
-    }),
-  );
-  // Start with a little algae and 1 collectible pearl so tools are immediately fun to try
-  starter.stats.algaeLevel = 32;
-  starter.collectibles.push({
-    id: 'starter_pearl_1',
-    kind: 'molt_pearl',
-    pearlValue: SIM_CONFIG.BASE_PEARL_VALUE,
-    x: JAR_RECT.waterX + 128,
-    y: JAR_RECT.substrateY - 5,
-    spawnedAt: starter.lastSimulatedAt,
-  });
-  return starter;
-}
-
 export function App() {
-  const [tank, setTank] = useState<TankState>(createLocalPreviewTank);
-  const [activeTool, setActiveTool] = useState<ActiveTool>('inspect');
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [tanks, setTanks] = useState<TankSummary[]>([]);
+  const [activeTank, setActiveTank] = useState<TankSnapshot | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const [activeTool, setActiveTool] = useState<ActiveTool>('net');
+  const [selectedFoodId, setSelectedFoodId] = useState('food_basic_pellet');
   const [selectedShrimpId, setSelectedShrimpId] = useState<string | null>(null);
-  const [selectedDecorId, setSelectedDecorId] = useState<string | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string>(
-    'Welcome to your cozy shrimp jar! Try scrubbing algae, feeding, or collecting the pearl.',
-  );
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [showAuthModal, setShowAuthModal] = useState(false);
-  const [showShop, setShowShop] = useState(false);
-  const [shopInitialTab, setShopInitialTab] = useState<ShopTab>('shrimp');
-  const [showJournal, setShowJournal] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(false);
+  const activeTankRef = useRef<TankSnapshot | null>(null);
+  activeTankRef.current = activeTank;
 
-  const tankRef = useRef<TankState>(tank);
-  const worldRef = useRef(createTankVisualWorld(tank));
+  const [showAuth, setShowAuth] = useState(false);
+  const [showShop, setShowShop] = useState(false);
+  const [showTestKit, setShowTestKit] = useState(false);
+  const [showWaterPrep, setShowWaterPrep] = useState(false);
+  const [showHardware, setShowHardware] = useState(false);
+  const [marketData, setMarketData] = useState<MarketResponse | null>(null);
+  const [queuedSaleIds, setQueuedSaleIds] = useState<string[]>([]);
+  const [journalEntries, setJournalEntries] = useState<JournalEntry[] | null>(null);
 
-  tankRef.current = tank;
-
-  const { getSimNowIso, resetPreviewClock, advancePreviewClock } = usePreviewClock(tankRef);
-
-  // Preload any author-supplied sprites
-  useEffect(() => {
-    spriteLoader.preloadAll();
+  const notify = useCallback((msg: string) => {
+    setToast(msg);
   }, []);
 
-  const announceSimEvents = useCallback((events: SimulationEvent[]) => {
-    for (const ev of events) {
-      if (ev.type === 'shrimp_berried') {
-        addFloatingText(worldRef.current, 160, 62, 'Berried!', '#F2CC8F');
-        setStatusMessage('One of your shrimp is berried with tiny golden eggs!');
-      } else if (ev.type === 'shrimplet_hatched') {
-        const sp = SHRIMP_BY_ID[ev.speciesId];
-        addFloatingText(
-          worldRef.current,
-          160,
-          52,
-          ev.isWhimsical ? `Whimsical ${sp?.displayName ?? 'Hatch'}!` : 'New Shrimplet!',
-          '#F2CC8F',
-        );
-        setStatusMessage(
-          ev.isWhimsical
-            ? `A rare whimsical ${sp?.displayName ?? ev.speciesId} shrimplet hatched!`
-            : `A tiny ${sp?.displayName ?? ev.speciesId} shrimplet hatched!`,
-        );
-      } else if (ev.type === 'species_discovered') {
-        const sp = SHRIMP_BY_ID[ev.speciesId];
-        cozyAudio.playPearlChime();
-        addFloatingText(worldRef.current, 160, 42, `Journal +${ev.bonusPearls}`, '#D8F3DC');
-        setStatusMessage(
-          `Discovered ${sp?.displayName ?? ev.speciesId} in your Shrimp Journal (+${ev.bonusPearls} Pearls)!`,
-        );
-      } else if (ev.type === 'restoration_bonus') {
-        cozyAudio.playPearlChime();
-        addFloatingText(worldRef.current, 160, 56, `Thriving! +${ev.bonusPearls}`, '#D8F3DC');
-        setStatusMessage(`Your shrimp perked right up! +${ev.bonusPearls} restoration Pearls.`);
-      } else if (ev.type === 'algae_scrape_bonus') {
-        cozyAudio.playPearlChime();
-        addFloatingText(worldRef.current, 160, 70, `+${ev.bonusPearls} Pearls!`, '#F2CC8F');
-        setStatusMessage(`Sparkling glass! Earned +${ev.bonusPearls} bonus Pearls.`);
-      }
-    }
-  }, []);
-
-  const runtime = useMemo(
-    () => ({
-      tankRef,
-      worldRef,
-      setTank,
-      announceSimEvents,
-    }),
-    [announceSimEvents],
-  );
-
-  const { syncActionToCloud, resetCloudSync, setKnownServerPellets } = useCloudTankSync({
-    user,
-    runtime,
-    normalizeTank,
-  });
-
-  const loadCloudTank = useCallback(async () => {
-    const res = await getActiveTank();
-    const syncedTank = normalizeTank(res.tank);
-    resetPreviewClock();
-    resetCloudSync(syncedTank.pellets);
-    tankRef.current = syncedTank;
-    setTank(syncedTank);
-    syncAlgaeGridToLevel(worldRef.current, syncedTank.stats.algaeLevel);
-    announceSimEvents(res.events);
-    if (res.elapsedSeconds > 60 && res.events.length === 0) {
-      const mins = Math.round(res.elapsedSeconds / 60);
-      setStatusMessage(`Cloud synced! Caught up ${mins} min of real-time tank life.`);
-    }
-  }, [announceSimEvents, resetCloudSync, resetPreviewClock]);
-
-  // Check for existing cloud session on startup
   useEffect(() => {
-    let active = true;
-    getMe()
-      .then(async ({ user: me }) => {
-        if (!active) return;
-        setUser(me);
-        await loadCloudTank();
-      })
-      .catch(() => {
-        // Offline or not logged in — stay in seamless local preview mode
-      });
-    return () => {
-      active = false;
-    };
-  }, [loadCloudTank]);
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [toast]);
 
-  const handleFeedPellet = useCallback(
-    (x: number, tempPelletId: string) => {
-      const nowIso = getSimNowIso();
-      const res = applyPlayerAction(
-        tankRef.current,
-        { type: 'FEED', x, pelletId: tempPelletId },
-        nowIso,
-      );
-      tankRef.current = res.state;
-      setTank(res.state);
-      syncVisualWorldWithTank(worldRef.current, res.state);
-      if (res.events.length > 0) {
-        announceSimEvents(res.events);
-      }
-      void syncActionToCloud({ type: 'FEED', x }, { tempPelletId });
-    },
-    [announceSimEvents, getSimNowIso, syncActionToCloud],
-  );
-
-  const handlePelletBites = useCallback(
-    (bites: PelletBiteEvent[]) => {
-      if (bites.length === 0) return;
-      const nowIso = getSimNowIso();
-      let nextState = tankRef.current;
-      const allEvents: SimulationEvent[] = [];
-      for (const bite of bites) {
-        const res = applyPlayerAction(
-          nextState,
-          { type: 'EAT_PELLET', pelletId: bite.pelletId, shrimpId: bite.shrimpId },
-          nowIso,
-        );
-        nextState = res.state;
-        if (res.events.length > 0) {
-          allEvents.push(...res.events);
+  const loadRackAndSelect = useCallback(
+    async (preferredTankId?: string) => {
+      const rack = await api.listTanks();
+      setUser(rack.user);
+      setTanks(rack.tanks);
+      const targetId = preferredTankId ?? rack.tanks[0]?.id;
+      if (targetId) {
+        const detail = await api.getTank(targetId);
+        setUser(detail.user);
+        setActiveTank(detail.tank);
+        if (detail.events.length > 0) {
+          notify(detail.events[detail.events.length - 1]!.message);
         }
-      }
-      tankRef.current = nextState;
-      setTank(nextState);
-      if (allEvents.length > 0) {
-        announceSimEvents(allEvents);
-      }
-      for (const bite of bites) {
-        void syncActionToCloud({
-          type: 'EAT_PELLET',
-          pelletId: bite.pelletId,
-          shrimpId: bite.shrimpId,
-        });
+      } else {
+        setActiveTank(null);
       }
     },
-    [announceSimEvents, getSimNowIso, syncActionToCloud],
+    [notify],
   );
+
+  // Initial session check
+  useEffect(() => {
+    api
+      .me()
+      .then(() => loadRackAndSelect())
+      .catch(() => {
+        setUser(null);
+      })
+      .finally(() => setLoading(false));
+  }, [loadRackAndSelect]);
+
+  // Lightweight 1Hz local tick via shared/sim for acclimation timers, pellet expiry & botanicals
+  useEffect(() => {
+    if (!user || !activeTank) return;
+    const tankId = activeTank.id;
+    const id = window.setInterval(() => {
+      const current = activeTankRef.current;
+      if (!current || current.id !== tankId) return;
+      const tick = tickTankSnapshotTimers(current, Date.now());
+      if (tick.changed) {
+        setActiveTank(tick.snapshot);
+      }
+      if (tick.acclimationCompleted || tick.pelletsSpoiled) {
+        api
+          .getTank(tankId, { active: true })
+          .then((detail) => {
+            setUser(detail.user);
+            setActiveTank(detail.tank);
+          })
+          .catch(() => {});
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [user, activeTank?.id]);
+
+  // Periodic background sync every 45s while active
+  useEffect(() => {
+    if (!user || !activeTank) return;
+    const id = window.setInterval(() => {
+      api
+        .getTank(activeTank.id, { active: true })
+        .then((detail) => {
+          setUser(detail.user);
+          setActiveTank(detail.tank);
+          if (detail.events.length > 0) {
+            notify(detail.events[detail.events.length - 1]!.message);
+          }
+        })
+        .catch(() => {});
+    }, 45_000);
+    return () => window.clearInterval(id);
+  }, [user, activeTank?.id, notify]);
+
+  const handleSelectTank = useCallback(
+    async (tankId: string) => {
+      try {
+        const detail = await api.getTank(tankId, { active: true });
+        setUser(detail.user);
+        setActiveTank(detail.tank);
+        setSelectedShrimpId(null);
+        if (detail.events.length > 0) {
+          notify(detail.events[detail.events.length - 1]!.message);
+        }
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Failed to load tank');
+      }
+    },
+    [notify],
+  );
+
+  const handleAction = useCallback(
+    async (action: TankAction) => {
+      if (!activeTank) return;
+      try {
+        const detail = await api.sendAction(activeTank.id, action);
+        setUser(detail.user);
+        setActiveTank(detail.tank);
+        const rack = await api.listTanks({ active: true });
+        setTanks(rack.tanks);
+        if (detail.events.length > 0) {
+          notify(detail.events[detail.events.length - 1]!.message);
+        }
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Action failed');
+      }
+    },
+    [activeTank, notify],
+  );
+
+  const handleCommissionTank = useCallback(
+    async (payload: { name: string; vesselId: string; substrateId: string }) => {
+      try {
+        const detail = await api.commissionTank(payload);
+        setUser(detail.user);
+        setActiveTank(detail.tank);
+        const rack = await api.listTanks({ active: true });
+        setTanks(rack.tanks);
+        notify(`Commissioned ${detail.tank.name} (Uncycled)!`);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Failed to commission tank');
+      }
+    },
+    [notify],
+  );
+
+  const handleBuy = useCallback(
+    async (payload: BuyItemRequest) => {
+      try {
+        const res = await api.buyShopItem(payload);
+        setUser(res.user);
+        if (res.tank) setActiveTank(res.tank);
+        const rack = await api.listTanks({ active: true });
+        setTanks(rack.tanks);
+        notify(res.message);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Purchase failed');
+      }
+    },
+    [notify],
+  );
+
+  const handleOpenMarket = useCallback(async (preselectIds?: string[]) => {
+    try {
+      const m = await api.getMarket();
+      setQueuedSaleIds(preselectIds ?? []);
+      setMarketData(m);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to load market');
+    }
+  }, [notify]);
+
+  const handleSell = useCallback(
+    async (req: SellRequest) => {
+      try {
+        const res = await api.sellShrimp(req);
+        setUser(res.user);
+        setActiveTank(res.tank);
+        const [rack, m] = await Promise.all([api.listTanks({ active: true }), api.getMarket()]);
+        setTanks(rack.tanks);
+        setMarketData(m);
+        notify(
+          `Sold ${res.soldCount} shrimp for ${formatCash(res.payoutCents)}${
+            res.reputationGain > 0 ? ` (+${res.reputationGain} Rep)` : ''
+          }!`,
+        );
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Sale failed');
+      }
+    },
+    [notify],
+  );
+
+  const handleRescue = useCallback(async () => {
+    try {
+      const res = await api.triggerRescue();
+      setUser(res.user);
+      setActiveTank(res.tank);
+      const [rack, m] = await Promise.all([api.listTanks({ active: true }), api.getMarket()]);
+      setTanks(rack.tanks);
+      setMarketData(m);
+      notify('LFS Starter Rescue claimed! +2 Red Cherries & +5 Master Test Drops.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Rescue failed');
+    }
+  }, [notify]);
+
+  const handleOpenJournal = useCallback(async () => {
+    try {
+      const j = await api.getJournal();
+      setJournalEntries(j.entries);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to load journal');
+    }
+  }, [notify]);
+
+  const handleToggleSound = useCallback(() => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      cozyAudio.setEnabled(next);
+      return next;
+    });
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    await api.logout();
+    setUser(null);
+    setTanks([]);
+    setActiveTank(null);
+    setSelectedShrimpId(null);
+  }, []);
 
   const {
     canvasRef,
-    scale,
     handlePointerDown,
     handlePointerMove,
     handlePointerUp,
     handlePointerLeave,
-  } = useTerrariumCanvas({
-    tank,
-    runtime,
+  } = useTankCanvas({
+    tank: activeTank,
     activeTool,
     selectedShrimpId,
-    selectedDecorId,
-    setSelectedShrimpId,
-    setSelectedDecorId,
-    setStatusMessage,
-    syncActionToCloud,
-    onFeedPellet: handleFeedPellet,
-    onPelletBites: handlePelletBites,
-    getNowIso: getSimNowIso,
+    onSelectShrimp: setSelectedShrimpId,
+    onFeedAt: (x, y) => {
+      void handleAction({ type: 'FEED', foodItemId: selectedFoodId, x, y });
+    },
+    onEatPellet: (pelletId, shrimpId) => {
+      void handleAction({ type: 'EAT_PELLET', pelletId, shrimpId });
+    },
+    onScrapeAlgae: () => {
+      void handleAction({ type: 'SCRAPE_ALGAE', amount: 12 });
+    },
   });
 
-  // Lightweight 1Hz local real-time simulation tick
-  useEffect(() => {
-    const interval = window.setInterval(() => {
-      const res = simulateElapsedTime(tankRef.current, getSimNowIso(), { autoEatPellets: false });
-      tankRef.current = res.state;
-      setTank(res.state);
-      reconcileAlgaeGrid(worldRef.current, res.state.stats.algaeLevel);
-      if (res.events.length > 0) {
-        announceSimEvents(res.events);
-      }
-    }, 1_000);
-    return () => window.clearInterval(interval);
-  }, [announceSimEvents, getSimNowIso]);
-
-  const handleTimeSkip = (hours: number) => {
-    if (user) return;
-    if (hours > 0) {
-      clearTransientCrumbs(worldRef.current);
-    }
-    const prev = tankRef.current;
-    const futureIso = advancePreviewClock(hours);
-    const res = simulateElapsedTime(prev, futureIso, { autoEatPellets: true });
-    tankRef.current = res.state;
-    setTank(res.state);
-    syncVisualWorldWithTank(worldRef.current, res.state);
-    syncAlgaeGridToLevel(worldRef.current, res.state.stats.algaeLevel);
-    if (res.events.length > 0) {
-      announceSimEvents(res.events);
-    } else {
-      setStatusMessage(`Simulated +${hours}h real-time catch-up. Tank mood is now ${res.state.tankMood}.`);
-    }
-  };
-
-  const announceShopPurchase = (
-    kind: ShopPurchaseKind,
-    itemId: string,
-    events: SimulationEvent[],
-  ) => {
-    if (events.length > 0) {
-      announceSimEvents(events);
-    }
-
-    switch (kind) {
-      case 'shrimp': {
-        if (!events.some((e) => e.type === 'species_discovered')) {
-          const sp = SHRIMP_BY_ID[itemId];
-          setStatusMessage(`Welcomed a new ${sp?.displayName ?? itemId} to your jar!`);
-        }
-        break;
-      }
-      case 'decor': {
-        const d = DECOR_BY_ID[itemId];
-        setStatusMessage(`Bought ${d?.displayName ?? itemId}! Switch to Decorate mode to place it.`);
-        break;
-      }
-      case 'hat': {
-        const hat = HAT_BY_ID[itemId];
-        cozyAudio.playPearlChime();
-        setStatusMessage(
-          `Bought ${hat?.displayName ?? itemId}! Click any shrimp in Inspect mode to dress them up.`,
-        );
-        break;
-      }
-      case 'jar': {
-        const j = JAR_BY_ID[itemId];
-        setStatusMessage(`Upgraded to ${j?.displayName ?? itemId}!`);
-        break;
-      }
-    }
-  };
-
-  const handleShopBuy = async (kind: ShopPurchaseKind, itemId: string) => {
-    if (user) {
-      const res = await buyShopItem({ kind, itemId });
-      if (res.tank) {
-        const syncedTank = normalizeTank(res.tank);
-        setKnownServerPellets(syncedTank.pellets);
-        tankRef.current = syncedTank;
-        setTank(syncedTank);
-        syncAlgaeGridToLevel(worldRef.current, syncedTank.stats.algaeLevel);
-      }
-      announceShopPurchase(kind, itemId, res.events ?? []);
-      return;
-    }
-
-    // Local preview mode purchase via shared pure simulation logic
-    const res = applyShopPurchase(tankRef.current, { kind, itemId }, getSimNowIso());
-    if (!res.ok) {
-      throw new Error(res.error);
-    }
-
-    setTank(res.state);
-    announceShopPurchase(kind, itemId, res.events);
-  };
-
-  const handleEquipHat = (shrimpId: string, hatId: string | null) => {
-    const target = tank.shrimp.find((s) => s.id === shrimpId);
-    if (!target) return;
-
-    const hat = hatId ? HAT_BY_ID[hatId] : null;
-    const shrimpName = target.name ?? SHRIMP_BY_ID[target.speciesId]?.displayName ?? 'Shrimp';
-
-    setTank(
-      (prev) =>
-        applyPlayerAction(
-          prev,
-          { type: 'EQUIP_HAT', shrimpId, hatId },
-          getSimNowIso(),
-        ).state,
-    );
-
-    const vis = worldRef.current.shrimp.get(shrimpId);
-    if (hat && vis) {
-      cozyAudio.playPearlChime();
-      addFloatingText(worldRef.current, vis.x + 5, vis.y - 8, 'Snazzy!', '#F2CC8F');
-    }
-
-    setStatusMessage(
-      hat
-        ? `${shrimpName} is now wearing the ${hat.displayName}!`
-        : `Took off ${shrimpName}'s hat and returned it to your wardrobe.`,
-    );
-    void syncActionToCloud({ type: 'EQUIP_HAT', shrimpId, hatId });
-  };
-
-  const handlePlaceDecor = async (decorId: string) => {
-    const currentTank = tankRef.current;
-    const def = DECOR_BY_ID[decorId];
-    const jar = JAR_BY_ID[currentTank.jarId];
-    if (!def || !jar) return;
-    if ((currentTank.ownedDecor[decorId] ?? 0) <= 0) {
-      setStatusMessage(`You don't have any unplaced ${def.displayName} in your inventory.`);
-      return;
-    }
-    if (currentTank.placedDecor.length >= jar.maxDecorSlots) {
-      setStatusMessage(`This jar holds up to ${jar.maxDecorSlots} decor items. Stow one to add another.`);
-      return;
-    }
-
-    const placement = getDefaultDecorPlacement(decorId);
-    if (!placement) return;
-
-    const previousIds = new Set(currentTank.placedDecor.map((d) => d.id));
-    const tempId = `decor_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const { x, y } = placement;
-
-    setTank((prev) => {
-      const res = applyPlayerAction(
-        prev,
-        { type: 'PLACE_DECOR', decorId, x, y, placedDecorId: tempId },
-        getSimNowIso(),
-      );
-      if (res.events.length > 0) announceSimEvents(res.events);
-      return res.state;
-    });
-    setSelectedDecorId(tempId);
-    setStatusMessage(`Placed ${def.displayName}! Drag it anywhere in the jar.`);
-
-    const serverTank = await syncActionToCloud({ type: 'PLACE_DECOR', decorId, x, y });
-    if (serverTank) {
-      const created = serverTank.placedDecor.find((d) => !previousIds.has(d.id));
-      if (created) {
-        setSelectedDecorId((curr) => (curr === tempId ? created.id : curr));
-      }
-    }
-  };
-
-  const handleFlipSelectedDecor = () => {
-    if (!selectedDecorId) return;
-    const targetId = selectedDecorId;
-    setTank(
-      (prev) =>
-        applyPlayerAction(
-          prev,
-          { type: 'FLIP_DECOR', placedDecorId: targetId },
-          getSimNowIso(),
-        ).state,
-    );
-    void syncActionToCloud({ type: 'FLIP_DECOR', placedDecorId: targetId });
-  };
-
-  const handleStowSelectedDecor = () => {
-    if (!selectedDecorId) return;
-    const toRemove = selectedDecorId;
-    setTank((prev) => {
-      const res = applyPlayerAction(
-        prev,
-        { type: 'REMOVE_DECOR', placedDecorId: toRemove },
-        getSimNowIso(),
-      );
-      if (res.events.length > 0) announceSimEvents(res.events);
-      return res.state;
-    });
-    setSelectedDecorId(null);
-    setStatusMessage('Stowed decor back into your inventory.');
-    void syncActionToCloud({ type: 'REMOVE_DECOR', placedDecorId: toRemove });
-  };
-
-  const handleAuthSuccess = async (authedUser: AuthUser) => {
-    setUser(authedUser);
-    setShowAuthModal(false);
-    await loadCloudTank();
-    setStatusMessage(`Welcome, ${authedUser.username}! Cloud sync is active.`);
-  };
-
-  const handleLogout = async () => {
-    const freshLocalTank = createLocalPreviewTank();
-    resetPreviewClock();
-    resetCloudSync([]);
-    setUser(null);
-    setSelectedShrimpId(null);
-    setSelectedDecorId(null);
-    setShowShop(false);
-    setShowJournal(false);
-    worldRef.current = createTankVisualWorld(freshLocalTank);
-    tankRef.current = freshLocalTank;
-    setTank(freshLocalTank);
-    setStatusMessage('Signed out. Switched back to local preview mode.');
-
-    try {
-      await logoutUser();
-    } catch (err) {
-      console.warn('[auth/logout]', err);
-    }
-  };
-
-  const selectedShrimp = useMemo(
-    () => tank.shrimp.find((s) => s.id === selectedShrimpId) ?? null,
-    [tank.shrimp, selectedShrimpId],
-  );
+  const selectedShrimp =
+    activeTank?.shrimp.find((s) => s.id === selectedShrimpId) ?? null;
 
   return (
     <div className="app-shell">
       <TopBar
-        tank={tank}
         user={user}
         soundEnabled={soundEnabled}
-        onOpenShop={() => {
-          setShopInitialTab('shrimp');
-          setShowShop(true);
-        }}
-        onOpenJournal={() => setShowJournal(true)}
-        onToggleSound={() => {
-          const next = !soundEnabled;
-          setSoundEnabled(next);
-          cozyAudio.setEnabled(next);
-          if (next) cozyAudio.playPearlChime();
-        }}
-        onOpenAuth={() => setShowAuthModal(true)}
+        onToggleSound={handleToggleSound}
+        onOpenShop={() => setShowShop(true)}
+        onOpenMarket={() => void handleOpenMarket()}
+        onOpenJournal={handleOpenJournal}
+        onOpenAuth={() => setShowAuth(true)}
         onLogout={handleLogout}
-        onTimeSkip={handleTimeSkip}
       />
 
-      <section className="stage-wrap">
-        <div className="canvas-frame">
-          <canvas
-            ref={canvasRef}
-            width={VIRTUAL_WIDTH}
-            height={VIRTUAL_HEIGHT}
-            className="terrarium-canvas"
-            style={{
-              width: `${VIRTUAL_WIDTH * scale}px`,
-              height: `${VIRTUAL_HEIGHT * scale}px`,
-              cursor: activeTool === 'scraper' ? 'none' : activeTool === 'decorate' ? 'grab' : 'pointer',
-            }}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerLeave={handlePointerLeave}
-          />
+      {toast && <div className="toast-banner">{toast}</div>}
+
+      {loading ? (
+        <div className="empty-card">Loading Shrimp Room...</div>
+      ) : !user ? (
+        <div className="empty-card">
+          <h2>Welcome to Shrimply Awesome (Hardcore Breeder Edition)</h2>
+          <p>
+            Build an 8-tank pixel-art shrimp rack, cycle fresh tanks, balance real water chemistry
+            (NH3, NO2, NO3, pH, GH, KH, TDS), selectively breed Neocaridina &amp; Caridina lines,
+            and sell graded colonies on the breeder market.
+          </p>
+          <button
+            type="button"
+            className="btn-small btn-accent"
+            onClick={() => setShowAuth(true)}
+          >
+            Create Breeder Account / Sign In
+          </button>
         </div>
-        <div className="status-banner">{statusMessage}</div>
-      </section>
+      ) : (
+        <>
+          <RackSwitcher
+            user={user}
+            tanks={tanks}
+            activeTankId={activeTank?.id ?? null}
+            onSelectTank={handleSelectTank}
+            onCommissionTank={handleCommissionTank}
+          />
 
-      <TankMeters stats={tank.stats} />
+          {activeTank && (
+            <>
+              <div className="workbench-layout">
+                <div className="stage-wrap">
+                  <div className="canvas-frame">
+                    <canvas
+                      ref={canvasRef}
+                      width={VIRTUAL_WIDTH}
+                      height={VIRTUAL_HEIGHT}
+                      className="pixel-canvas"
+                      onPointerDown={handlePointerDown}
+                      onPointerMove={handlePointerMove}
+                      onPointerUp={handlePointerUp}
+                      onPointerLeave={handlePointerLeave}
+                    />
+                  </div>
+                  <div className="stage-caption">
+                    <span>
+                      <strong>{activeTank.name}</strong> ·{' '}
+                      {activeTank.shrimp.filter((s) => s.status !== 'dead').length} living shrimp
+                      {activeTank.hasActiveZoomies ? ' · Breeding Zoomies!' : ''}
+                    </span>
+                    <span className="muted-note">
+                      Active Tool: <strong>{activeTool.toUpperCase()}</strong>
+                    </span>
+                  </div>
+                </div>
 
-      <ToolDock
-        activeTool={activeTool}
-        onSelectTool={(tool, hint) => {
-          setActiveTool(tool);
-          setStatusMessage(hint);
-        }}
-      />
+                <WaterLogClipboard
+                  tank={activeTank}
+                  onOpenTestKit={() => setShowTestKit(true)}
+                />
+              </div>
 
-      {activeTool === 'decorate' && (
-        <DecorTray
-          tank={tank}
-          selectedDecorId={selectedDecorId}
-          onPlaceDecor={handlePlaceDecor}
-          onFlipSelected={handleFlipSelectedDecor}
-          onStowSelected={handleStowSelectedDecor}
-          onBuyDecor={() => {
-            setShopInitialTab('decor');
-            setShowShop(true);
+              <ToolDock
+                user={user}
+                activeTool={activeTool}
+                selectedFoodId={selectedFoodId}
+                onSelectTool={setActiveTool}
+                onSelectFood={setSelectedFoodId}
+                onOpenTestKit={() => setShowTestKit(true)}
+                onOpenWaterPrep={() => setShowWaterPrep(true)}
+                onOpenHardware={() => setShowHardware(true)}
+              />
+            </>
+          )}
+        </>
+      )}
+
+      {showAuth && (
+        <AuthModal
+          onSuccess={async (u) => {
+            setUser(u);
+            setShowAuth(false);
+            await loadRackAndSelect();
           }}
+          onClose={() => setShowAuth(false)}
         />
       )}
 
-      {selectedShrimp && activeTool === 'inspect' && (
-        <ShrimpInspectPanel
+      {user && activeTank && showTestKit && (
+        <TestKitModal
+          user={user}
+          tank={activeTank}
+          onAction={handleAction}
+          onClose={() => setShowTestKit(false)}
+        />
+      )}
+
+      {user && activeTank && showWaterPrep && (
+        <WaterPrepModal
+          user={user}
+          tank={activeTank}
+          allTanks={tanks}
+          onAction={handleAction}
+          onClose={() => setShowWaterPrep(false)}
+        />
+      )}
+
+      {user && activeTank && showHardware && (
+        <HardwareModal
+          user={user}
+          tank={activeTank}
+          onAction={handleAction}
+          onClose={() => setShowHardware(false)}
+        />
+      )}
+
+      {user && activeTank && selectedShrimp && (
+        <GradingCupModal
+          user={user}
           shrimp={selectedShrimp}
-          ownedHats={tank.ownedHats}
-          onEquipHat={handleEquipHat}
-          onBuyHats={() => {
-            setShopInitialTab('hats');
-            setShowShop(true);
+          tankShrimp={activeTank.shrimp}
+          currentTankId={activeTank.id}
+          allTanks={tanks}
+          onAction={handleAction}
+          onQueueForSale={(id) => {
+            setSelectedShrimpId(null);
+            void handleOpenMarket([id]);
           }}
+          onClose={() => setSelectedShrimpId(null)}
         />
       )}
 
-      {showShop && (
+      {user && showShop && (
         <ShopModal
-          tank={tank}
-          initialTab={shopInitialTab}
-          onBuy={handleShopBuy}
+          user={user}
+          activeTank={activeTank}
+          tankCount={tanks.length}
+          onBuy={handleBuy}
+          onCommissionTank={handleCommissionTank}
           onClose={() => setShowShop(false)}
         />
       )}
 
-      {showJournal && (
-        <JournalModal
-          discoveredSpecies={tank.discoveredSpecies}
-          discoveredAt={tank.discoveredAt}
-          isAuthenticated={Boolean(user)}
-          onClose={() => setShowJournal(false)}
+      {user && activeTank && marketData && (
+        <MarketModal
+          tank={activeTank}
+          market={marketData}
+          initialSelectedIds={queuedSaleIds}
+          onSell={handleSell}
+          onTriggerRescue={handleRescue}
+          onClose={() => {
+            setMarketData(null);
+            setQueuedSaleIds([]);
+          }}
         />
       )}
 
-      {showAuthModal && (
-        <AuthModal
-          initialMode="login"
-          onSuccess={handleAuthSuccess}
-          onClose={() => setShowAuthModal(false)}
+      {journalEntries && (
+        <JournalModal
+          entries={journalEntries}
+          onClose={() => setJournalEntries(null)}
         />
       )}
     </div>
   );
 }
+
+export default App;

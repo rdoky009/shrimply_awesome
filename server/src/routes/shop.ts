@@ -1,45 +1,69 @@
 import { Router } from 'express';
-import type { ShopPurchaseKind } from '@shrimply/shared';
+import {
+  CONSUMABLE_CATALOG,
+  DECOR_CATALOG,
+  EQUIPMENT_CATALOG,
+  HAT_CATALOG,
+  SPECIES_CATALOG,
+  SUBSTRATE_CATALOG,
+  VESSEL_CATALOG,
+  type ShopItemType,
+} from '@shrimply/shared';
 import { type AuthenticatedRequest, requireAuth } from '../auth/middleware.js';
-import { getShopOverview, purchaseShopItem } from '../services/shopService.js';
+import { buyShopItem } from '../services/shopService.js';
+import { handleRouteError } from './errorHandler.js';
 
 export const shopRouter = Router();
 
-shopRouter.use(requireAuth);
-
-const VALID_KINDS = new Set<ShopPurchaseKind>(['shrimp', 'decor', 'jar', 'hat']);
-
-shopRouter.get('/', async (req: AuthenticatedRequest, res) => {
-  try {
-    const overview = await getShopOverview(req.userId!);
-    res.json(overview);
-  } catch (err) {
-    console.error('[shop/get]', err);
-    res.status(500).json({ error: 'Failed to load shop' });
-  }
+shopRouter.get('/', (_req, res) => {
+  res.json({
+    species: SPECIES_CATALOG.filter((s) => s.shopPriceCents !== null),
+    equipment: EQUIPMENT_CATALOG,
+    substrates: SUBSTRATE_CATALOG,
+    consumables: CONSUMABLE_CATALOG.filter((c) => c.priceCents > 0),
+    vessels: VESSEL_CATALOG,
+    decor: DECOR_CATALOG,
+    hats: HAT_CATALOG,
+  });
 });
 
-shopRouter.post('/buy', async (req: AuthenticatedRequest, res) => {
-  const userId = req.userId!;
-  const { kind, itemId } = req.body as {
-    kind?: string;
-    itemId?: string;
-  };
+const VALID_TYPES = new Set<ShopItemType>([
+  'species',
+  'equipment',
+  'substrate',
+  'consumable',
+  'decor',
+  'hat',
+]);
 
-  if (!kind || !itemId || !VALID_KINDS.has(kind as ShopPurchaseKind)) {
-    res.status(400).json({ error: 'Valid kind and itemId are required' });
+shopRouter.post('/buy', requireAuth, async (req: AuthenticatedRequest, res) => {
+  const raw = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+  const itemType = raw.itemType;
+  const itemId = raw.itemId;
+  const tankId = raw.tankId;
+  const sex = raw.sex;
+
+  if (
+    typeof itemType !== 'string' ||
+    !VALID_TYPES.has(itemType as ShopItemType) ||
+    typeof itemId !== 'string' ||
+    !itemId ||
+    (tankId !== undefined && typeof tankId !== 'string') ||
+    (sex !== undefined && sex !== 'male' && sex !== 'female')
+  ) {
+    res.status(400).json({ error: 'Valid itemType and itemId are required' });
     return;
   }
 
   try {
-    const result = await purchaseShopItem(userId, kind as ShopPurchaseKind, itemId);
-    if (!result.ok) {
-      res.status(result.status).json({ error: result.error });
-      return;
-    }
-    res.json({ ok: true, tank: result.tank, events: result.events });
+    const result = await buyShopItem(req.userId!, {
+      itemType: itemType as ShopItemType,
+      itemId,
+      tankId,
+      sex,
+    });
+    res.json(result);
   } catch (err) {
-    console.error('[shop/buy]', err);
-    res.status(500).json({ error: 'Purchase failed' });
+    handleRouteError(res, err, '[POST /api/shop/buy]', 'Purchase failed');
   }
 });

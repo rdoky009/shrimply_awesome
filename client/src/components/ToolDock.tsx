@@ -1,31 +1,80 @@
-import type { ActiveTool } from '../game/renderer';
-
-export const TOOLS: { id: ActiveTool; label: string; hint: string }[] = [
-  { id: 'inspect', label: 'Inspect / Collect', hint: 'Click shrimp to inspect, pearls to collect, or tap glass.' },
-  { id: 'scraper', label: 'Algae Scraper', hint: 'Click and drag across the jar glass to scrub algae cells.' },
-  { id: 'pitcher', label: 'Water Pitcher', hint: 'Click the jar to pour fresh bubbly water.' },
-  { id: 'food', label: 'Food Pinch', hint: 'Click inside the jar to drop 1 sinking pellet. Hungry shrimp (<85%) will nibble it!' },
-  { id: 'decorate', label: 'Decorate', hint: 'Click decor to select/drag, or place an item from your inventory.' },
-];
+import { CONSUMABLE_CATALOG, type UserProfile } from '@shrimply/shared';
+import type { ActiveTool } from '../hooks/useTankCanvas';
 
 interface ToolDockProps {
+  user: UserProfile;
   activeTool: ActiveTool;
-  onSelectTool: (tool: ActiveTool, hint: string) => void;
+  selectedFoodId: string;
+  onSelectTool: (tool: ActiveTool) => void;
+  onSelectFood: (foodId: string) => void;
+  onOpenTestKit: () => void;
+  onOpenWaterPrep: () => void;
+  onOpenHardware: () => void;
 }
 
-export function ToolDock({ activeTool, onSelectTool }: ToolDockProps) {
+const FOODS = CONSUMABLE_CATALOG.filter((c) => c.category === 'food');
+
+export function ToolDock({
+  user,
+  activeTool,
+  selectedFoodId,
+  onSelectTool,
+  onSelectFood,
+  onOpenTestKit,
+  onOpenWaterPrep,
+  onOpenHardware,
+}: ToolDockProps) {
   return (
-    <nav className="tool-dock" aria-label="Caretaking tools">
-      {TOOLS.map((tool) => (
+    <div className="tool-dock">
+      <button
+        type="button"
+        className={`dock-btn ${activeTool === 'net' ? 'dock-btn-active' : ''}`}
+        onClick={() => onSelectTool('net')}
+      >
+        Net / Grading Cup
+      </button>
+
+      <button type="button" className="dock-btn" onClick={onOpenTestKit}>
+        Water Test Kit
+      </button>
+
+      <button type="button" className="dock-btn" onClick={onOpenWaterPrep}>
+        Water Prep &amp; Cycle
+      </button>
+
+      <div className="dock-feed-group">
         <button
-          key={tool.id}
           type="button"
-          className={`tool-btn ${activeTool === tool.id ? 'active' : ''}`}
-          onClick={() => onSelectTool(tool.id, tool.hint)}
+          className={`dock-btn ${activeTool === 'feed' ? 'dock-btn-active' : ''}`}
+          onClick={() => onSelectTool('feed')}
         >
-          {tool.label}
+          Feed (Click Tank)
         </button>
-      ))}
-    </nav>
+        <select
+          aria-label="Food type"
+          value={selectedFoodId}
+          onChange={(e) => onSelectFood(e.target.value)}
+          className="dock-select"
+        >
+          {FOODS.map((f) => (
+            <option key={f.itemId} value={f.itemId}>
+              {f.displayName} ({user.inventory[f.itemId] ?? 0})
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <button
+        type="button"
+        className={`dock-btn ${activeTool === 'scrape' ? 'dock-btn-active' : ''}`}
+        onClick={() => onSelectTool('scrape')}
+      >
+        Algae Scraper
+      </button>
+
+      <button type="button" className="dock-btn" onClick={onOpenHardware}>
+        Hardware &amp; Scape
+      </button>
+    </div>
   );
 }
