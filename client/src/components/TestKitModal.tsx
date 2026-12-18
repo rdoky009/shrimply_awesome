@@ -12,6 +12,7 @@ import { Modal } from './Modal';
 interface TestKitModalProps {
   user: UserProfile;
   tank: TankSnapshot;
+  actionPending: boolean;
   onAction: (action: TankAction) => Promise<boolean>;
   onOpenShop: (tab?: ShopTab) => void;
   onClose: () => void;
@@ -49,6 +50,7 @@ function phColor(val?: number): string {
 export function TestKitModal({
   user,
   tank,
+  actionPending,
   onAction,
   onOpenShop,
   onClose,
@@ -107,7 +109,7 @@ export function TestKitModal({
         <button
           type="button"
           className="btn-small btn-accent"
-          disabled={masterLeft <= 0}
+          disabled={masterLeft <= 0 || actionPending}
           onClick={() => onAction({ type: 'TEST_WATER', kitType: 'master' })}
         >
           Run Master Liquid Test ({masterLeft} left)
@@ -125,7 +127,7 @@ export function TestKitModal({
         <button
           type="button"
           className="btn-small btn-accent"
-          disabled={ghKhLeft <= 0}
+          disabled={ghKhLeft <= 0 || actionPending}
           onClick={() => onAction({ type: 'TEST_WATER', kitType: 'gh_kh' })}
         >
           Run GH / KH Drop Test ({ghKhLeft} left)
@@ -143,6 +145,7 @@ export function TestKitModal({
         <button
           type="button"
           className="btn-small"
+          disabled={user.hasTdsPen && actionPending}
           onClick={() =>
             user.hasTdsPen ? void onAction({ type: 'CHECK_TDS' }) : onOpenShop('chem')
           }
@@ -153,6 +156,7 @@ export function TestKitModal({
         <button
           type="button"
           className="btn-small"
+          disabled={user.hasRefractometer && actionPending}
           onClick={() =>
             user.hasRefractometer
               ? void onAction({ type: 'CHECK_SALINITY' })

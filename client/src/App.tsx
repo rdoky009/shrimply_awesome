@@ -34,9 +34,11 @@ import { ToolDock } from './components/ToolDock';
 import { WaterLogClipboard } from './components/WaterLogClipboard';
 import { WaterPrepModal } from './components/WaterPrepModal';
 import { useTankCanvas, type ActiveTool } from './hooks/useTankCanvas';
+import { createActionGate } from './utils/actionGate';
 import {
   appendClientConfirmation,
   appendSimulationEvents,
+  describeActionConfirmation,
   type ActivityEntry,
   type ActivityKind,
 } from './utils/activityLog';
@@ -79,6 +81,9 @@ export function App() {
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [activityEntries, setActivityEntries] = useState<ActivityEntry[]>([]);
+  const [actionPending, setActionPending] = useState(false);
+  const actionGateRef = useRef(createActionGate());
+  const lastScrapeConfirmRef = useRef(0);
   const activeTankRef = useRef<TankSnapshot | null>(null);
   activeTankRef.current = activeTank;
 
@@ -286,8 +291,11 @@ export function App() {
   );
 
   const handleAction = useCallback(
-    async (action: TankAction): Promise<boolean> => {
+    async (action: TankAction, options?: { background?: boolean }): Promise<boolean> => {
       if (!activeTank) return false;
+      const background = options?.background === true;
+      if (!actionGateRef.current.tryBegin(background)) return false;
+      if (!background) setActionPending(true);
       try {
         const detail = await api.sendAction(activeTank.id, action);
         setUser(detail.user);
@@ -295,19 +303,43 @@ export function App() {
         const rack = await api.listTanks({ active: true });
         setTanks(rack.tanks);
         const rackEvents = rack.events ?? [];
+        const allEvents = [...detail.events, ...rackEvents];
         recordEvents(detail.events, {
           tankId: detail.tank.id,
           tankName: detail.tank.name,
         });
         recordEvents(rackEvents);
-        notifyEvents([...detail.events, ...rackEvents]);
+        notifyEvents(allEvents);
+        if (allEvents.length === 0) {
+          const confirmation = describeActionConfirmation(action);
+          if (confirmation) {
+            const shouldConfirm =
+              action.type !== 'SCRAPE_ALGAE' ||
+              Date.now() - lastScrapeConfirmRef.current >= 5000;
+            if (shouldConfirm) {
+              if (action.type === 'SCRAPE_ALGAE') {
+                lastScrapeConfirmRef.current = Date.now();
+              }
+              recordConfirmation(confirmation, 'info', {
+                tankId: detail.tank.id,
+                tankName: detail.tank.name,
+              });
+              notify(confirmation);
+            }
+          }
+        }
         return true;
       } catch (err) {
         notify(err instanceof Error ? err.message : 'Action failed', 'error');
         return false;
+      } finally {
+        if (!background) {
+          actionGateRef.current.end(false);
+          setActionPending(false);
+        }
       }
     },
-    [activeTank, notify, notifyEvents, recordEvents],
+    [activeTank, notify, notifyEvents, recordConfirmation, recordEvents],
   );
 
   const handleCommissionTank = useCallback(
@@ -523,10 +555,10 @@ export function App() {
       void handleAction({ type: 'FEED', foodItemId: selectedFoodId, x, y });
     },
     onEatPellet: (pelletId, shrimpId) => {
-      void handleAction({ type: 'EAT_PELLET', pelletId, shrimpId });
+      void handleAction({ type: 'EAT_PELLET', pelletId, shrimpId }, { background: true });
     },
     onScrapeAlgae: () => {
-      void handleAction({ type: 'SCRAPE_ALGAE', amount: 12 });
+      void handleAction({ type: 'SCRAPE_ALGAE', amount: 12 }, { background: true });
     },
   });
 
@@ -650,6 +682,7 @@ export function App() {
                       <span>
                         <strong>{activeTank.name}</strong> · {livingCount} living shrimp
                         {activeTank.hasActiveZoomies ? ' · Breeding Zoomies!' : ''}
+                        {actionPending ? ' · Syncing…' : ''}
                       </span>
                       <span className="muted-note">
                         Active Tool: <strong>{activeTool.toUpperCase()}</strong>
@@ -658,6 +691,7 @@ export function App() {
                     <TankRosterPanel
                       shrimp={activeTank.shrimp}
                       selectedShrimpId={selectedShrimpId}
+                      actionPending={actionPending}
                       onInspect={handleInspectShrimp}
                       onFeed={() => {
                         void handleAction({ type: 'FEED', foodItemId: selectedFoodId });
@@ -716,6 +750,7 @@ export function App() {
         <TestKitModal
           user={user}
           tank={activeTank}
+          actionPending={actionPending}
           onAction={handleAction}
           onOpenShop={openShop}
           onClose={() => setShowTestKit(false)}
@@ -727,6 +762,7 @@ export function App() {
           user={user}
           tank={activeTank}
           allTanks={tanks}
+          actionPending={actionPending}
           onAction={handleAction}
           onOpenShop={openShop}
           onClose={() => setShowWaterPrep(false)}
@@ -737,6 +773,7 @@ export function App() {
         <HardwareModal
           user={user}
           tank={activeTank}
+          actionPending={actionPending}
           onAction={handleAction}
           onClose={() => setShowHardware(false)}
         />
@@ -749,6 +786,7 @@ export function App() {
           tankShrimp={activeTank.shrimp}
           currentTankId={activeTank.id}
           allTanks={tanks}
+          actionPending={actionPending}
           onAction={handleAction}
           onOpenShop={openShop}
           onQueueForSale={(id) => {

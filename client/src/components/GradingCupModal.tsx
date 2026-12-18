@@ -23,6 +23,7 @@ interface GradingCupModalProps {
   tankShrimp: ShrimpEntity[];
   currentTankId: string;
   allTanks: TankSummary[];
+  actionPending: boolean;
   onAction: (action: TankAction) => Promise<boolean>;
   onOpenShop?: (tab?: ShopTab) => void;
   onQueueForSale: (shrimpId: string) => void;
@@ -35,6 +36,7 @@ export function GradingCupModal({
   tankShrimp,
   currentTankId,
   allTanks,
+  actionPending,
   onAction,
   onOpenShop,
   onQueueForSale,
@@ -163,6 +165,7 @@ export function GradingCupModal({
         <button
           type="button"
           className="btn-small btn-warning full-width"
+          disabled={actionPending}
           onClick={async () => {
             if (await onAction({ type: 'REMOVE_DEAD_SHRIMP', shrimpId: shrimp.id })) {
               onClose();
@@ -185,6 +188,7 @@ export function GradingCupModal({
               <button
                 type="button"
                 className="btn-small"
+                disabled={actionPending}
                 onClick={() => onAction({ type: 'RENAME_SHRIMP', shrimpId: shrimp.id, nickname })}
               >
                 Save Name
@@ -210,7 +214,7 @@ export function GradingCupModal({
                 <button
                   type="button"
                   className="btn-small btn-accent"
-                  disabled={!targetTankId}
+                  disabled={!targetTankId || actionPending}
                   onClick={async () => {
                     const ok = await onAction({
                       type: 'TRANSFER_SHRIMP',
@@ -255,6 +259,7 @@ export function GradingCupModal({
                 <button
                   type="button"
                   className="btn-small"
+                  disabled={actionPending}
                   onClick={async () => {
                     const ok = await onAction({
                       type: 'TRANSFER_SHRIMP',
@@ -290,6 +295,7 @@ export function GradingCupModal({
                 <button
                   type="button"
                   className="btn-small"
+                  disabled={actionPending}
                   onClick={() => onAction({ type: 'EQUIP_HAT', shrimpId: shrimp.id, hatId: null })}
                 >
                   Remove Hat
@@ -300,6 +306,7 @@ export function GradingCupModal({
                   key={h.hatId}
                   type="button"
                   className="btn-small"
+                  disabled={actionPending}
                   onClick={() =>
                     onAction({ type: 'EQUIP_HAT', shrimpId: shrimp.id, hatId: h.hatId })
                   }

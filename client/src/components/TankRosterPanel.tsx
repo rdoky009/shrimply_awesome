@@ -3,6 +3,7 @@ import { getGradeBadge, getSpeciesDef, type ShrimpEntity } from '@shrimply/share
 interface TankRosterPanelProps {
   shrimp: ShrimpEntity[];
   selectedShrimpId: string | null;
+  actionPending: boolean;
   onInspect: (shrimpId: string) => void;
   onFeed: () => void;
   onScrape: () => void;
@@ -13,6 +14,7 @@ interface TankRosterPanelProps {
 export function TankRosterPanel({
   shrimp,
   selectedShrimpId,
+  actionPending,
   onInspect,
   onFeed,
   onScrape,
@@ -26,12 +28,18 @@ export function TankRosterPanel({
         <button
           type="button"
           className="btn-small"
+          disabled={actionPending}
           onClick={onFeed}
           title={foodLabel ? `Drop ${foodLabel} into the tank` : 'Drop food into the tank'}
         >
           Drop Food{foodLabel ? ` (${foodLabel})` : ''}
         </button>
-        <button type="button" className="btn-small" onClick={onScrape}>
+        <button
+          type="button"
+          className="btn-small"
+          disabled={actionPending}
+          onClick={onScrape}
+        >
           Scrape Algae
         </button>
       </div>

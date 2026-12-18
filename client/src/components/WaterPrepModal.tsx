@@ -21,6 +21,7 @@ interface WaterPrepModalProps {
   user: UserProfile;
   tank: TankSnapshot;
   allTanks: TankSummary[];
+  actionPending: boolean;
   onAction: (action: TankAction) => Promise<boolean>;
   onOpenShop: (tab?: ShopTab) => void;
   onClose: () => void;
@@ -42,6 +43,7 @@ export function WaterPrepModal({
   user,
   tank,
   allTanks,
+  actionPending,
   onAction,
   onOpenShop,
   onClose,
@@ -191,7 +193,7 @@ export function WaterPrepModal({
           <button
             type="button"
             className="btn-small btn-accent"
-            disabled={!canUseMix}
+            disabled={!canUseMix || actionPending}
             onClick={() =>
               onAction({
                 type: 'WATER_CHANGE',
@@ -238,7 +240,8 @@ export function WaterPrepModal({
             disabled={
               !user.hasRodiUnit ||
               prepInProgress ||
-              (user.inventory['min_sulawesi_85'] ?? 0) <= 0
+              (user.inventory['min_sulawesi_85'] ?? 0) <= 0 ||
+              actionPending
             }
             onClick={() => onAction({ type: 'PREP_SULAWESI_85' })}
           >
@@ -262,7 +265,7 @@ export function WaterPrepModal({
           <button
             type="button"
             className="btn-small btn-accent"
-            disabled={!user.hasRodiUnit}
+            disabled={!user.hasRodiUnit || actionPending}
             onClick={() => onAction({ type: 'TOP_OFF', waterMix: 'RO_PURE' })}
           >
             Top Off with Pure RO (No TDS Creep)
@@ -270,6 +273,7 @@ export function WaterPrepModal({
           <button
             type="button"
             className="btn-small"
+            disabled={actionPending}
             onClick={() => onAction({ type: 'TOP_OFF', waterMix: 'TAP_DECHLORINATED' })}
           >
             Top Off with Tap ($0, raises TDS)
@@ -301,7 +305,7 @@ export function WaterPrepModal({
           <button
             type="button"
             className="btn-small"
-            disabled={(user.inventory['chem_ammonia_bottle'] ?? 0) <= 0}
+            disabled={(user.inventory['chem_ammonia_bottle'] ?? 0) <= 0 || actionPending}
             onClick={() => onAction({ type: 'DOSE_AMMONIA' })}
           >
             Dose Liquid Ammonia ({user.inventory['chem_ammonia_bottle'] ?? 0})
@@ -309,7 +313,7 @@ export function WaterPrepModal({
           <button
             type="button"
             className="btn-small"
-            disabled={(user.inventory['chem_quick_start'] ?? 0) <= 0}
+            disabled={(user.inventory['chem_quick_start'] ?? 0) <= 0 || actionPending}
             onClick={() => onAction({ type: 'DOSE_BACTERIA' })}
           >
             Dose Bottled Bacteria ({user.inventory['chem_quick_start'] ?? 0})
@@ -317,7 +321,7 @@ export function WaterPrepModal({
           <button
             type="button"
             className="btn-small"
-            disabled={!hasSponge}
+            disabled={!hasSponge || actionPending}
             onClick={() => onAction({ type: 'RINSE_SPONGE' })}
             title="Gently squeeze sponge in old tank water to restore clarity without hurting nitrifiers"
           >
@@ -341,7 +345,7 @@ export function WaterPrepModal({
             <button
               type="button"
               className="btn-small btn-accent"
-              disabled={!seedSourceId}
+              disabled={!seedSourceId || actionPending}
               onClick={() => onAction({ type: 'SEED_SPONGE', sourceTankId: seedSourceId })}
             >
               Seed Sponge (pH-Affinity Aware)
@@ -366,6 +370,7 @@ export function WaterPrepModal({
             <button
               type="button"
               className="btn-small"
+              disabled={actionPending}
               onClick={() => onAction({ type: 'SET_TEMP', targetTemp })}
             >
               Set Target Temp ({targetTemp}°C)
@@ -398,7 +403,7 @@ export function WaterPrepModal({
             <button
               type="button"
               className="btn-small btn-accent"
-              disabled={(user.inventory[resetSubId] ?? 0) <= 0}
+              disabled={(user.inventory[resetSubId] ?? 0) <= 0 || actionPending}
               onClick={() => onAction({ type: 'HOT_SWAP_UGF', substrateId: resetSubId })}
             >
               Hot-Swap UGF Soil (Zero Shock)
@@ -407,7 +412,7 @@ export function WaterPrepModal({
           <button
             type="button"
             className="btn-small"
-            disabled={(user.inventory[resetSubId] ?? 0) <= 0}
+            disabled={(user.inventory[resetSubId] ?? 0) <= 0 || actionPending}
             onClick={() => onAction({ type: 'RESET_SUBSTRATE', substrateId: resetSubId })}
           >
             Full Reset (-35% Biofilter)

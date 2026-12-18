@@ -18,13 +18,20 @@ import { Modal } from './Modal';
 interface HardwareModalProps {
   user: UserProfile;
   tank: TankSnapshot;
+  actionPending: boolean;
   onAction: (action: TankAction) => Promise<boolean>;
   onClose: () => void;
 }
 
 const BOTANICALS = CONSUMABLE_CATALOG.filter((c) => c.category === 'botanical');
 
-export function HardwareModal({ user, tank, onAction, onClose }: HardwareModalProps) {
+export function HardwareModal({
+  user,
+  tank,
+  actionPending,
+  onAction,
+  onClose,
+}: HardwareModalProps) {
   const [tankName, setTankName] = useState(tank.name);
   const vessel = getVesselDef(tank.vesselId);
   const b = vessel?.bounds ?? DEFAULT_VESSEL_BOUNDS;
@@ -53,7 +60,7 @@ export function HardwareModal({ user, tank, onAction, onClose }: HardwareModalPr
           <button
             type="button"
             className="btn-small btn-accent"
-            disabled={!tankName.trim() || tankName.trim() === tank.name}
+            disabled={!tankName.trim() || tankName.trim() === tank.name || actionPending}
             onClick={() => onAction({ type: 'RENAME_TANK', name: tankName.trim() })}
           >
             Rename Tank
@@ -67,6 +74,7 @@ export function HardwareModal({ user, tank, onAction, onClose }: HardwareModalPr
           <button
             type="button"
             className={`btn-small ${tank.isCullTank ? '' : 'btn-accent'}`}
+            disabled={actionPending}
             onClick={() => onAction({ type: 'SET_CULL_TANK', isCull: !tank.isCullTank })}
           >
             {tank.isCullTank ? 'Unmark Cull Tank' : 'Mark as Cull / Skittles Tank'}
@@ -102,6 +110,7 @@ export function HardwareModal({ user, tank, onAction, onClose }: HardwareModalPr
                 key={eq.itemId}
                 type="button"
                 className="btn-small btn-accent"
+                disabled={actionPending}
                 onClick={() => onAction({ type: 'INSTALL_EQUIPMENT', itemId: eq.itemId })}
               >
                 Install {eq.displayName} ({user.inventory[eq.itemId]})
@@ -121,7 +130,7 @@ export function HardwareModal({ user, tank, onAction, onClose }: HardwareModalPr
                 key={bot.itemId}
                 type="button"
                 className="btn-small"
-                disabled={qty <= 0}
+                disabled={qty <= 0 || actionPending}
                 onClick={() => onAction({ type: 'ADD_BOTANICAL', itemId: bot.itemId })}
               >
                 Add {bot.displayName} ({qty})
@@ -144,6 +153,7 @@ export function HardwareModal({ user, tank, onAction, onClose }: HardwareModalPr
                 <button
                   type="button"
                   className="btn-small"
+                  disabled={actionPending}
                   aria-label="Move Left"
                   title="Move Left"
                   onClick={() =>
@@ -160,6 +170,7 @@ export function HardwareModal({ user, tank, onAction, onClose }: HardwareModalPr
                 <button
                   type="button"
                   className="btn-small"
+                  disabled={actionPending}
                   aria-label="Move Right"
                   title="Move Right"
                   onClick={() =>
@@ -176,6 +187,7 @@ export function HardwareModal({ user, tank, onAction, onClose }: HardwareModalPr
                 <button
                   type="button"
                   className="btn-small"
+                  disabled={actionPending}
                   aria-label="Flip horizontally"
                   title="Flip horizontally"
                   onClick={() => onAction({ type: 'FLIP_DECOR', placedDecorId: d.id })}
@@ -185,6 +197,7 @@ export function HardwareModal({ user, tank, onAction, onClose }: HardwareModalPr
                 <button
                   type="button"
                   className="btn-small"
+                  disabled={actionPending}
                   aria-label="Remove back to inventory"
                   title="Remove back to inventory"
                   onClick={() => onAction({ type: 'REMOVE_DECOR', placedDecorId: d.id })}
@@ -206,6 +219,7 @@ export function HardwareModal({ user, tank, onAction, onClose }: HardwareModalPr
                 key={d.decorId}
                 type="button"
                 className="btn-small btn-accent"
+                disabled={actionPending}
                 onClick={() => {
                   const rx = Math.round(b.x + 28 + Math.random() * Math.max(40, b.width - 56));
                   const ry =
