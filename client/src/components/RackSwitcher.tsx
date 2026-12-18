@@ -30,7 +30,7 @@ export function RackSwitcher({
 
   return (
     <>
-      <nav className="rack-strip" aria-label="Shrimp rack">
+      <nav className="rack-strip" aria-label="Shrimp rack" data-tour="rack">
         {tanks.map((t) => {
           const active = t.id === activeTankId;
           const vessel = getVesselDef(t.vesselId);

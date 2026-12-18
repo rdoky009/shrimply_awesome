@@ -20,13 +20,16 @@ import { cozyAudio } from './audio/cozyAudio';
 import { AuthModal } from './components/AuthModal';
 import { CloseIcon } from './components/icons';
 import { DayBook } from './components/DayBook';
+import { FirstDayChecklist } from './components/FirstDayChecklist';
 import { GradingCupModal } from './components/GradingCupModal';
+import { HandbookModal } from './components/HandbookModal';
 import { HardwareModal } from './components/HardwareModal';
 import { JournalModal } from './components/JournalModal';
 import { MarketModal } from './components/MarketModal';
 import { OfflineGraceBanner } from './components/OfflineGraceBanner';
 import { RackSwitcher } from './components/RackSwitcher';
 import { ShopModal } from './components/ShopModal';
+import { SpotlightTour } from './components/SpotlightTour';
 import { TankActivityFeed } from './components/TankActivityFeed';
 import { TankRosterPanel } from './components/TankRosterPanel';
 import { TestKitModal } from './components/TestKitModal';
@@ -34,6 +37,7 @@ import { TopBar } from './components/TopBar';
 import { ToolDock } from './components/ToolDock';
 import { WaterLogClipboard } from './components/WaterLogClipboard';
 import { WaterPrepModal } from './components/WaterPrepModal';
+import { WelcomeModal } from './components/WelcomeModal';
 import { useTankCanvas, type ActiveTool } from './hooks/useTankCanvas';
 import { createActionGate } from './utils/actionGate';
 import {
@@ -49,8 +53,19 @@ import {
   saveDayBookCollapsed,
   saveInspectedTankIds,
 } from './utils/dayBookPrefs';
+import { isFirstDayComplete, type FirstDayTaskId } from './utils/firstDayChecklist';
 import { formatCash } from './utils/format';
 import { deriveNextSteps, type NextStep } from './utils/nextSteps';
+import {
+  completeFirstDayTask,
+  createDefaultOnboardingState,
+  hideFirstDayChecklist,
+  loadOnboardingState,
+  markTourCompleted,
+  markWelcomeSeen,
+  saveOnboardingState,
+  type OnboardingState,
+} from './utils/onboardingPrefs';
 import { createRequestEpoch } from './utils/requestEpoch';
 import type { ShopTab } from './utils/shopTabs';
 import './styles.css';
@@ -106,16 +121,135 @@ export function App() {
   const [marketData, setMarketData] = useState<MarketResponse | null>(null);
   const [queuedSaleIds, setQueuedSaleIds] = useState<string[]>([]);
   const [journalData, setJournalData] = useState<JournalResponse | null>(null);
+  const [showWelcome, setShowWelcome] = useState(false);
+  const [showHandbook, setShowHandbook] = useState(false);
+  const [tourActive, setTourActive] = useState(false);
+  const [onboarding, setOnboarding] = useState<OnboardingState>(() =>
+    createDefaultOnboardingState(),
+  );
+  const [onboardingUserId, setOnboardingUserId] = useState<string | null>(null);
+  const onboardingUserIdRef = useRef<string | null>(null);
+  const onboardingRef = useRef<OnboardingState>(createDefaultOnboardingState());
+
+  const applyOnboarding = useCallback(
+    (updater: (state: OnboardingState) => OnboardingState): OnboardingState | null => {
+      const uid = onboardingUserIdRef.current;
+      if (!uid) return null;
+      const prev = onboardingRef.current;
+      const next = updater(prev);
+      if (next === prev) return prev;
+      onboardingRef.current = next;
+      saveOnboardingState(uid, next);
+      setOnboarding(next);
+      return next;
+    },
+    [],
+  );
+
+  const onboardingReady = userId !== null && onboardingUserId === userId;
+  const currentOnboarding = onboardingReady ? onboarding : createDefaultOnboardingState();
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
     return () => window.clearInterval(id);
   }, []);
 
+  useEffect(() => {
+    onboardingUserIdRef.current = userId;
+    if (!userId) {
+      const fresh = createDefaultOnboardingState();
+      onboardingRef.current = fresh;
+      setOnboardingUserId(null);
+      setOnboarding(fresh);
+      setShowWelcome(false);
+      setShowHandbook(false);
+      setTourActive(false);
+      return;
+    }
+    const loaded = loadOnboardingState(userId);
+    onboardingRef.current = loaded;
+    setOnboardingUserId(userId);
+    setOnboarding(loaded);
+  }, [userId]);
+
   const notify = useCallback((msg: string, kind: ToastKind = 'info') => {
     toastIdRef.current += 1;
     setToast({ id: toastIdRef.current, message: msg, kind });
   }, []);
+
+  const recordFirstDayTask = useCallback(
+    (taskId: FirstDayTaskId) => {
+      const prev = onboardingRef.current;
+      const next = applyOnboarding((state) => completeFirstDayTask(state, taskId));
+      if (!next || next === prev) return;
+      if (
+        !isFirstDayComplete(prev.firstDay.completedTaskIds) &&
+        isFirstDayComplete(next.firstDay.completedTaskIds) &&
+        !next.firstDay.checklistHidden
+      ) {
+        notify('First Day complete! You know your way around the shrimp room.');
+      }
+    },
+    [applyOnboarding, notify],
+  );
+
+  const closeWelcome = useCallback(() => {
+    applyOnboarding(markWelcomeSeen);
+    setShowWelcome(false);
+  }, [applyOnboarding]);
+
+  const startTour = useCallback(() => {
+    applyOnboarding(markWelcomeSeen);
+    setShowWelcome(false);
+    setShowHandbook(false);
+    setTourActive(true);
+  }, [applyOnboarding]);
+
+  const openHandbook = useCallback(() => {
+    setShowWelcome(false);
+    setShowHandbook(true);
+  }, []);
+
+  const openHandbookFromWelcome = useCallback(() => {
+    applyOnboarding(markWelcomeSeen);
+    setShowWelcome(false);
+    setShowHandbook(true);
+  }, [applyOnboarding]);
+
+  const closeHandbook = useCallback(() => {
+    setShowHandbook(false);
+  }, []);
+
+  const closeTour = useCallback(
+    (completed: boolean) => {
+      setTourActive(false);
+      applyOnboarding(markTourCompleted);
+      if (completed) {
+        notify('Tour complete! Press Guide anytime to open the Handbook or replay the tour.');
+      }
+    },
+    [applyOnboarding, notify],
+  );
+
+  const dismissFirstDayChecklist = useCallback(() => {
+    applyOnboarding(hideFirstDayChecklist);
+  }, [applyOnboarding]);
+
+  useEffect(() => {
+    if (!userId || !activeTankId) return;
+    if (onboardingUserId !== userId) return;
+    if (onboarding.welcomeSeen) return;
+    if (showAuth || showHandbook || tourActive) return;
+    setShowWelcome(true);
+  }, [
+    userId,
+    activeTankId,
+    onboardingUserId,
+    onboarding.welcomeSeen,
+    showAuth,
+    showHandbook,
+    tourActive,
+  ]);
 
   const recordEvents = useCallback(
     (
@@ -404,6 +538,15 @@ export function App() {
             }
           }
         }
+        if (
+          action.type === 'TEST_WATER' ||
+          action.type === 'CHECK_TDS' ||
+          action.type === 'CHECK_SALINITY'
+        ) {
+          recordFirstDayTask('test-water');
+        } else if (action.type === 'FEED') {
+          recordFirstDayTask('feed');
+        }
         return true;
       } catch (err) {
         notify(err instanceof Error ? err.message : 'Action failed', 'error');
@@ -413,7 +556,14 @@ export function App() {
         if (!background) setActionPending(false);
       }
     },
-    [activeTank, notify, notifyEvents, recordConfirmation, recordEvents],
+    [
+      activeTank,
+      notify,
+      notifyEvents,
+      recordConfirmation,
+      recordEvents,
+      recordFirstDayTask,
+    ],
   );
 
   const handleCommissionTank = useCallback(
@@ -572,19 +722,23 @@ export function App() {
     });
   }, []);
 
-  const handleInspectShrimp = useCallback((shrimpId: string | null) => {
-    setSelectedShrimpId(shrimpId);
-    if (!shrimpId) return;
-    const tankId = activeTankRef.current?.id;
-    if (!tankId) return;
-    setInspectedTankIds((prev) => {
-      if (prev.has(tankId)) return prev;
-      const next = new Set(prev);
-      next.add(tankId);
-      saveInspectedTankIds([...next]);
-      return next;
-    });
-  }, []);
+  const handleInspectShrimp = useCallback(
+    (shrimpId: string | null) => {
+      setSelectedShrimpId(shrimpId);
+      if (!shrimpId) return;
+      recordFirstDayTask('inspect');
+      const tankId = activeTankRef.current?.id;
+      if (!tankId) return;
+      setInspectedTankIds((prev) => {
+        if (prev.has(tankId)) return prev;
+        const next = new Set(prev);
+        next.add(tankId);
+        saveInspectedTankIds([...next]);
+        return next;
+      });
+    },
+    [recordFirstDayTask],
+  );
 
   const handleToggleSound = useCallback(() => {
     setSoundEnabled((prev) => {
@@ -605,12 +759,16 @@ export function App() {
     setTanks([]);
     setActiveTank(null);
     setSelectedShrimpId(null);
+    setShowWelcome(false);
+    setShowHandbook(false);
+    setTourActive(false);
     clearActivity();
     requestEpochRef.current.bump();
   }, [clearActivity, notify]);
 
   const handleRunNextStep = useCallback(
     (step: NextStep) => {
+      recordFirstDayTask('day-book');
       switch (step.action.kind) {
         case 'open_test_kit':
           setShowTestKit(true);
@@ -635,7 +793,7 @@ export function App() {
           break;
       }
     },
-    [handleInspectShrimp, handleOpenMarket, openShop],
+    [handleInspectShrimp, handleOpenMarket, openShop, recordFirstDayTask],
   );
 
   const {
@@ -699,6 +857,7 @@ export function App() {
         user={user}
         soundEnabled={soundEnabled}
         onToggleSound={handleToggleSound}
+        onOpenGuide={openHandbook}
         onOpenShop={() => openShop()}
         onOpenMarket={() => void handleOpenMarket()}
         onOpenJournal={handleOpenJournal}
@@ -768,9 +927,14 @@ export function App() {
                   onToggleCollapsed={toggleDayBook}
                   onRunStep={handleRunNextStep}
                 />
+                <FirstDayChecklist
+                  completedTaskIds={currentOnboarding.firstDay.completedTaskIds}
+                  hidden={!onboardingReady || currentOnboarding.firstDay.checklistHidden}
+                  onDismiss={dismissFirstDayChecklist}
+                />
                 <div className="workbench-layout">
                   <div className="stage-wrap">
-                    <div className="canvas-frame">
+                    <div className="canvas-frame" data-tour="tank">
                       <canvas
                         ref={canvasRef}
                         width={VIRTUAL_WIDTH}
@@ -854,6 +1018,18 @@ export function App() {
           }}
           onClose={() => setShowAuth(false)}
         />
+      )}
+
+      {showWelcome && (
+        <WelcomeModal
+          onStartTour={startTour}
+          onOpenHandbook={openHandbookFromWelcome}
+          onClose={closeWelcome}
+        />
+      )}
+
+      {user && showHandbook && (
+        <HandbookModal onStartTour={startTour} onClose={closeHandbook} />
       )}
 
       {user && activeTank && showTestKit && (
@@ -942,6 +1118,8 @@ export function App() {
           onClose={() => setJournalData(null)}
         />
       )}
+
+      {tourActive && <SpotlightTour onClose={closeTour} />}
     </div>
   );
 }

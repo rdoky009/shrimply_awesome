@@ -57,12 +57,19 @@ The UI feels like a clean, atmospheric **breeder's workbench**—never an overwh
 6. **Aquascape & Hardware:** Install/swap filters, heaters, coolers, lights, botanicals, plants, hardscape, and whimsical trinkets.
 
 ### Mobile-First Layout
-- **Compact Header:** On phones the top bar keeps the brand, cash balance, and a **Room** menu button; secondary actions (Sound, Shop, Market, Journal, Room badges, Sign Out) live in the expandable Room panel.
+- **Compact Header:** On phones the top bar keeps the brand, cash balance, and a **Room** menu button; secondary actions (Sound, Guide, Shop, Market, Journal, Room badges, Sign Out) live in the expandable Room panel.
 - **Rack Shelf:** The Shrimp Rack strip scrolls horizontally with touch-friendly tank tabs and keeps the + Add Tank action in reach.
 - **Tank-First Stage:** The pixel canvas spans the available phone width, followed by the tank caption, quick feed/scrape actions, and a 2-column colony roster.
 - **Fixed Bottom Tool Dock:** On viewports under `960px`, the bottom dock becomes a 5-item thumb bar: **Net**, **Feed**, **Test**, **Water**, and **Tools** (Algae Scraper + Hardware & Scape + food picker). Activating Feed or Algae Scraper shows a slim mode bar above the dock, and toasts sit just above it.
 - **Readable Water Log:** Tested parameters render as a 2-column tile grid with compact status chips, keeping the log scannable without a wall of rows.
 - **Bottom-Sheet Modals:** Under `640px`, modals slide up as full-width bottom sheets with 44px+ controls, 16px inputs, horizontally scrollable tab strips (Shop), and safe-area padding. Larger screens retain centered desktop dialogs and the two-column workbench layout.
+
+### Beginner Onboarding
+- **First-Login Welcome Sheet:** A one-time welcome modal introduces Tank #1, the Breeder's Day Book, and the tool dock; it offers **Take the 60-second tour**, **Open Breeder's Handbook**, or **Start with my tank**. Seen state is stored locally per user.
+- **Breeder's Handbook:** A **Guide** entry in the desktop header and mobile Room menu opens a tabbed reference: Start Here, Tools, Water Chemistry, Breeding & Grading, Species & Racks, and Safety & FAQ. The footer can replay the Spotlight tour.
+- **First Day Checklist:** A collapsible card under the Day Book tracks four real onboarding actions (run a water test, feed shrimp, inspect a shrimp, follow a Day Book step), persists progress per user, celebrates completion, and can be dismissed forever.
+- **Spotlight Tour:** A skippable five-step overlay highlights the Shrimp Rack, Day Book, tank canvas, Water Log, and the visible tool dock (desktop or mobile), with Back/Next/Finish, Escape skip, scroll/resize tracking, and a centered fallback if a target is hidden.
+- **Local-Only Persistence:** Onboarding state lives in `localStorage` under a versioned per-user key; no server schema or simulation changes are required.
 
 ---
 

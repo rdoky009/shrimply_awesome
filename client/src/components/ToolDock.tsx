@@ -39,7 +39,7 @@ export function ToolDock({
 
   return (
     <>
-      <nav className="tool-dock tool-dock-desktop" aria-label="Tank tools">
+      <nav className="tool-dock tool-dock-desktop" aria-label="Tank tools" data-tour="tool-dock">
         <button
           type="button"
           className={`dock-btn ${activeTool === 'net' ? 'dock-btn-active' : ''}`}
@@ -128,7 +128,7 @@ export function ToolDock({
           </div>
         )}
 
-        <nav className="mobile-tool-dock" aria-label="Tank tools">
+        <nav className="mobile-tool-dock" aria-label="Tank tools" data-tour="tool-dock">
           <button
             type="button"
             className={`mobile-dock-btn ${activeTool === 'net' ? 'mobile-dock-btn-active' : ''}`}

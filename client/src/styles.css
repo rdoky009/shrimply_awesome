@@ -2264,3 +2264,387 @@ input[type='radio'] {
     scroll-behavior: auto !important;
   }
 }
+
+/* ---------- Beginner onboarding: Welcome & Handbook ---------- */
+.welcome-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.welcome-card-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.welcome-info-card {
+  background: var(--cream-dark);
+  border: 1.5px solid var(--ink);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.welcome-info-card strong {
+  font-size: 0.9rem;
+  line-height: 1.3;
+}
+
+.welcome-info-card .muted-note {
+  font-size: 0.84rem;
+}
+
+.welcome-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.welcome-actions .btn-small {
+  width: 100%;
+  min-height: 44px;
+}
+
+.handbook {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.handbook-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.handbook-panel:focus {
+  outline: none;
+}
+
+.handbook-panel:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.handbook-section {
+  gap: 8px;
+}
+
+.handbook-section h3 {
+  margin: 0;
+}
+
+.handbook-copy {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.handbook-callout {
+  margin: 0;
+  padding: 8px 10px;
+  background: var(--sage-tint);
+  border: 1.5px solid var(--ink);
+  border-radius: 8px;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.handbook-list {
+  margin: 0;
+  padding-left: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.handbook-terms {
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.handbook-term {
+  background: var(--surface);
+  border: 1.5px solid var(--ink);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.handbook-term dt {
+  font-size: 0.84rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.handbook-term dd {
+  margin: 3px 0 0;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.handbook-footer {
+  justify-content: flex-end;
+}
+
+@media (min-width: 640px) {
+  .welcome-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .welcome-actions .btn-small {
+    width: auto;
+    flex: 1 1 auto;
+  }
+
+  .handbook-panel {
+    gap: 12px;
+  }
+}
+
+/* ---------- Beginner onboarding: First Day checklist ---------- */
+.first-day {
+  background: var(--surface);
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.first-day-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.first-day-title-group {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.first-day-title {
+  font-family: var(--font-heading);
+  font-size: 0.68rem;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+}
+
+.first-day-summary {
+  font-family: monospace;
+  font-size: 0.68rem;
+  color: var(--muted-ink);
+  background: var(--cream);
+  border: 1px solid var(--ink);
+  border-radius: 999px;
+  padding: 2px 6px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.first-day-complete-badge {
+  background: var(--sage-tint);
+}
+
+.first-day-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.first-day-celebrate {
+  margin: 0;
+  padding: 8px 10px;
+  background: var(--sage-tint);
+  border: 1.5px solid var(--ink);
+  border-radius: 8px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.first-day-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.first-day-task {
+  background: var(--cream-dark);
+  border: 1.5px solid var(--ink);
+  border-left: 4px solid var(--terracotta);
+  border-radius: 10px;
+  padding: 9px 10px;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.first-day-task-done {
+  border-left-color: var(--sage-dark);
+  background: var(--surface);
+}
+
+.first-day-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+  background: var(--cream);
+  font-family: monospace;
+  font-weight: 700;
+  font-size: 0.78rem;
+  line-height: 1;
+}
+
+.first-day-task-done .first-day-check {
+  background: var(--sage-tint);
+}
+
+.first-day-task-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.first-day-task-copy strong {
+  font-size: 0.86rem;
+  line-height: 1.3;
+}
+
+.first-day-task-copy small {
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--muted-ink);
+}
+
+.first-day-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.first-day-footer .btn-small {
+  min-height: 44px;
+}
+
+/* ---------- Beginner onboarding: Spotlight tour ---------- */
+.tour-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+}
+
+.tour-scrim {
+  position: fixed;
+  inset: 0;
+  background: rgba(20, 28, 32, 0.72);
+}
+
+.tour-spotlight {
+  position: fixed;
+  pointer-events: none;
+  border: 2px solid var(--gold);
+  border-radius: 12px;
+  box-shadow: 0 0 0 9999px rgba(20, 28, 32, 0.72);
+}
+
+.tour-card {
+  position: fixed;
+  z-index: 1;
+  background: var(--surface);
+  border: 3px solid var(--ink);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 8px 24px rgba(15, 23, 28, 0.36);
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.tour-card:focus {
+  outline: none;
+}
+
+.tour-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tour-card-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 0.82rem;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+
+.tour-card-body {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.tour-card-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.tour-card .btn-small {
+  min-height: 44px;
+}
+
+.tour-card-actions .btn-small {
+  flex: 1 1 0;
+}
+
+@media (min-width: 640px) {
+  .first-day {
+    padding: 12px 14px;
+  }
+
+  .first-day-header {
+    align-items: center;
+  }
+
+  .first-day-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .first-day-task {
+    height: 100%;
+  }
+}

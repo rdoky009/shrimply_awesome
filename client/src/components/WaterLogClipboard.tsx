@@ -33,7 +33,7 @@ export function WaterLogClipboard({ tank, nowMs, onOpenTestKit }: WaterLogClipbo
   const nh3IsToxic = derivedNh3 !== null && derivedNh3 >= NH3_ACUTE_THRESHOLD;
 
   return (
-    <aside className="clipboard-panel" aria-label="Water log">
+    <aside className="clipboard-panel" aria-label="Water log" data-tour="water-log">
       <div className="clipboard-header">
         <div className="clipboard-title">
           <TestIcon size={16} />

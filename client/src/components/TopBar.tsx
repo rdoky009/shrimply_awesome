@@ -7,6 +7,7 @@ interface TopBarProps {
   user: UserProfile | null;
   soundEnabled: boolean;
   onToggleSound: () => void;
+  onOpenGuide: () => void;
   onOpenShop: () => void;
   onOpenMarket: () => void;
   onOpenJournal: () => void;
@@ -18,6 +19,7 @@ export function TopBar({
   user,
   soundEnabled,
   onToggleSound,
+  onOpenGuide,
   onOpenShop,
   onOpenMarket,
   onOpenJournal,
@@ -121,6 +123,14 @@ export function TopBar({
             >
               {soundLabel}
             </button>
+            <button
+              type="button"
+              className="btn-small"
+              onClick={onOpenGuide}
+              title="Open the Breeder's Handbook"
+            >
+              Guide
+            </button>
             <button type="button" className="btn-small" onClick={onOpenShop}>
               Shop
             </button>
@@ -150,6 +160,13 @@ export function TopBar({
                   aria-pressed={soundEnabled}
                 >
                   {soundLabel}
+                </button>
+                <button
+                  type="button"
+                  className="btn-small"
+                  onClick={() => runMenuAction(onOpenGuide)}
+                >
+                  Guide
                 </button>
                 <button
                   type="button"

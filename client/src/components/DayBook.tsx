@@ -21,7 +21,11 @@ export function DayBook({
       : `${steps.length} next step${steps.length === 1 ? '' : 's'}`;
 
   return (
-    <section className="day-book" aria-label="Breeder's Day Book next steps">
+    <section
+      className="day-book"
+      aria-label="Breeder's Day Book next steps"
+      data-tour="daybook"
+    >
       <div className="day-book-header">
         <div className="day-book-title-group">
           <strong className="day-book-title">BREEDER&apos;S DAY BOOK</strong>
