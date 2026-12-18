@@ -17,6 +17,7 @@ import {
 } from '@shrimply/shared';
 import { spriteLoader, type LoadedAsset } from '../assets/SpriteLoader';
 import { PIXEL_FONT_HEIGHT, drawPixelTag } from './pixelFont';
+import { ALGAE_CELL_SIZE, algaeCellKey, computeWaterlineY } from './tankGeometry';
 
 export interface ShrimpVisualPose {
   id: string;
@@ -64,6 +65,48 @@ function desaturateHexToRgba(hex: string, amount: number, alpha: number): string
   const ng = Math.round(g + (gray - g) * amount);
   const nb = Math.round(b + (gray - b) * amount);
   return `rgba(${nr}, ${ng}, ${nb}, ${alpha})`;
+}
+
+function drawPlaceholderShape(
+  ctx: CanvasRenderingContext2D,
+  placeholder: LoadedAsset['spec']['placeholder'],
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): void {
+  const { shape, color, accentColor } = placeholder;
+  ctx.fillStyle = color;
+  if (shape === 'circle') {
+    ctx.fillRect(x + 2, y, Math.max(2, w - 4), h);
+    ctx.fillRect(x, y + 2, w, Math.max(2, h - 4));
+    if (accentColor) {
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(x + 3, y + 2, Math.min(3, Math.max(1, w - 6)), 2);
+    }
+    return;
+  }
+  if (shape === 'triangle') {
+    for (let row = 0; row < h; row++) {
+      const inset = Math.floor((row / Math.max(1, h)) * (w / 2));
+      ctx.fillRect(Math.round(x + inset), Math.round(y + row), Math.max(1, w - inset * 2), 1);
+    }
+    return;
+  }
+  if (shape === 'rounded') {
+    ctx.fillRect(x + 1, y, Math.max(1, w - 2), h);
+    ctx.fillRect(x, y + 1, w, Math.max(1, h - 2));
+    if (accentColor) {
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(x + 2, y + 1, Math.max(1, w - 4), 1);
+    }
+    return;
+  }
+  ctx.fillRect(x, y, w, h);
+  if (accentColor) {
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(x, y + Math.max(0, h - 2), w, Math.min(2, h));
+  }
 }
 
 function drawSpriteFrame(
@@ -181,8 +224,7 @@ function drawWaterAndSubstrate(
   ctx.fillStyle = '#F7F4EC';
   ctx.fillRect(b.x, b.y, b.width, b.height);
 
-  const evapDropPx = Math.round(((100 - tank.waterVolumePct) / 40) * 24);
-  const waterY = b.waterlineY + evapDropPx;
+  const waterY = computeWaterlineY(b, tank.waterVolumePct);
   const waterH = b.substrateY - waterY;
 
   const tanninStrength = Math.min(0.26, tank.botanicals.length * 0.08);
@@ -195,7 +237,10 @@ function drawWaterAndSubstrate(
     ctx.fillRect(b.x, waterY, b.width, waterH);
   }
   if (murkiness > 0.05) {
+    // Murky green / milky bacterial bloom tint during clarity drops (ammonia/bacterial spikes)
     ctx.fillStyle = `rgba(116, 155, 98, ${Math.min(0.45, murkiness * 0.65)})`;
+    ctx.fillRect(b.x, waterY, b.width, waterH);
+    ctx.fillStyle = `rgba(236, 242, 232, ${Math.min(0.28, murkiness * 0.42)})`;
     ctx.fillRect(b.x, waterY, b.width, waterH);
   }
 
@@ -257,18 +302,14 @@ function drawDecorAndBotanicals(
       if (loaded.image) {
         ctx.drawImage(loaded.image, -halfW, -halfH, w, h);
       } else {
-        ctx.fillStyle = loaded.spec.placeholder.color;
-        if (def.category === 'plants') {
-          // Crisp pixel-stepped rounded cluster (avoids anti-aliased ctx.arc blur)
-          ctx.fillRect(-halfW + 2, -halfH, Math.max(2, w - 4), h);
-          ctx.fillRect(-halfW, -halfH + 2, w, Math.max(2, h - 4));
-          ctx.fillStyle = 'rgba(255,255,255,0.18)';
-          ctx.fillRect(-halfW + 3, -halfH + 2, 3, 2);
-        } else {
-          ctx.fillRect(-halfW, -halfH, w, h);
-          ctx.fillStyle = 'rgba(0,0,0,0.18)';
-          ctx.fillRect(-halfW, halfH - 2, w, 2);
-        }
+        drawPlaceholderShape(
+          ctx,
+          loaded.spec.placeholder,
+          -halfW,
+          -halfH,
+          w,
+          h,
+        );
       }
       ctx.restore();
     }
@@ -289,7 +330,8 @@ function drawDecorAndBotanicals(
     } else {
       const color = loaded.spec.placeholder.color;
       const accent = loaded.spec.placeholder.accentColor ?? color;
-      if (bot.itemId === 'bot_alder_cones') {
+      const variant = def.visualVariant;
+      if (variant === 'alder_cones') {
         // Cluster of 3 tiny dark cones
         ctx.fillStyle = color;
         ctx.fillRect(bx + 1, by + 2, 3, 4);
@@ -298,7 +340,7 @@ function drawDecorAndBotanicals(
         ctx.fillStyle = accent;
         ctx.fillRect(bx + 2, by + 3, 1, 2);
         ctx.fillRect(bx + 6, by + 2, 1, 2);
-      } else if (bot.itemId === 'bot_cholla_wood') {
+      } else if (variant === 'cholla_wood') {
         // Perforated hollow cholla tube
         ctx.fillStyle = color;
         ctx.fillRect(bx, by + 1, w, h - 1);
@@ -328,7 +370,12 @@ function drawPelletsAndBubbles(
     const def = getConsumableDef(p.foodItemId);
     const loaded = spriteLoader.getAsset(def?.assetKey ?? 'food_basic_pellet');
     const px = Math.round(p.x);
-    const py = Math.round(p.y);
+    const targetY = Math.round(p.y);
+    // Use the server-authored simulation timestamp so client clock skew cannot skew the sink animation.
+    const ageMs = Math.max(0, Date.parse(tank.lastSimulatedAt) - Date.parse(p.spawnedAt));
+    const sinkProgress = Math.min(1, ageMs / 1200);
+    const startY = Math.max(waterY + 6, targetY - 36);
+    const py = Math.round(startY + (targetY - startY) * sinkProgress);
     const pw = loaded.spec.width;
     const ph = loaded.spec.height;
     if (loaded.image) {
@@ -362,15 +409,15 @@ function drawAlgaeAndGlass(
 ): void {
   if (tank.algaeLevel > 8) {
     const cellCount = Math.floor((tank.algaeLevel / 100) * 42);
-    const cols = Math.max(1, Math.floor(b.width / 8));
-    const rows = Math.max(1, Math.floor(waterH / 8));
+    const cols = Math.max(1, Math.floor(b.width / ALGAE_CELL_SIZE));
+    const rows = Math.max(1, Math.floor(waterH / ALGAE_CELL_SIZE));
     ctx.fillStyle = 'rgba(82, 148, 86, 0.34)';
     for (let i = 0; i < cellCount; i++) {
       const col = (i * 7 + 3) % cols;
       const row = (i * 5 + 1) % rows;
-      if (scrapedAlgaeCells?.has(col + row * 100)) continue;
-      const ax = b.x + col * 8;
-      const ay = waterY + row * 8;
+      if (scrapedAlgaeCells?.has(algaeCellKey(col, row))) continue;
+      const ax = b.x + col * ALGAE_CELL_SIZE;
+      const ay = waterY + row * ALGAE_CELL_SIZE;
       ctx.fillRect(ax + 1, ay + 1, 6, 6);
       ctx.fillRect(ax + 2, ay + 3, 2, 2);
     }
@@ -419,11 +466,15 @@ function drawDripCup(
   // Mini shrimp inside cup (sliced properly for multi-frame strips)
   const sp = getSpeciesDef(firstShrimp.speciesId);
   const cupShrimpAsset = spriteLoader.getAsset(sp?.assetKey ?? 'fallback');
+  const miniW = Math.min(cupShrimpAsset.spec.width, cw - 8);
+  const miniH = Math.min(cupShrimpAsset.spec.height, ch - 10);
+  const miniX = cupX + Math.floor((cw - miniW) / 2);
+  const miniY = cupY + Math.floor((ch - miniH) / 2) + 2;
   if (cupShrimpAsset.image) {
-    drawSpriteFrame(ctx, cupShrimpAsset, cupX + 10, cupY + 12, 10, 6, 'right', timeSec);
+    drawSpriteFrame(ctx, cupShrimpAsset, miniX, miniY, miniW, miniH, 'right', timeSec);
   } else {
     ctx.fillStyle = cupShrimpAsset.spec.placeholder.color;
-    ctx.fillRect(cupX + 10, cupY + 13, 10, 5);
+    ctx.fillRect(miniX, miniY + 1, miniW, Math.max(2, miniH - 2));
   }
 }
 
@@ -448,16 +499,18 @@ function drawInstalledHardware(
     const fw = loaded.spec.width;
     const fh = loaded.spec.height;
     const fx = b.x + 10;
-    const fy = b.substrateY - fh;
+    const variant = def?.visualVariant;
+    const isHob = variant === 'hob';
+    const fy = isHob ? b.y - 4 : b.substrateY - fh;
     if (loaded.image) {
       ctx.drawImage(loaded.image, fx, fy, fw, fh);
-    } else if (filter.itemId === 'filter_hob') {
-      // Hang-On-Back top box + intake pipe
+    } else if (isHob) {
+      // Hang-On-Back top box + intake pipe (anchored to the top rim like custom PNGs)
       ctx.fillStyle = loaded.spec.placeholder.color;
-      ctx.fillRect(fx, b.y - 4, fw, 12);
+      ctx.fillRect(fx, fy, fw, 12);
       ctx.fillStyle = loaded.spec.placeholder.accentColor ?? '#8D99AE';
       ctx.fillRect(fx + 6, b.y + 8, 4, b.substrateY - b.y - 18);
-    } else if (filter.itemId === 'filter_sponge_dual') {
+    } else if (variant === 'sponge_dual') {
       // Dual-arm twin sponge cylinders + central uplift tube
       const isMature = tank.isCycled && tank.biofilm >= 45;
       ctx.fillStyle = isMature ? '#4B5842' : loaded.spec.placeholder.color;
@@ -466,7 +519,7 @@ function drawInstalledHardware(
       ctx.fillStyle = loaded.spec.placeholder.accentColor ?? '#81B29A';
       ctx.fillRect(fx + 7, fy + 11, 6, 3);
       ctx.fillRect(fx + 8, fy - 4, 4, 18);
-    } else if (filter.itemId === 'filter_ugf_box') {
+    } else if (variant === 'ugf') {
       // Modular clear acrylic UGF soil box with intake slots + corner uplift
       ctx.fillStyle = loaded.spec.placeholder.color;
       ctx.fillRect(fx, fy + 8, fw, 18);
@@ -639,13 +692,23 @@ function drawHatPlaceholder(
 function getShrimpDrawMetrics(s: ShrimpEntity, pose: ShrimpVisualPose) {
   const sp = getSpeciesDef(s.speciesId);
   const isBaby = s.lifeStage === 'shrimplet';
-  const w = isBaby ? 5 : 12;
-  const h = isBaby ? 4 : 8;
+  const isZoea = isBaby && sp?.hatchlingType === 'planktonic_zoea';
+  const loaded = spriteLoader.getAsset(isZoea ? 'cue_zoea_larva' : (sp?.assetKey ?? 'fallback'));
+  // Author-supplied manifest width/height drives the virtual bounding box.
+  // Benthic shrimplets scale proportionally from the species asset to ~5×4 px.
+  const w =
+    isBaby && !isZoea
+      ? Math.max(1, Math.round(loaded.spec.width * (5 / 12)))
+      : loaded.spec.width;
+  const h =
+    isBaby && !isZoea
+      ? Math.max(1, Math.round(loaded.spec.height * (4 / 8)))
+      : loaded.spec.height;
   const drawX = Math.round(pose.x - w / 2);
   const drawY = Math.round(pose.y - h / 2);
   const hat = !isBaby && s.hatId ? getHatItem(s.hatId) : undefined;
   const hatTopOffset = hat ? Math.max(0, hat.height - 1) : 0;
-  return { sp, isBaby, w, h, drawX, drawY, hat, hatTopOffset };
+  return { sp, isBaby, isZoea, w, h, drawX, drawY, hat, hatTopOffset, loaded };
 }
 
 function drawShrimp(
@@ -656,34 +719,42 @@ function drawShrimp(
   isHovered: boolean,
   timeSec: number,
 ): void {
-  const { sp, isBaby, w, h, drawX, drawY, hat, hatTopOffset } = getShrimpDrawMetrics(s, pose);
+  const { sp, isBaby, isZoea, w, h, drawX, drawY, hat, hatTopOffset, loaded } =
+    getShrimpDrawMetrics(s, pose);
 
-  // Dead shrimp (routed through Asset Registry `cue_dead_shrimp`)
+  // Dead shrimp (routed through Asset Registry `cue_dead_shrimp`, flipped belly-up silhouette)
   if (s.status === 'dead') {
     const deadAsset = spriteLoader.getAsset('cue_dead_shrimp');
+    const deadW = deadAsset.spec.width;
+    const deadH = deadAsset.spec.height;
+    const deadX = Math.round(pose.x - deadW / 2);
+    const deadY = Math.round(pose.y - deadH / 2);
+    ctx.save();
+    ctx.translate(deadX, deadY + deadH);
+    ctx.scale(1, -1);
     if (deadAsset.image) {
-      drawSpriteFrame(ctx, deadAsset, drawX, drawY, w, h, pose.facing, timeSec);
+      drawSpriteFrame(ctx, deadAsset, 0, 0, deadW, deadH, pose.facing, timeSec);
     } else {
       ctx.fillStyle = deadAsset.spec.placeholder.color;
-      ctx.fillRect(drawX, drawY + 2, w, Math.max(3, h - 3));
+      ctx.fillRect(0, 2, deadW, Math.max(3, deadH - 3));
       ctx.fillStyle = deadAsset.spec.placeholder.accentColor ?? '#B89B8C';
-      ctx.fillRect(drawX + 2, drawY + 4, Math.max(2, w - 4), 1);
+      ctx.fillRect(2, 4, Math.max(2, deadW - 4), 1);
     }
+    ctx.restore();
     if (isHovered || isSelected) {
-      drawShrimpBoundingBox(ctx, drawX, drawY, w, h, 0, isHovered, isSelected);
+      drawShrimpBoundingBox(ctx, deadX, deadY, deadW, deadH, 0, isHovered, isSelected);
     }
     return;
   }
 
   // Planktonic Opae Ula zoea larva (floating pale-pink larva cue)
-  const isZoea = isBaby && sp?.hatchlingType === 'planktonic_zoea';
   if (isZoea) {
-    const zoeaAsset = spriteLoader.getAsset('cue_zoea_larva');
+    const zoeaAsset = loaded;
     if (zoeaAsset.image) {
       drawSpriteFrame(ctx, zoeaAsset, drawX, drawY, w, h, pose.facing, timeSec);
     } else {
       ctx.fillStyle = hexToRgba(zoeaAsset.spec.placeholder.color, 0.9);
-      ctx.fillRect(drawX + 1, drawY, 2, h);
+      ctx.fillRect(drawX + 1, drawY, Math.max(1, Math.round(w * 0.4)), h);
       ctx.fillStyle = zoeaAsset.spec.placeholder.accentColor ?? '#FF9EB5';
       ctx.fillRect(drawX + 1, drawY + 1, 1, 1);
     }
@@ -692,8 +763,6 @@ function drawShrimp(
     }
     return;
   }
-
-  const loaded = spriteLoader.getAsset(sp?.assetKey ?? 'fallback');
   const isStressed = s.status === 'stressed';
 
   if (loaded.image) {
@@ -778,6 +847,22 @@ function drawShrimp(
       const hy = drawY - hh + 1;
       if (hatAsset.image) {
         drawSpriteFrame(ctx, hatAsset, hx, hy, hw, hh, pose.facing, timeSec);
+      } else if (pose.facing === 'left') {
+        // Flip placeholder hat horizontally with the shrimp's facing direction.
+        ctx.save();
+        ctx.translate(hx + hw, hy);
+        ctx.scale(-1, 1);
+        drawHatPlaceholder(
+          ctx,
+          hat.style,
+          0,
+          0,
+          hw,
+          hh,
+          hatAsset.spec.placeholder.color,
+          hatAsset.spec.placeholder.accentColor ?? hatAsset.spec.placeholder.color,
+        );
+        ctx.restore();
       } else {
         drawHatPlaceholder(
           ctx,

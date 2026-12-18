@@ -1,16 +1,20 @@
 import crypto from 'node:crypto';
 import type { PoolClient } from 'pg';
 import {
+  LFS_BUYBACK_PERCENT,
+  MARKETPLACE_PACK_SIZES,
+  MARKETPLACE_PAYOUT_PERCENT,
   RESCUE_CASH_THRESHOLD_CENTS,
   RESCUE_COOLDOWN_HOURS,
   calculateChannelPayoutCents,
   createBroodstockShrimp,
   createRng,
   generateRotatingBreederOrders,
+  getBreederOrderIssue,
+  getMarketplacePackIssue,
   getVesselDef,
-  hasOrangeEyes,
   hashStringToSeed,
-  isTankTestedRecently,
+  isBrackishTds,
   toTankSnapshot,
   type MarketOrder,
   type MarketResponse,
@@ -19,7 +23,9 @@ import {
   type TankDetailResponse,
 } from '@shrimply/shared';
 import { withTransaction } from '../db/pool.js';
-import { ServiceError, loadAndSimulateTank, persistTankState } from './tankPersistence.js';
+import { ServiceError } from '../errors.js';
+import { loadAndSimulateTank, persistTankState } from './tankPersistence.js';
+import { catchUpUserTanks } from './tankService.js';
 import {
   addCashAndReputation,
   addInventory,
@@ -81,7 +87,7 @@ async function ensureActiveOrders(
     return existing;
   }
 
-  const needed = Math.max(0, 3 - existing.length);
+  const needed = Math.max(0, 2 - existing.length);
   const existingTitles = new Set(existing.map((o) => o.title));
   const rng = createRng(hashStringToSeed(`${userId}:orders:${Math.floor(nowMs / 60_000)}`));
   const generated = generateRotatingBreederOrders(
@@ -142,9 +148,13 @@ async function checkRescueEligible(
 }
 
 export async function getMarketState(userId: string): Promise<MarketResponse> {
-  const nowMs = Date.now();
+  const nowIso = new Date().toISOString();
+  const nowMs = Date.parse(nowIso);
   return withTransaction(async (client) => {
-    const user = await getUserProfile(client, userId);
+    // Treat an open market as an active request: live rules apply when recently polled, while
+    // stale (>15m) tanks still fall back to the Offline Safety Cap via the shared catch-up.
+    const { events } = await catchUpUserTanks(client, userId, nowIso, { isActive: true });
+    const user = await getUserProfile(client, userId, nowMs);
     const orders = await ensureActiveOrders(client, userId, user.reputation, nowMs);
     const canTriggerRescue = await checkRescueEligible(
       client,
@@ -154,7 +164,15 @@ export async function getMarketState(userId: string): Promise<MarketResponse> {
       nowMs,
     );
     const shippingPacksOwned = await getInventoryQuantity(client, userId, 'ship_pack');
-    return { orders, canTriggerRescue, shippingPacksOwned };
+    return {
+      orders,
+      canTriggerRescue,
+      shippingPacksOwned,
+      lfsBuybackPercent: LFS_BUYBACK_PERCENT,
+      marketplacePayoutPercent: MARKETPLACE_PAYOUT_PERCENT,
+      marketplacePackSizes: [...MARKETPLACE_PACK_SIZES],
+      events,
+    };
   });
 }
 
@@ -183,19 +201,18 @@ export async function sellShrimp(
     let order: MarketOrder | undefined;
 
     if (req.channel === 'MARKETPLACE') {
-      if (selected.length !== 5 && selected.length !== 10) {
-        throw new ServiceError(400, 'Hobbyist Marketplace packs must be exactly 5 or 10 shrimp.');
-      }
-      const firstSpecies = selected[0]!.speciesId;
-      if (!selected.every((s) => s.speciesId === firstSpecies)) {
-        throw new ServiceError(400, 'Marketplace packs must all be the same species/line.');
-      }
-      if (!isTankTestedRecently(tank, nowMs)) {
-        throw new ServiceError(
-          400,
-          'Marketplace buyers require Parameter Transparency: test pH, GH, KH, and TDS on this tank within the last 24 hours.',
-        );
-      }
+      const hasShippingPack =
+        (await getInventoryQuantity(client, userId, 'ship_pack')) > 0;
+      const packIssue = getMarketplacePackIssue(
+        selected,
+        {
+          lastTestedReadings: tank.lastTestedReadings,
+          isBrackish: isBrackishTds(tank.chemistry.tds),
+        },
+        hasShippingPack,
+        nowMs,
+      );
+      if (packIssue) throw new ServiceError(400, packIssue);
       const hasShip = await consumeInventory(client, userId, 'ship_pack', 1);
       if (!hasShip) {
         throw new ServiceError(400, 'Requires 1× Breather Bag & Insulated Box (Shipping Pack) from the Shop.');
@@ -214,20 +231,10 @@ export async function sellShrimp(
       if (!row) throw new ServiceError(404, 'Breeder order not found or expired.');
       order = mapOrder(row);
 
-      if (selected.length !== order.quantityNeeded) {
-        throw new ServiceError(400, `This order requires exactly ${order.quantityNeeded} shrimp.`);
-      }
-      for (const s of selected) {
-        if (s.speciesId !== order.speciesId) {
-          throw new ServiceError(400, `All shrimp must match species ${order.speciesId}.`);
-        }
-        if (s.gradeScore < order.minGrade) {
-          throw new ServiceError(400, `All shrimp must be Grade ${order.minGrade}+.`);
-        }
-        if (order.requireOe && !hasOrangeEyes(s)) {
-          throw new ServiceError(400, 'This breeder order requires recessive Orange Eyes (OE/OE).');
-        }
-      }
+      const hasShippingPack =
+        (await getInventoryQuantity(client, userId, 'ship_pack')) > 0;
+      const orderIssue = getBreederOrderIssue(selected, order, hasShippingPack);
+      if (orderIssue) throw new ServiceError(400, orderIssue);
       const hasShip = await consumeInventory(client, userId, 'ship_pack', 1);
       if (!hasShip) {
         throw new ServiceError(400, 'Requires 1× Shipping Pack from the Shop to ship Breeder Orders.');
@@ -255,7 +262,7 @@ export async function sellShrimp(
     tank.shrimp = tank.shrimp.filter((s) => !idSet.has(s.id));
     await persistTankState(client, tank);
     await addCashAndReputation(client, userId, payoutCents, reputationGain);
-    const user = await getUserProfile(client, userId);
+    const user = await getUserProfile(client, userId, nowMs);
 
     return {
       payoutCents,
@@ -272,7 +279,8 @@ export async function triggerStarterRescue(userId: string): Promise<TankDetailRe
   const nowMs = Date.parse(nowIso);
 
   return withTransaction(async (client) => {
-    const user = await getUserProfile(client, userId);
+    await catchUpUserTanks(client, userId, nowIso, { isActive: true });
+    const user = await getUserProfile(client, userId, nowMs);
     const eligible = await checkRescueEligible(
       client,
       userId,
@@ -320,7 +328,7 @@ export async function triggerStarterRescue(userId: string): Promise<TankDetailRe
     await addInventory(client, userId, 'tool_liquid_test_kit', 5);
     await client.query(`UPDATE users SET last_rescue_at = now() WHERE id = $1`, [userId]);
 
-    const updatedUser = await getUserProfile(client, userId);
+    const updatedUser = await getUserProfile(client, userId, nowMs);
     return {
       user: updatedUser,
       tank: toTankSnapshot(tank),

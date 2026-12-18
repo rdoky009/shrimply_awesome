@@ -4,6 +4,7 @@ import {
   SUBSTRATE_CATALOG,
   VESSEL_CATALOG,
   getVesselDef,
+  type CommissionTankRequest,
   type TankSummary,
   type UserProfile,
 } from '@shrimply/shared';
@@ -14,11 +15,7 @@ interface RackSwitcherProps {
   tanks: TankSummary[];
   activeTankId: string | null;
   onSelectTank: (tankId: string) => void;
-  onCommissionTank: (payload: {
-    name: string;
-    vesselId: string;
-    substrateId: string;
-  }) => Promise<void>;
+  onCommissionTank: (payload: CommissionTankRequest) => Promise<void>;
 }
 
 export function RackSwitcher({

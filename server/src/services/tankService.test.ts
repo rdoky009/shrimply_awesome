@@ -35,9 +35,20 @@ vi.mock('./tankPersistence.js', () => {
       if (!t) throw new ServiceError(404, 'Tank not found');
       return structuredClone(t);
     }),
+    loadAndSimulateTank: vi.fn(async (_client: unknown, tankId: string) => {
+      const t = stateStore.tanks.get(tankId);
+      if (!t) throw new ServiceError(404, 'Tank not found');
+      return {
+        tank: structuredClone(t),
+        events: [],
+        elapsedSeconds: 0,
+        offlineClamped: false,
+      };
+    }),
     persistTankState: vi.fn(async (_client: unknown, tank: TankState) => {
       stateStore.tanks.set(tank.id, structuredClone(tank));
     }),
+    clearOtherCullTanks: vi.fn(async () => undefined),
   };
 });
 
@@ -69,6 +80,7 @@ vi.mock('./userService.js', () => ({
     return stateStore.user.inventory[itemId] ?? 0;
   }),
   recordJournalDiscoveries: vi.fn(async () => undefined),
+  settleSulawesiPrep: vi.fn(async () => undefined),
 }));
 
 import { executeTankAction } from './tankService.js';
@@ -116,6 +128,7 @@ function makeTank(id: string, overrides?: Partial<TankState>): TankState {
     lastTestedReadings: {},
     isPublic: false,
     shareSlug: null,
+    isCullTank: false,
     loginGraceUntil: null,
     lastSimulatedAt: now,
     createdAt: now,
@@ -201,6 +214,15 @@ describe('Server service integration (multi-tank cycling, testing, transfers, ha
       type: 'WATER_CHANGE',
       percent: 15,
       waterMix: 'TAP_DECHLORINATED',
+    });
+    // Basic dechlorinated tap water changes are $0 and do not silently burn paid conditioner
+    expect(stateStore.user.inventory.chem_dechlorinator).toBe(2);
+
+    await executeTankAction('u-1', t.id, {
+      type: 'WATER_CHANGE',
+      percent: 15,
+      waterMix: 'TAP_DECHLORINATED',
+      useConditioner: true,
     });
     expect(stateStore.user.inventory.chem_dechlorinator).toBe(1);
     expect(stateStore.tanks.get(t.id)!.shrimp[0]!.stress).toBeLessThan(25);
@@ -332,5 +354,17 @@ describe('Server service integration (multi-tank cycling, testing, transfers, ha
     expect(stateStore.tanks.get(ugfTank.id)!.chemistry.aobColony).toBeGreaterThanOrEqual(90);
     expect(stateStore.tanks.get(ugfTank.id)!.shrimp[0]!.stress).toBeLessThan(15);
     expect(swapRes.events.some((e) => e.type === 'UGF_HOT_SWAPPED')).toBe(true);
+  });
+
+  it('designates a dedicated Cull / Skittles Tank', async () => {
+    const tank = makeTank('t-cull');
+    stateStore.tanks.set(tank.id, tank);
+    const res = await executeTankAction('u-1', tank.id, {
+      type: 'SET_CULL_TANK',
+      isCull: true,
+    });
+    expect(res.tank.isCullTank).toBe(true);
+    expect(stateStore.tanks.get(tank.id)!.isCullTank).toBe(true);
+    expect(res.events.some((e) => e.type === 'CULL_TANK_SET')).toBe(true);
   });
 });

@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
+import type { PoolClient } from 'pg';
 import {
+  ROOM_UPGRADE_PROFILE_KEY,
   createBroodstockShrimp,
   createRng,
   getConsumableDef,
@@ -11,28 +13,33 @@ import {
   getVesselDef,
   hashStringToSeed,
   isRoomUpgradeOwned,
+  isSpeciesRodiLocked,
   toTankSnapshot,
   type BuyItemRequest,
+  type RoomUpgradeProfileKey,
   type ShopItemType,
   type TankSnapshot,
   type UserProfile,
 } from '@shrimply/shared';
 import { withTransaction } from '../db/pool.js';
-import { ServiceError, loadAndSimulateTank, persistTankState } from './tankPersistence.js';
+import { ServiceError } from '../errors.js';
+import { loadAndSimulateTank, persistTankState } from './tankPersistence.js';
 import {
   addInventory,
   getUserProfile,
   recordJournalDiscoveries,
+  settleSulawesiPrep,
   spendCash,
 } from './userService.js';
 
 export type { BuyItemRequest, ShopItemType };
 
-const ROOM_UPGRADE_SQL_COLUMN: Readonly<Record<string, string>> = {
-  rodi_unit: 'has_rodi_unit',
-  tool_tds_pen: 'has_tds_pen',
-  tool_drip_kit: 'has_drip_kit',
-  tool_refractometer: 'has_refractometer',
+// Persistence mapping lives server-side; the shared catalog only owns item → profile key.
+const ROOM_UPGRADE_SQL_COLUMNS: Readonly<Record<RoomUpgradeProfileKey, string>> = {
+  hasRodiUnit: 'has_rodi_unit',
+  hasTdsPen: 'has_tds_pen',
+  hasDripKit: 'has_drip_kit',
+  hasRefractometer: 'has_refractometer',
 };
 
 export interface BuyItemResponse {
@@ -41,13 +48,30 @@ export interface BuyItemResponse {
   message: string;
 }
 
+async function buySimpleInventoryItem(
+  client: PoolClient,
+  userId: string,
+  itemId: string,
+  priceCents: number,
+  quantity: number,
+  message: string,
+): Promise<BuyItemResponse> {
+  const paid = await spendCash(client, userId, priceCents);
+  if (!paid) throw new ServiceError(400, 'Not enough cash.');
+  await addInventory(client, userId, itemId, quantity);
+  const updated = await getUserProfile(client, userId);
+  return { user: updated, message };
+}
+
 export async function buyShopItem(
   userId: string,
   req: BuyItemRequest,
 ): Promise<BuyItemResponse> {
   const nowIso = new Date().toISOString();
+  const nowMs = Date.parse(nowIso);
 
   return withTransaction(async (client) => {
+    await settleSulawesiPrep(client, userId, nowMs);
     const user = await getUserProfile(client, userId);
 
     switch (req.itemType) {
@@ -56,7 +80,7 @@ export async function buyShopItem(
         if (!sp || sp.shopPriceCents === null) {
           throw new ServiceError(400, 'This species is bred-only and cannot be bought directly.');
         }
-        if (sp.requiresRodiUnlock && !user.hasRodiUnit && user.reputation < 100) {
+        if (isSpeciesRodiLocked(sp, user)) {
           throw new ServiceError(
             400,
             `${sp.displayName} broodstock requires an Under-Sink RO/DI Unit or 100+ Breeder Reputation.`,
@@ -105,21 +129,27 @@ export async function buyShopItem(
       case 'equipment': {
         const eq = getEquipmentDef(req.itemId);
         if (!eq) throw new ServiceError(400, 'Invalid equipment item');
-        const paid = await spendCash(client, userId, eq.priceCents);
-        if (!paid) throw new ServiceError(400, 'Not enough cash.');
-        await addInventory(client, userId, eq.itemId, 1);
-        const updated = await getUserProfile(client, userId);
-        return { user: updated, message: `Purchased ${eq.displayName}. Install it in any tank!` };
+        return buySimpleInventoryItem(
+          client,
+          userId,
+          eq.itemId,
+          eq.priceCents,
+          1,
+          `Purchased ${eq.displayName}. Install it in any tank!`,
+        );
       }
 
       case 'substrate': {
         const sub = getSubstrateDef(req.itemId);
         if (!sub) throw new ServiceError(400, 'Invalid substrate');
-        const paid = await spendCash(client, userId, sub.priceCents);
-        if (!paid) throw new ServiceError(400, 'Not enough cash.');
-        await addInventory(client, userId, sub.substrateId, 1);
-        const updated = await getUserProfile(client, userId);
-        return { user: updated, message: `Purchased bag of ${sub.displayName}.` };
+        return buySimpleInventoryItem(
+          client,
+          userId,
+          sub.substrateId,
+          sub.priceCents,
+          1,
+          `Purchased bag of ${sub.displayName}.`,
+        );
       }
 
       case 'consumable': {
@@ -132,7 +162,8 @@ export async function buyShopItem(
           if (isRoomUpgradeOwned(user, c.itemId)) {
             throw new ServiceError(400, `You already own ${c.displayName}.`);
           }
-          const column = ROOM_UPGRADE_SQL_COLUMN[c.itemId];
+          const profileKey = ROOM_UPGRADE_PROFILE_KEY[c.itemId];
+          const column = profileKey ? ROOM_UPGRADE_SQL_COLUMNS[profileKey] : undefined;
           if (!column) {
             throw new ServiceError(400, `Unsupported room upgrade: ${c.itemId}`);
           }
@@ -143,34 +174,40 @@ export async function buyShopItem(
           return { user: updated, message: `Installed room upgrade: ${c.displayName}!` };
         }
 
-        const paid = await spendCash(client, userId, c.priceCents);
-        if (!paid) throw new ServiceError(400, 'Not enough cash.');
-        await addInventory(client, userId, c.itemId, c.usesPerPurchase);
-        const updated = await getUserProfile(client, userId);
-        return {
-          user: updated,
-          message: `Purchased ${c.displayName} (+${c.usesPerPurchase} uses).`,
-        };
+        return buySimpleInventoryItem(
+          client,
+          userId,
+          c.itemId,
+          c.priceCents,
+          c.usesPerPurchase,
+          `Purchased ${c.displayName} (+${c.usesPerPurchase} uses).`,
+        );
       }
 
       case 'decor': {
         const d = getDecorItem(req.itemId);
         if (!d) throw new ServiceError(400, 'Invalid decor item');
-        const paid = await spendCash(client, userId, d.priceCents);
-        if (!paid) throw new ServiceError(400, 'Not enough cash.');
-        await addInventory(client, userId, d.decorId, 1);
-        const updated = await getUserProfile(client, userId);
-        return { user: updated, message: `Purchased ${d.displayName}.` };
+        return buySimpleInventoryItem(
+          client,
+          userId,
+          d.decorId,
+          d.priceCents,
+          1,
+          `Purchased ${d.displayName}.`,
+        );
       }
 
       case 'hat': {
         const h = getHatItem(req.itemId);
         if (!h) throw new ServiceError(400, 'Invalid hat item');
-        const paid = await spendCash(client, userId, h.priceCents);
-        if (!paid) throw new ServiceError(400, 'Not enough cash.');
-        await addInventory(client, userId, h.hatId, 1);
-        const updated = await getUserProfile(client, userId);
-        return { user: updated, message: `Purchased ${h.displayName}! Equip it in the Grading Cup.` };
+        return buySimpleInventoryItem(
+          client,
+          userId,
+          h.hatId,
+          h.priceCents,
+          1,
+          `Purchased ${h.displayName}! Equip it in the Grading Cup.`,
+        );
       }
     }
   });

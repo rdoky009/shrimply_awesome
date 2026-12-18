@@ -5,7 +5,13 @@ import {
   getSubstrateDef,
   getVesselDef,
 } from '../catalog/index.js';
-import type { TankChemistry, TankState, WaterMixType } from '../types/index.js';
+import type {
+  InstalledEquipment,
+  TankChemistry,
+  TankState,
+  WaterMixType,
+} from '../types/index.js';
+import { cloneTankState } from './clone.js';
 import {
   AMBIENT_ROOM_TEMP_C,
   BRACKISH_TDS_THRESHOLD,
@@ -20,6 +26,7 @@ import {
   clamp,
   roundTo,
 } from './constants.js';
+import { isTankCycled } from './nitrogen.js';
 
 /**
  * Emerson et al. (1975) aqueous ammonia dissociation equilibrium.
@@ -128,38 +135,57 @@ export function createInitialTankChemistry(
   };
 }
 
-export interface WaterChangeShockReport {
-  isShock: boolean;
+export interface ShockDeltas {
   deltaTds: number;
   deltaSg: number;
   deltaPh: number;
   deltaTemp: number;
-  stressPenalty: number;
-  reasons: string[];
 }
 
-export interface PartialReadingsPreview {
+export interface ReadingDeltas {
   deltaTds: number | null;
   deltaSg: number | null;
   deltaPh: number | null;
   deltaTemp: number | null;
-  nextTds: number | null;
-  nextSg: number | null;
-  nextPh: number | null;
-  nextTemp: number | null;
+}
+
+export interface WaterChangeShockReport extends ShockDeltas {
+  isShock: boolean;
+  stressPenalty: number;
+  reasons: string[];
+}
+
+export interface PartialReadingsPreview extends ReadingDeltas {
   brackishContext: boolean;
   isShock: boolean;
   reasons: string[];
 }
 
+export function getThermostatRange(eq: InstalledEquipment): {
+  min: number;
+  max: number;
+  defaultTemp: number;
+} {
+  const def = getEquipmentDef(eq.itemId);
+  const isHeater = eq.slot === 'heater';
+  return {
+    min: def?.minTargetTemp ?? (isHeater ? 22 : 19),
+    max: def?.maxTargetTemp ?? (isHeater ? 29.5 : 23),
+    defaultTemp: isHeater ? 25 : 21,
+  };
+}
+
+export function resolveThermostatTarget(eq: InstalledEquipment, overrideTemp?: number): number {
+  const { min, max, defaultTemp } = getThermostatRange(eq);
+  return clamp(overrideTemp ?? eq.targetTemp ?? defaultTemp, min, max);
+}
+
 function evaluateShockThresholds(
   percent: number,
-  deltaTds: number | null,
-  deltaSg: number | null,
-  deltaPh: number | null,
-  deltaTemp: number | null,
+  deltas: ReadingDeltas,
   brackishContext: boolean,
 ): { isShock: boolean; stressPenalty: number; reasons: string[] } {
+  const { deltaTds, deltaSg, deltaPh, deltaTemp } = deltas;
   const reasons: string[] = [];
   let stressPenalty = 0;
 
@@ -245,10 +271,7 @@ export function previewWaterChangeFromReadings(
 
   const evalResult = evaluateShockThresholds(
     percent,
-    deltaTds,
-    deltaSg,
-    deltaPh,
-    deltaTemp,
+    { deltaTds, deltaSg, deltaPh, deltaTemp },
     brackishContext,
   );
 
@@ -257,10 +280,6 @@ export function previewWaterChangeFromReadings(
     deltaSg,
     deltaPh,
     deltaTemp,
-    nextTds,
-    nextSg,
-    nextPh,
-    nextTemp,
     brackishContext,
     isShock: evalResult.isShock,
     reasons: evalResult.reasons,
@@ -346,7 +365,7 @@ export function stepChemistryAndClimate(
     // Crushed Aragonite dissolves CaCO3 to hold 8-12 dKH and pH ~8.1 (essential for Opae Ula & Sulawesi!)
     const targetPh = (substrate.targetPh ?? 8.1) + totalTanninPhDelta * 0.25;
     c.ph = clamp(c.ph + (targetPh - c.ph) * Math.min(1, 0.08 * dtHours), 4.5, 9.0);
-    const targetKh = isBrackishTds(c.nonHardnessTds) ? 9.0 : 5.5;
+    const targetKh = 9.5; // Midpoint of the documented 8–12 dKH aragonite buffer range
     if (c.kh < targetKh) {
       c.kh = clamp(c.kh + (targetKh - c.kh) * Math.min(1, 0.12 * dtHours), 0, 20);
     }
@@ -362,24 +381,13 @@ export function stepChemistryAndClimate(
   // 4. Temperature control (Heater, Chiller, Cooling Fan, Ambient Room Temp)
   const heater = tank.equipment.find((e) => e.slot === 'heater');
   const cooler = tank.equipment.find((e) => e.slot === 'cooler');
-  const heaterDef = heater ? getEquipmentDef(heater.itemId) : undefined;
   const coolerDef = cooler ? getEquipmentDef(cooler.itemId) : undefined;
 
-  const heaterTarget = heater
-    ? clamp(
-        heater.targetTemp ?? 25,
-        heaterDef?.minTargetTemp ?? 22,
-        heaterDef?.maxTargetTemp ?? 29.5,
-      )
-    : null;
+  const heaterTarget = heater ? resolveThermostatTarget(heater) : null;
 
   let targetTemp = AMBIENT_ROOM_TEMP_C;
   if (cooler && coolerDef?.tempControl) {
-    const chillerTarget = clamp(
-      cooler.targetTemp ?? 21,
-      coolerDef.minTargetTemp ?? 19,
-      coolerDef.maxTargetTemp ?? 23,
-    );
+    const chillerTarget = resolveThermostatTarget(cooler);
     if (heaterTarget !== null) {
       if (heaterTarget <= chillerTarget) {
         targetTemp = clamp(AMBIENT_ROOM_TEMP_C, heaterTarget, chillerTarget);
@@ -455,10 +463,7 @@ export function previewWaterChange(
   const brackishContext = isBrackishTds(c.tds) || isBrackishTds(mix.tds);
   const evalResult = evaluateShockThresholds(
     percent,
-    deltaTds,
-    deltaSg,
-    deltaPh,
-    deltaTemp,
+    { deltaTds, deltaSg, deltaPh, deltaTemp },
     brackishContext,
   );
 
@@ -488,9 +493,10 @@ export function applyWaterChange(
   tank: TankState,
   percent: number,
   waterMix: WaterMixType,
-): WaterChangeShockReport {
+): { tank: TankState; shock: WaterChangeShockReport } {
   const result = previewWaterChange(tank, percent, waterMix);
-  const c = tank.chemistry;
+  const next = cloneTankState(tank);
+  const c = next.chemistry;
   c.ph = result.nextPh;
   c.gh = result.nextGh;
   c.kh = result.nextKh;
@@ -500,17 +506,18 @@ export function applyWaterChange(
   c.nitrate = result.nextNitrate;
   c.ammonia = result.nextAmmonia;
   c.nitrite = result.nextNitrite;
-  c.waterVolumePct = 100;
+  // A partial water change replaces water at the current level; it does not top off evaporation.
   c.waterClarity = clamp(c.waterClarity + percent * 0.4, 0, 100);
+  c.isCycled = isTankCycled(next);
 
   if (result.shock.isShock) {
-    for (const s of tank.shrimp) {
+    for (const s of next.shrimp) {
       if (s.status !== 'dead') {
         s.stress = clamp(s.stress + result.shock.stressPenalty, 0, 100);
       }
     }
   }
-  return result.shock;
+  return { tank: next, shock: result.shock };
 }
 
 /**
@@ -521,12 +528,13 @@ export function applyWaterChange(
 export function applyTopOff(
   tank: TankState,
   waterMix: 'RO_PURE' | 'TAP_DECHLORINATED',
-): void {
-  const c = tank.chemistry;
+): TankState {
+  const next = cloneTankState(tank);
+  const c = next.chemistry;
   const currentVol = clamp(c.waterVolumePct, 60, 100);
   if (currentVol >= 99.9) {
     c.waterVolumePct = 100;
-    return;
+    return next;
   }
   const missingFrac = (100 - currentVol) / 100;
   const keepFrac = currentVol / 100;
@@ -538,4 +546,6 @@ export function applyTopOff(
   c.ph = roundTo(c.ph * keepFrac + mix.ph * missingFrac, 2);
   c.tds = roundTo(computeDerivedTds(c.gh, c.kh, c.nonHardnessTds, c.nitrate), 1);
   c.waterVolumePct = 100;
+  c.isCycled = isTankCycled(next);
+  return next;
 }

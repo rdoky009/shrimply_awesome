@@ -5,8 +5,9 @@ import {
   getSubstrateDef,
   getVesselDef,
 } from '../catalog/index.js';
-import type { InstalledEquipment, TankSnapshot, TankState } from '../types/index.js';
-import { computeSpecificGravity } from './chemistry.js';
+import type { InstalledEquipment, TankState } from '../types/index.js';
+import { computeSpecificGravity, getThermostatRange, resolveThermostatTarget } from './chemistry.js';
+import { cloneTankState } from './clone.js';
 import {
   NITRIFIER_STALL_THRESHOLD,
   TDS_PEN_MAX_PPM,
@@ -19,52 +20,73 @@ export function applyTestWater(
   tank: TankState,
   kitType: 'master' | 'gh_kh',
   nowIso: string,
-): void {
-  const c = tank.chemistry;
+): TankState {
+  const next = cloneTankState(tank);
+  const c = next.chemistry;
   if (kitType === 'master') {
-    tank.lastTestedReadings.ammonia = { value: roundTo(c.ammonia, 3), testedAt: nowIso };
-    tank.lastTestedReadings.nitrite = { value: roundTo(c.nitrite, 3), testedAt: nowIso };
-    tank.lastTestedReadings.nitrate = { value: roundTo(c.nitrate, 1), testedAt: nowIso };
-    tank.lastTestedReadings.ph = { value: roundTo(c.ph, 2), testedAt: nowIso };
+    next.lastTestedReadings.ammonia = { value: roundTo(c.ammonia, 3), testedAt: nowIso };
+    next.lastTestedReadings.nitrite = { value: roundTo(c.nitrite, 3), testedAt: nowIso };
+    next.lastTestedReadings.nitrate = { value: roundTo(c.nitrate, 1), testedAt: nowIso };
+    next.lastTestedReadings.ph = { value: roundTo(c.ph, 2), testedAt: nowIso };
   } else {
-    tank.lastTestedReadings.gh = { value: roundTo(c.gh, 1), testedAt: nowIso };
-    tank.lastTestedReadings.kh = { value: roundTo(c.kh, 1), testedAt: nowIso };
+    next.lastTestedReadings.gh = { value: roundTo(c.gh, 1), testedAt: nowIso };
+    next.lastTestedReadings.kh = { value: roundTo(c.kh, 1), testedAt: nowIso };
   }
+  return next;
 }
 
-export function applyCheckTds(tank: TankState, nowIso: string): void {
-  const rawTds = Math.round(tank.chemistry.tds);
-  tank.lastTestedReadings.tds = {
+export function applyCheckTds(tank: TankState, nowIso: string): TankState {
+  const next = cloneTankState(tank);
+  const rawTds = Math.round(next.chemistry.tds);
+  const overRange = rawTds > TDS_PEN_MAX_PPM;
+  next.lastTestedReadings.tds = {
     // Mask exact brackish salinity behind over-range sentinel (> 999 ppm — Use Refractometer)
-    value: rawTds > TDS_PEN_MAX_PPM ? TDS_PEN_MAX_PPM + 1 : rawTds,
+    value: overRange ? TDS_PEN_MAX_PPM + 1 : rawTds,
+    overRange,
     testedAt: nowIso,
   };
+  return next;
 }
 
-export function applyCheckSalinity(tank: TankState, nowIso: string): void {
-  tank.lastTestedReadings.salinity = {
-    value: computeSpecificGravity(tank.chemistry.tds),
+export function applyCheckSalinity(tank: TankState, nowIso: string): TankState {
+  const next = cloneTankState(tank);
+  next.lastTestedReadings.salinity = {
+    value: computeSpecificGravity(next.chemistry.tds),
     testedAt: nowIso,
   };
+  return next;
 }
 
-export function applyDoseAmmonia(tank: TankState): { stalled: boolean } {
-  tank.chemistry.ammonia = clamp(tank.chemistry.ammonia + 2.0, 0, 8);
-  tank.chemistry.isCycled = isTankCycled(tank);
-  return { stalled: tank.chemistry.ammonia > NITRIFIER_STALL_THRESHOLD };
+export function applyDoseAmmonia(tank: TankState): { tank: TankState; stalled: boolean } {
+  const next = cloneTankState(tank);
+  next.chemistry.ammonia = clamp(next.chemistry.ammonia + 2.0, 0, 8);
+  next.chemistry.isCycled = isTankCycled(next);
+  return { tank: next, stalled: next.chemistry.ammonia > NITRIFIER_STALL_THRESHOLD };
 }
 
 /**
  * Bottled bacterial starters are ~50% less effective in acidic, tannin-rich aquasoil tanks (pH < 6.3).
  */
-export function applyDoseBacteria(tank: TankState): { reducedInAcidicSoil: boolean } {
-  const bioCap = getFilterBioCapacity(tank);
-  const reduced = tank.chemistry.ph < 6.3;
+export function applyDoseBacteria(tank: TankState): {
+  tank: TankState;
+  reducedInAcidicSoil: boolean;
+} {
+  const next = cloneTankState(tank);
+  const bioCap = getFilterBioCapacity(next);
+  const reduced = next.chemistry.ph < 6.3;
   const mult = reduced ? 0.5 : 1.0;
-  tank.chemistry.aobColony = clamp(tank.chemistry.aobColony + Math.round(20 * mult), 0, bioCap);
-  tank.chemistry.nobColony = clamp(tank.chemistry.nobColony + Math.round(15 * mult), 0, bioCap);
-  tank.chemistry.isCycled = isTankCycled(tank);
-  return { reducedInAcidicSoil: reduced };
+  next.chemistry.aobColony = clamp(
+    next.chemistry.aobColony + Math.round(20 * mult),
+    0,
+    bioCap,
+  );
+  next.chemistry.nobColony = clamp(
+    next.chemistry.nobColony + Math.round(15 * mult),
+    0,
+    bioCap,
+  );
+  next.chemistry.isCycled = isTankCycled(next);
+  return { tank: next, reducedInAcidicSoil: reduced };
 }
 
 export function applyFeedPellet(
@@ -76,41 +98,50 @@ export function applyFeedPellet(
     x?: number;
     y?: number;
   },
-): boolean {
+): { tank: TankState; ok: boolean } {
   const foodDef = getConsumableDef(params.foodItemId);
-  if (!foodDef || foodDef.category !== 'food') return false;
+  if (!foodDef || foodDef.category !== 'food') return { tank, ok: false };
 
-  if (foodDef.itemId === 'food_bacter_ae') {
-    tank.chemistry.biofilm = clamp(
-      tank.chemistry.biofilm + (foodDef.biofilmBoost ?? 18),
+  const next = cloneTankState(tank);
+
+  if (foodDef.isPowderFeed) {
+    next.chemistry.biofilm = clamp(
+      next.chemistry.biofilm + (foodDef.biofilmBoost ?? 18),
       0,
       100,
     );
-    for (const s of tank.shrimp) {
+    for (const s of next.shrimp) {
       if (s.status !== 'dead') {
         s.foodLevel = clamp(s.foodLevel + (foodDef.foodNutrition ?? 12), 0, 100);
       }
     }
-    return true;
+    return { tank: next, ok: true };
   }
 
-  const vessel = getVesselDef(tank.vesselId);
+  const vessel = getVesselDef(next.vesselId);
   const bounds = vessel?.bounds ?? DEFAULT_VESSEL_BOUNDS;
-  const px = clamp(
-    params.x ?? bounds.x + bounds.width * 0.5,
+  const hasDish = next.equipment.some((e) => e.slot === 'feeding_dish');
+  const dishCenterX = bounds.x + bounds.width * 0.5;
+  const clickX = clamp(
+    params.x ?? dishCenterX,
     bounds.x + 12,
     bounds.x + bounds.width - 12,
   );
-  const py = clamp(
-    params.y ?? bounds.substrateY - 3,
-    bounds.waterlineY + 8,
-    bounds.substrateY - 2,
+  const clickY = clamp(
+    params.y ?? bounds.substrateY - 2,
+    bounds.y + 8,
+    bounds.substrateY,
   );
-  const hasDish = tank.equipment.some((e) => e.slot === 'feeding_dish');
-  const dishCenterX = bounds.x + bounds.width * 0.5;
-  const inDish = hasDish && Math.abs(px - dishCenterX) <= 22;
+  // Glass Feeding Dish occupies a 16×5 px footprint centered on the substrate.
+  const inDish =
+    hasDish &&
+    Math.abs(clickX - dishCenterX) <= 12 &&
+    clickY >= bounds.substrateY - 16;
+  const px = inDish ? dishCenterX : clickX;
+  // Pellets sink to the substrate/dish rather than staying suspended mid-water.
+  const py = bounds.substrateY - 2;
 
-  tank.pellets.push({
+  next.pellets.push({
     id: params.pelletId,
     foodItemId: foodDef.itemId,
     inFeedingDish: inDish,
@@ -120,116 +151,134 @@ export function applyFeedPellet(
     spawnedAt: params.nowIso,
     lastEatenByShrimpId: null,
   });
-  return true;
+  return { tank: next, ok: true };
 }
 
 export function applyEatPellet(
   tank: TankState,
   pelletId: string,
   shrimpId: string,
-): boolean {
+): { tank: TankState; ok: boolean } {
   const idx = tank.pellets.findIndex((p) => p.id === pelletId);
-  const shrimp = tank.shrimp.find((s) => s.id === shrimpId && s.status !== 'dead');
-  if (idx === -1 || !shrimp) return false;
+  const shrimpIdx = tank.shrimp.findIndex((s) => s.id === shrimpId && s.status !== 'dead');
+  if (idx === -1 || shrimpIdx === -1) return { tank, ok: false };
 
-  const pellet = tank.pellets[idx]!;
+  const next = cloneTankState(tank);
+  const pellet = next.pellets[idx]!;
+  const shrimp = next.shrimp[shrimpIdx]!;
   const foodDef = getConsumableDef(pellet.foodItemId);
   shrimp.foodLevel = clamp(shrimp.foodLevel + (foodDef?.foodNutrition ?? 24), 0, 100);
   pellet.bitesRemaining -= 1;
   pellet.lastEatenByShrimpId = shrimp.id;
   if (pellet.bitesRemaining <= 0) {
-    tank.pellets.splice(idx, 1);
+    next.pellets.splice(idx, 1);
   }
-  return true;
+  return { tank: next, ok: true };
 }
 
-export function applyScrapeAlgae(tank: TankState, amount?: number): void {
+export function applyScrapeAlgae(tank: TankState, amount?: number): TankState {
+  const next = cloneTankState(tank);
   const amt = clamp(amount ?? 18, 2, 40);
-  tank.chemistry.algaeLevel = clamp(tank.chemistry.algaeLevel - amt, 0, 100);
-  tank.chemistry.waterClarity = clamp(tank.chemistry.waterClarity + amt * 0.15, 0, 100);
+  next.chemistry.algaeLevel = clamp(next.chemistry.algaeLevel - amt, 0, 100);
+  next.chemistry.waterClarity = clamp(next.chemistry.waterClarity + amt * 0.15, 0, 100);
+  return next;
 }
 
 /**
  * Full substrate tear-down & reset: replaces bed, restarts soil leach window for active soil,
  * disturbs ~35% of biofilter colonies, and stresses any living residents (+20 stress).
  */
-export function applyResetSubstrate(tank: TankState, substrateId: string): boolean {
+export function applyResetSubstrate(
+  tank: TankState,
+  substrateId: string,
+): { tank: TankState; ok: boolean } {
   const sub = getSubstrateDef(substrateId);
-  if (!sub) return false;
-  const bioCap = getFilterBioCapacity(tank);
-  tank.substrateId = sub.substrateId;
-  tank.chemistry.soilBuffering = sub.type === 'active' ? 100 : 0;
-  tank.chemistry.soilLeachHours = sub.type === 'active' ? sub.leachHours : 0;
-  tank.chemistry.aobColony = clamp(tank.chemistry.aobColony * 0.65, 2, bioCap);
-  tank.chemistry.nobColony = clamp(tank.chemistry.nobColony * 0.65, 2, bioCap);
-  tank.chemistry.isCycled = isTankCycled(tank);
-  for (const s of tank.shrimp) {
+  if (!sub) return { tank, ok: false };
+  const next = cloneTankState(tank);
+  const bioCap = getFilterBioCapacity(next);
+  next.substrateId = sub.substrateId;
+  next.chemistry.soilBuffering = sub.type === 'active' ? 100 : 0;
+  next.chemistry.soilLeachHours = sub.type === 'active' ? sub.leachHours : 0;
+  next.chemistry.aobColony = clamp(next.chemistry.aobColony * 0.65, 2, bioCap);
+  next.chemistry.nobColony = clamp(next.chemistry.nobColony * 0.65, 2, bioCap);
+  next.chemistry.isCycled = isTankCycled(next);
+  for (const s of next.shrimp) {
     if (s.status !== 'dead') {
       s.stress = clamp(s.stress + 20, 0, 100);
     }
   }
-  return true;
+  return { tank: next, ok: true };
 }
 
 /**
  * Pro UGF Box Modular Hot-Swap: swaps out the spent soil box with a pre-cycled active soil
  * charge in minutes — zero ammonia leach, zero biofilter disturbance, zero colony stress!
  */
-export function applyHotSwapUgf(tank: TankState, substrateId: string): boolean {
+export function applyHotSwapUgf(
+  tank: TankState,
+  substrateId: string,
+): { tank: TankState; ok: boolean } {
   const filter = tank.equipment.find((e) => e.slot === 'filter');
   const eqDef = filter ? getEquipmentDef(filter.itemId) : undefined;
-  if (!eqDef?.enablesHotSwap) return false;
+  if (!eqDef?.enablesHotSwap) return { tank, ok: false };
 
   const sub = getSubstrateDef(substrateId);
-  if (!sub || sub.type !== 'active') return false;
+  if (!sub || sub.type !== 'active') return { tank, ok: false };
 
-  tank.substrateId = sub.substrateId;
-  tank.chemistry.soilBuffering = 100;
-  tank.chemistry.soilLeachHours = 0; // pre-cycled spare box -> zero ammonia leach spike!
-  return true;
+  const next = cloneTankState(tank);
+  next.substrateId = sub.substrateId;
+  next.chemistry.soilBuffering = 100;
+  next.chemistry.soilLeachHours = 0; // pre-cycled spare box -> zero ammonia leach spike!
+  next.chemistry.isCycled = isTankCycled(next);
+  return { tank: next, ok: true };
 }
 
 /**
  * Applies stress relief from Prime/dechlorinator conditioning during a tap water change.
  */
-export function applyDechlorinatorRelief(tank: TankState): void {
+export function applyDechlorinatorRelief(tank: TankState): TankState {
+  const next = cloneTankState(tank);
   const relief = getConsumableDef('chem_dechlorinator')?.stressReduction ?? 8;
-  for (const s of tank.shrimp) {
+  for (const s of next.shrimp) {
     if (s.status !== 'dead') {
       s.stress = clamp(s.stress - relief, 0, 100);
     }
   }
+  return next;
 }
 
 /**
  * Installs (or swaps) a hardware item into its tank slot, clamping target temperature
- * to the equipment's specification.
+ * to the equipment's specification and re-clamping biofilter colonies to filter capacity.
  */
 export function applyInstallEquipment(
   tank: TankState,
   params: { id: string; itemId: string; targetTemp?: number; nowIso: string },
-): { ok: true; installed: InstalledEquipment } | { ok: false; error: string } {
+): { ok: true; tank: TankState; installed: InstalledEquipment } | { ok: false; error: string } {
   const eqDef = getEquipmentDef(params.itemId);
   if (!eqDef) return { ok: false, error: 'Unknown equipment item' };
 
-  const targetTemp = eqDef.tempControl
-    ? clamp(
-        params.targetTemp ?? (eqDef.slot === 'heater' ? 25 : 21),
-        eqDef.minTargetTemp ?? (eqDef.slot === 'heater' ? 22 : 19),
-        eqDef.maxTargetTemp ?? (eqDef.slot === 'heater' ? 29.5 : 23),
-      )
-    : null;
-
-  tank.equipment = tank.equipment.filter((e) => e.slot !== eqDef.slot);
-  const installed: InstalledEquipment = {
+  const next = cloneTankState(tank);
+  const draft: InstalledEquipment = {
     id: params.id,
     slot: eqDef.slot,
     itemId: eqDef.itemId,
-    targetTemp,
+    targetTemp: null,
     installedAt: params.nowIso,
   };
-  tank.equipment.push(installed);
-  return { ok: true, installed };
+  const targetTemp = eqDef.tempControl ? resolveThermostatTarget(draft, params.targetTemp) : null;
+  const installed: InstalledEquipment = { ...draft, targetTemp };
+
+  next.equipment = next.equipment.filter((e) => e.slot !== eqDef.slot);
+  next.equipment.push(installed);
+
+  if (eqDef.slot === 'filter') {
+    const bioCap = getFilterBioCapacity(next);
+    next.chemistry.aobColony = clamp(next.chemistry.aobColony, 0, bioCap);
+    next.chemistry.nobColony = clamp(next.chemistry.nobColony, 0, bioCap);
+    next.chemistry.isCycled = isTankCycled(next);
+  }
+  return { ok: true, tank: next, installed };
 }
 
 /**
@@ -241,9 +290,10 @@ export function applySetTemp(
   tank: TankState,
   targetTemp: number,
   slot?: 'heater' | 'cooler',
-): { ok: true } | { ok: false; error: string } {
-  const heater = tank.equipment.find((e) => e.slot === 'heater');
-  const cooler = tank.equipment.find(
+): { ok: true; tank: TankState } | { ok: false; error: string } {
+  const next = cloneTankState(tank);
+  const heater = next.equipment.find((e) => e.slot === 'heater');
+  const cooler = next.equipment.find(
     (e) => e.slot === 'cooler' && getEquipmentDef(e.itemId)?.tempControl,
   );
 
@@ -251,29 +301,22 @@ export function applySetTemp(
     return { ok: false, error: 'No adjustable heater or chiller installed' };
   }
 
-  const clampFor = (eq: InstalledEquipment): number => {
-    const def = getEquipmentDef(eq.itemId);
-    const min = def?.minTargetTemp ?? (eq.slot === 'heater' ? 22 : 19);
-    const max = def?.maxTargetTemp ?? (eq.slot === 'heater' ? 29.5 : 23);
-    return clamp(targetTemp, min, max);
-  };
+  const clampFor = (eq: InstalledEquipment): number => resolveThermostatTarget(eq, targetTemp);
 
   if (slot === 'heater') {
     if (!heater) return { ok: false, error: 'No adjustable heater installed' };
     heater.targetTemp = clampFor(heater);
-    return { ok: true };
+    return { ok: true, tank: next };
   }
   if (slot === 'cooler') {
     if (!cooler) return { ok: false, error: 'No adjustable chiller installed' };
     cooler.targetTemp = clampFor(cooler);
-    return { ok: true };
+    return { ok: true, tank: next };
   }
 
   if (heater && cooler) {
-    const heaterDef = getEquipmentDef(heater.itemId);
-    const coolerDef = getEquipmentDef(cooler.itemId);
-    const hMin = heaterDef?.minTargetTemp ?? 22;
-    const cMax = coolerDef?.maxTargetTemp ?? 23;
+    const hMin = getThermostatRange(heater).min;
+    const cMax = getThermostatRange(cooler).max;
     if (targetTemp < hMin) {
       cooler.targetTemp = clampFor(cooler);
       heater.targetTemp = hMin;
@@ -284,12 +327,12 @@ export function applySetTemp(
       heater.targetTemp = clampFor(heater);
       cooler.targetTemp = clampFor(cooler);
     }
-    return { ok: true };
+    return { ok: true, tank: next };
   }
 
   if (heater) heater.targetTemp = clampFor(heater);
   if (cooler) cooler.targetTemp = clampFor(cooler);
-  return { ok: true };
+  return { ok: true, tank: next };
 }
 
 /**
@@ -298,77 +341,21 @@ export function applySetTemp(
 export function applyAddBotanical(
   tank: TankState,
   params: { id: string; itemId: string; nowIso: string; nowMs: number },
-): { ok: true } | { ok: false; error: string } {
+): { ok: true; tank: TankState } | { ok: false; error: string } {
   const def = getConsumableDef(params.itemId);
   if (!def || def.category !== 'botanical') {
     return { ok: false, error: 'Invalid botanical item' };
   }
+  const next = cloneTankState(tank);
   const days = def.durationDays ?? 7;
   const expiresAt = new Date(params.nowMs + days * 24 * 3_600_000).toISOString();
-  tank.botanicals.push({
+  next.botanicals.push({
     id: params.id,
     itemId: def.itemId,
     addedAt: params.nowIso,
     expiresAt,
   });
-  return { ok: true };
+  return { ok: true, tank: next };
 }
 
-/**
- * Pure 1Hz client-side timer tick for TankSnapshot:
- * expires finished drip acclimation cups, expired botanicals, and spoiled pellets locally
- * without leaking or modifying authoritative water chemistry.
- */
-export function tickTankSnapshotTimers(
-  snapshot: TankSnapshot,
-  nowMs: number,
-): {
-  snapshot: TankSnapshot;
-  changed: boolean;
-  acclimationCompleted: boolean;
-  pelletsSpoiled: boolean;
-} {
-  let acclimationCompleted = false;
-  let shrimpChanged = false;
-  const nextShrimp = snapshot.shrimp.map((s) => {
-    if (s.acclimatingUntil && Date.parse(s.acclimatingUntil) <= nowMs) {
-      shrimpChanged = true;
-      acclimationCompleted = true;
-      return { ...s, acclimatingUntil: null };
-    }
-    return s;
-  });
 
-  let pelletsSpoiled = false;
-  const nextPellets = snapshot.pellets.filter((p) => {
-    const foodDef = getConsumableDef(p.foodItemId);
-    const spoilHours = foodDef?.spoilageHours === undefined ? 2 : foodDef.spoilageHours;
-    if (spoilHours === null) return true;
-    const ageHours = Math.max(0, nowMs - Date.parse(p.spawnedAt)) / 3_600_000;
-    if (ageHours >= spoilHours) {
-      pelletsSpoiled = true;
-      return false;
-    }
-    return true;
-  });
-
-  const nextBotanicals = snapshot.botanicals.filter((b) => Date.parse(b.expiresAt) > nowMs);
-  const botanicalsChanged = nextBotanicals.length !== snapshot.botanicals.length;
-
-  const changed = shrimpChanged || pelletsSpoiled || botanicalsChanged;
-  if (!changed) {
-    return { snapshot, changed: false, acclimationCompleted: false, pelletsSpoiled: false };
-  }
-
-  return {
-    snapshot: {
-      ...snapshot,
-      shrimp: shrimpChanged ? nextShrimp : snapshot.shrimp,
-      pellets: pelletsSpoiled ? nextPellets : snapshot.pellets,
-      botanicals: botanicalsChanged ? nextBotanicals : snapshot.botanicals,
-    },
-    changed: true,
-    acclimationCompleted,
-    pelletsSpoiled,
-  };
-}

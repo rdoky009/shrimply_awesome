@@ -99,7 +99,7 @@ export const CONSUMABLE_CATALOG: readonly ConsumableDef[] = [
     placeholderColor: '#00B4D8',
     accentColor: '#CAF0F8',
     stressReduction: 8,
-    description: 'Auto-dosed during tap water changes to neutralize chloramines and soothe stress (-8 stress).',
+    description: 'Optional tap-water conditioner: neutralize chloramines and soothe stress (-8 stress) when selected during a water change.',
   },
   {
     itemId: 'chem_ammonia_bottle',
@@ -203,6 +203,7 @@ export const CONSUMABLE_CATALOG: readonly ConsumableDef[] = [
     biofilmBoost: 0.45,
     stressReduction: 6,
     durationDays: 7,
+    visualVariant: 'catappa_leaf',
     description: 'Grows rich grazing biofilm, soothes stress, and softens pH in low-KH (<3 dKH) tanks for 7 days.',
   },
   {
@@ -219,6 +220,7 @@ export const CONSUMABLE_CATALOG: readonly ConsumableDef[] = [
     biofilmBoost: 0.35,
     stressReduction: 5,
     durationDays: 6,
+    visualVariant: 'alder_cones',
     description: 'Potent natural tannin cones that gently lower pH in low-KH soft water and soothe Caridina.',
   },
   {
@@ -235,6 +237,7 @@ export const CONSUMABLE_CATALOG: readonly ConsumableDef[] = [
     biofilmBoost: 0.7,
     stressReduction: 8,
     durationDays: 14,
+    visualVariant: 'cholla_wood',
     description: 'Perforated cactus skeleton that acts as a shrimplet biofilm haven for 14 days.',
   },
 
@@ -296,6 +299,7 @@ export const CONSUMABLE_CATALOG: readonly ConsumableDef[] = [
     foodNutrition: 12,
     spoilageHours: null,
     biofilmBoost: 18,
+    isPowderFeed: true,
     description: 'Micro-powder (amino acids + Bacillus) that boosts biofilm (+18) for benthic shrimplets. Dose sparingly!',
   },
 

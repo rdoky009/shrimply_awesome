@@ -21,9 +21,47 @@ interface UserRow {
   last_rescue_at: Date | string | null;
 }
 
+/**
+ * Pure projection of a completed Sulawesi 8.5 CO2+aeration prep timer: if ready_at <= now,
+ * add a batch and clear ready_at. Matches the SQL criterion in settleSulawesiPrep.
+ */
+export function projectSulawesiPrep(
+  prepReadyAt: string | null,
+  batchesReady: number,
+  nowMs: number,
+): { sulawesi85PrepReadyAt: string | null; sulawesi85BatchesReady: number } {
+  if (prepReadyAt && Date.parse(prepReadyAt) <= nowMs) {
+    return {
+      sulawesi85PrepReadyAt: null,
+      sulawesi85BatchesReady: batchesReady + SULAWESI_85_BATCHES_PER_PREP,
+    };
+  }
+  return { sulawesi85PrepReadyAt: prepReadyAt, sulawesi85BatchesReady: batchesReady };
+}
+
+/**
+ * Explicit write path for settling a completed Sulawesi 8.5 CO2+aeration prep timer.
+ * Called by mutating service transactions; read-only profile fetches only project the
+ * effective settled view in memory.
+ */
+export async function settleSulawesiPrep(
+  client: PoolClient,
+  userId: string,
+  nowMs: number,
+): Promise<void> {
+  await client.query(
+    `UPDATE users
+     SET sulawesi_85_batches_ready = sulawesi_85_batches_ready + $2,
+         sulawesi_85_prep_ready_at = NULL
+     WHERE id = $1 AND sulawesi_85_prep_ready_at IS NOT NULL AND sulawesi_85_prep_ready_at <= $3::timestamptz`,
+    [userId, SULAWESI_85_BATCHES_PER_PREP, new Date(nowMs).toISOString()],
+  );
+}
+
 export async function getUserProfile(
   client: PoolClient,
   userId: string,
+  nowMs: number = Date.now(),
 ): Promise<UserProfile> {
   const userRes = await client.query<UserRow>(
     `SELECT id, email, username, cash_cents, reputation,
@@ -39,25 +77,12 @@ export async function getUserProfile(
     throw new Error('USER_NOT_FOUND');
   }
 
-  // Auto-settle completed Sulawesi 8.5 CO2+aeration prep timer into ready batches
-  let prepReadyAt = row.sulawesi_85_prep_ready_at
+  // Pure projection of a completed Sulawesi 8.5 prep timer (no DB write on read paths).
+  const rawPrepReadyAt = row.sulawesi_85_prep_ready_at
     ? new Date(row.sulawesi_85_prep_ready_at).toISOString()
     : null;
-  let batchesReady = row.sulawesi_85_batches_ready;
-  if (prepReadyAt && Date.parse(prepReadyAt) <= Date.now()) {
-    const settled = await client.query<{ sulawesi_85_batches_ready: number }>(
-      `UPDATE users
-       SET sulawesi_85_batches_ready = sulawesi_85_batches_ready + $2,
-           sulawesi_85_prep_ready_at = NULL
-       WHERE id = $1 AND sulawesi_85_prep_ready_at IS NOT NULL AND sulawesi_85_prep_ready_at <= now()
-       RETURNING sulawesi_85_batches_ready`,
-      [userId, SULAWESI_85_BATCHES_PER_PREP],
-    );
-    if (settled.rows[0]) {
-      batchesReady = settled.rows[0].sulawesi_85_batches_ready;
-      prepReadyAt = null;
-    }
-  }
+  const { sulawesi85PrepReadyAt: prepReadyAt, sulawesi85BatchesReady: batchesReady } =
+    projectSulawesiPrep(rawPrepReadyAt, row.sulawesi_85_batches_ready, nowMs);
 
   const invRes = await client.query<{ item_id: string; quantity: number }>(
     `SELECT item_id, quantity FROM user_inventory WHERE user_id = $1 AND quantity > 0`,

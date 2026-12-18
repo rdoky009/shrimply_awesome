@@ -1,4 +1,4 @@
-import { getSpeciesDef } from '../catalog/index.js';
+import { getDecorItem, getSpeciesDef } from '../catalog/index.js';
 import type {
   BeeAllele,
   EyeAllele,
@@ -6,6 +6,7 @@ import type {
   PatternGene,
   ShrimpEntity,
   ShrimpSex,
+  SpeciesGroup,
   TankState,
   TigerAllele,
 } from '../types/index.js';
@@ -86,11 +87,11 @@ export function getGradeBadge(speciesId: string, gradeScore: number): GradeBadge
   return { tier, label };
 }
 
-function isNeoOrWhimsicalGroup(group?: string): boolean {
+function isNeoOrWhimsicalGroup(group?: SpeciesGroup): boolean {
   return group === 'neocaridina' || group === 'whimsical';
 }
 
-function isSoftwaterCaridinaGroup(group?: string): boolean {
+function isSoftwaterCaridinaGroup(group?: SpeciesGroup): boolean {
   return group === 'caridina_bee' || group === 'caridina_tiger';
 }
 
@@ -129,6 +130,9 @@ function neoSpeciesForLine(line: NeoColorLine, isOe: boolean): string {
   if (isOe) {
     if (line === 'red') return 'neo_oe_red_demon';
     if (line === 'blue') return 'neo_oe_blue_dream';
+    if (line === 'green') return 'neo_oe_green_jade';
+    if (line === 'yellow') return 'neo_oe_yellow_neon';
+    if (line === 'black') return 'neo_oe_black_rose';
   }
   switch (line) {
     case 'red':
@@ -175,6 +179,33 @@ export function areCompatibleMates(a: ShrimpEntity, b: ShrimpEntity): boolean {
   return spA.speciesId === spB.speciesId;
 }
 
+/** Roll for a whimsical morph assuming the caller already verified Neo/whimsical parents. */
+function rollWhimsicalSpecies(
+  tank: TankState,
+  mother: ShrimpEntity,
+  father: ShrimpEntity,
+  rng: SeededRng,
+): string | null {
+  if (mother.stress >= 15 || tank.chemistry.biofilm < 60) return null;
+  if (rng.next() >= 0.02) return null; // 2% rare mutation roll per hatched clutch
+
+  const decorTags = tank.decor
+    .map((d) => getDecorItem(d.itemId)?.mutationTag)
+    .filter((tag): tag is NonNullable<typeof tag> => tag !== undefined);
+  const mossCount = decorTags.filter((tag) => tag === 'moss').length;
+  const hasMoonPebble = decorTags.includes('moon_pebble');
+  const hasTeacup = decorTags.includes('teacup');
+
+  const candidates: string[] = [];
+  if (mossCount >= 3) candidates.push('whim_matcha');
+  if (hasMoonPebble && (mother.colorLine === 'blue' || father.colorLine === 'blue')) {
+    candidates.push('whim_starlight');
+  }
+  if (hasTeacup && mother.foodLevel >= 70) candidates.push('whim_boba');
+
+  return rng.pick(candidates) ?? null;
+}
+
 /**
  * Rolls once per hatched clutch (2% chance) for at most one shrimplet
  * to appear as a rare whimsical collectible when tank conditions are met.
@@ -185,23 +216,11 @@ export function rollClutchWhimsicalMutation(
   father: ShrimpEntity,
   rng: SeededRng,
 ): string | null {
-  if (mother.stress >= 15 || tank.chemistry.biofilm < 60) return null;
-  if (rng.next() >= 0.02) return null; // 2% rare mutation roll per hatched clutch
-
-  const mossCount = tank.decor.filter(
-    (d) => d.itemId === 'marimo_moss_ball' || d.itemId === 'java_moss_clump',
-  ).length;
-  const hasMoonPebble = tank.decor.some((d) => d.itemId === 'moon_pebble');
-  const hasTeacup = tank.decor.some((d) => d.itemId === 'teacup_hide');
-
-  const candidates: string[] = [];
-  if (mossCount >= 3) candidates.push('whim_matcha');
-  if (hasMoonPebble && (mother.colorLine === 'blue' || father.colorLine === 'blue')) {
-    candidates.push('whim_starlight');
-  }
-  if (hasTeacup && mother.foodLevel >= 70) candidates.push('whim_boba');
-
-  return rng.pick(candidates) ?? null;
+  const motherGroup = getSpeciesDef(mother.speciesId)?.speciesGroup;
+  const fatherGroup = getSpeciesDef(father.speciesId)?.speciesGroup;
+  // Whimsical collectibles are Neocaridina variants — never hatch from Caridina/Opae clutches.
+  if (!isNeoOrWhimsicalGroup(motherGroup) || !isNeoOrWhimsicalGroup(fatherGroup)) return null;
+  return rollWhimsicalSpecies(tank, mother, father, rng);
 }
 
 interface ShrimpletInit {
@@ -269,11 +288,14 @@ export function breedOffspring(
   }
   const sex: ShrimpSex = rng.next() < femaleProb ? 'female' : 'male';
 
-  // Apply clutch-level whimsical mutation if rolled for this shrimplet
-  const whimsicalId =
-    forcedWhimsicalId !== undefined
+  // Apply clutch-level whimsical mutation if rolled for this shrimplet (Neo/whimsical only)
+  const parentsCanWhimsical =
+    isNeoOrWhimsicalGroup(spM?.speciesGroup) && isNeoOrWhimsicalGroup(spF?.speciesGroup);
+  const whimsicalId = parentsCanWhimsical
+    ? forcedWhimsicalId !== undefined
       ? forcedWhimsicalId
-      : rollClutchWhimsicalMutation(tank, mother, father, rng);
+      : rollWhimsicalSpecies(tank, mother, father, rng)
+    : null;
   if (whimsicalId) {
     const wDef = getSpeciesDef(whimsicalId);
     return {

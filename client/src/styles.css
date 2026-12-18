@@ -7,6 +7,8 @@
   --terracotta: #e07a5f;
   --danger: #c1121f;
   --gold: #e9c46a;
+  --font-heading: 'Silkscreen', 'Press Start 2P', monospace;
+  --font-body: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 
 * {
@@ -17,7 +19,7 @@ body {
   margin: 0;
   background-color: var(--cream);
   color: var(--ink);
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family: var(--font-body);
   min-height: 100vh;
 }
 
@@ -53,8 +55,8 @@ body {
 
 .brand-title {
   margin: 0;
-  font-family: monospace;
-  font-size: 1.15rem;
+  font-family: var(--font-heading);
+  font-size: 1.05rem;
   letter-spacing: 0.03em;
 }
 
@@ -73,15 +75,15 @@ body {
   color: var(--cream);
 }
 
-.badge-thriving {
+.badge-owned {
   background: #d8f3dc;
 }
 
-.badge-content {
+.badge-tool {
   background: #fefae0;
 }
 
-.pearl-pill {
+.cash-pill {
   font-family: monospace;
   font-weight: 700;
   font-size: 0.92rem;
@@ -123,6 +125,11 @@ body {
 
 .btn-danger {
   background: var(--danger);
+  color: #ffffff;
+}
+
+.btn-warning {
+  background: var(--terracotta);
   color: #ffffff;
 }
 
@@ -349,8 +356,8 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-family: monospace;
-  font-size: 0.88rem;
+  font-family: var(--font-heading);
+  font-size: 0.82rem;
 }
 
 .clipboard-list {
@@ -477,8 +484,9 @@ body {
 
 .modal-header h2 {
   margin: 0;
-  font-family: monospace;
-  font-size: 1.05rem;
+  font-family: var(--font-heading);
+  font-size: 0.95rem;
+  line-height: 1.35;
 }
 
 .panel-section {
@@ -494,8 +502,9 @@ body {
 .panel-section h3,
 .panel-section h4 {
   margin: 0;
-  font-family: monospace;
-  font-size: 0.86rem;
+  font-family: var(--font-heading);
+  font-size: 0.8rem;
+  line-height: 1.35;
 }
 
 .form-stack {
@@ -547,10 +556,24 @@ body {
   color: var(--danger);
 }
 
+.text-warning {
+  color: var(--terracotta);
+}
+
 .alert-danger {
   background: #fde8e8;
   border: 2px solid var(--danger);
   color: #7f1d1d;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.alert-warning {
+  background: #fdf0eb;
+  border: 2px solid var(--terracotta);
+  color: #7c2d12;
   border-radius: 8px;
   padding: 8px 10px;
   font-size: 0.82rem;

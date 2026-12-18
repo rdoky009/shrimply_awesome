@@ -4,6 +4,7 @@ import {
   VIRTUAL_HEIGHT,
   VIRTUAL_WIDTH,
   getDecorItem,
+  getEquipmentDef,
   getSpeciesDef,
   getVesselDef,
   type TankSnapshot,
@@ -13,6 +14,7 @@ import {
   type BubbleParticle,
   type ShrimpVisualPose,
 } from '../game/renderer';
+import { computeWaterlineY, pointToAlgaeCell } from '../game/tankGeometry';
 
 export type ActiveTool = 'net' | 'feed' | 'scrape';
 
@@ -123,13 +125,10 @@ export function useTankCanvas({
   function scrubAlgaeAt(currentTank: TankSnapshot, x: number, y: number): void {
     const vessel = getVesselDef(currentTank.vesselId);
     const b = vessel?.bounds ?? DEFAULT_VESSEL_BOUNDS;
-    const evapDropPx = Math.round(((100 - currentTank.waterVolumePct) / 40) * 24);
-    const waterY = b.waterlineY + evapDropPx;
+    const waterY = computeWaterlineY(b, currentTank.waterVolumePct);
     if (x < b.x || x > b.x + b.width || y < waterY || y > b.substrateY) return;
 
-    const col = Math.floor((x - b.x) / 8);
-    const row = Math.floor((y - waterY) / 8);
-    const cellKey = col + row * 100;
+    const { key: cellKey } = pointToAlgaeCell(x, y, b, waterY);
     const newlyScrubbed = !scrapedCellsRef.current.has(cellKey);
     scrapedCellsRef.current.add(cellKey);
 
@@ -294,7 +293,9 @@ function updateVisualPoses(
 
   // Update rising air-driven filter bubbles (Sponge & UGF filters; HOB has no air uplift)
   const filterEq = tank.equipment.find((e) => e.slot === 'filter');
-  const hasAirDrivenFilter = Boolean(filterEq && filterEq.itemId !== 'filter_hob');
+  const hasAirDrivenFilter = Boolean(
+    filterEq && getEquipmentDef(filterEq.itemId)?.airDriven === true,
+  );
   if (hasAirDrivenFilter && bubbles.length < 10 && Math.random() < dt * 4) {
     bubbles.push({
       x: b.x + 17 + (Math.random() * 4 - 2),

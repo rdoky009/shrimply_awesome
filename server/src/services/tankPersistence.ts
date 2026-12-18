@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import type { PoolClient } from 'pg';
 import {
   simulateElapsedTime,
@@ -16,16 +15,23 @@ import {
   type TankState,
   type TigerAllele,
 } from '@shrimply/shared';
+import { ServiceError } from '../errors.js';
 
 export const ACTIVE_POLL_MAX_ELAPSED_SEC = 900; // >15 min away always uses offline safety cap
 
-export class ServiceError extends Error {
-  constructor(
-    public readonly statusCode: number,
-    message: string,
-  ) {
-    super(message);
-  }
+/**
+ * Clears the dedicated cull-tank designation from every other tank on the user's rack
+ * so at most one tank holds the Cull / Skittles Tank role.
+ */
+export async function clearOtherCullTanks(
+  client: PoolClient,
+  userId: string,
+  keepTankId: string,
+): Promise<void> {
+  await client.query(
+    `UPDATE tanks SET is_cull_tank = FALSE WHERE user_id = $1 AND id <> $2`,
+    [userId, keepTankId],
+  );
 }
 
 interface TankRow {
@@ -58,6 +64,7 @@ interface TankRow {
   last_tested_json: LastTestedReadings | null;
   is_public: boolean;
   share_slug: string | null;
+  is_cull_tank: boolean;
   login_grace_until: Date | string | null;
   last_simulated_at: Date | string;
   created_at: Date | string;
@@ -256,6 +263,7 @@ export async function loadTankState(
     lastTestedReadings: row.last_tested_json ?? {},
     isPublic: row.is_public,
     shareSlug: row.share_slug,
+    isCullTank: row.is_cull_tank ?? false,
     loginGraceUntil: row.login_grace_until
       ? new Date(row.login_grace_until).toISOString()
       : null,
@@ -279,10 +287,7 @@ export async function loadAndSimulateTank(
   const rawState = await loadTankState(client, tankId, userId);
   const elapsedSec = (Date.parse(nowIso) - Date.parse(rawState.lastSimulatedAt)) / 1000;
   const isOfflineCatchup = !options.isActive || elapsedSec > ACTIVE_POLL_MAX_ELAPSED_SEC;
-  return simulateElapsedTime(rawState, nowIso, {
-    isOfflineCatchup,
-    idFactory: () => crypto.randomUUID(),
-  });
+  return simulateElapsedTime(rawState, nowIso, { isOfflineCatchup });
 }
 
 export async function persistTankState(
@@ -317,7 +322,8 @@ export async function persistTankState(
          planaria_level = $24,
          last_tested_json = $25::jsonb,
          login_grace_until = $26,
-         last_simulated_at = $27
+         last_simulated_at = $27,
+         is_cull_tank = $28
      WHERE id = $1`,
     [
       tank.id,
@@ -347,6 +353,7 @@ export async function persistTankState(
       JSON.stringify(tank.lastTestedReadings),
       tank.loginGraceUntil ?? null,
       tank.lastSimulatedAt,
+      tank.isCullTank,
     ],
   );
 

@@ -19,7 +19,7 @@ interface WaterPrepModalProps {
   user: UserProfile;
   tank: TankSnapshot;
   allTanks: TankSummary[];
-  onAction: (action: TankAction) => Promise<void>;
+  onAction: (action: TankAction) => Promise<boolean>;
   onClose: () => void;
 }
 
@@ -44,8 +44,9 @@ export function WaterPrepModal({
 }: WaterPrepModalProps) {
   const [percent, setPercent] = useState(20);
   const [waterMix, setWaterMix] = useState<WaterMixType>('TAP_DECHLORINATED');
+  const [useConditioner, setUseConditioner] = useState(false);
   const [seedSourceId, setSeedSourceId] = useState<string>(
-    allTanks.find((t) => t.id !== tank.id && t.isCycled)?.id ?? '',
+    allTanks.find((t) => t.id !== tank.id && t.hasMatureSponge)?.id ?? '',
   );
   const [targetTemp, setTargetTemp] = useState<number>(
     tank.equipment.find((e) => e.targetTemp !== null)?.targetTemp ?? 22,
@@ -90,7 +91,7 @@ export function WaterPrepModal({
   const hasSponge = tank.equipment.some(
     (e) => e.slot === 'filter' && getEquipmentDef(e.itemId)?.isSeedableSponge === true,
   );
-  const matureDonorTanks = allTanks.filter((t) => t.id !== tank.id && t.isCycled);
+  const matureDonorTanks = allTanks.filter((t) => t.id !== tank.id && t.hasMatureSponge);
   const mixIsBrackish = isBrackishTds(selectedMix.tds);
 
   return (
@@ -161,15 +162,33 @@ export function WaterPrepModal({
             {shockPreview.deltaTemp !== null ? ` · ΔTemp ${shockPreview.deltaTemp.toFixed(1)}°C` : ''}
           </p>
           {shockPreview.isShock && (
-            <p className="text-danger">
+            <p className="text-warning">
               <strong>Osmotic Shock Warning:</strong> {shockPreview.reasons.join(' · ')}
             </p>
+          )}
+          {waterMix === 'TAP_DECHLORINATED' && (
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={useConditioner}
+                onChange={(e) => setUseConditioner(e.target.checked)}
+              />
+              Add Water Conditioner (-8 stress, 1 use; current:{' '}
+              {user.inventory['chem_dechlorinator'] ?? 0}) — otherwise tap change is $0
+            </label>
           )}
           <button
             type="button"
             className="btn-small btn-accent"
             disabled={!canUseMix}
-            onClick={() => onAction({ type: 'WATER_CHANGE', percent, waterMix })}
+            onClick={() =>
+              onAction({
+                type: 'WATER_CHANGE',
+                percent,
+                waterMix,
+                useConditioner: waterMix === 'TAP_DECHLORINATED' && useConditioner,
+              })
+            }
           >
             Perform {percent}% Water Change
           </button>

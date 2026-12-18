@@ -109,6 +109,8 @@ export type EquipmentSlot =
   | 'thermometer'
   | 'feeding_dish';
 
+export type EquipmentVisualVariant = 'sponge' | 'sponge_dual' | 'hob' | 'ugf';
+
 export interface EquipmentDef {
   itemId: string;
   displayName: string;
@@ -136,6 +138,8 @@ export interface EquipmentDef {
   enablesLiveTemp: boolean;
   halvesSpoilage: boolean;
   enablesPlantNitrate: boolean;
+  airDriven?: boolean; // true for air-lift filters that produce rising bubbles (defaults false)
+  visualVariant?: EquipmentVisualVariant; // optional renderer silhouette key (catalog-driven, no itemId checks)
   description: string;
 }
 
@@ -165,6 +169,8 @@ export type ConsumableCategory =
   | 'shipping'
   | 'room_upgrade';
 
+export type ConsumableVisualVariant = 'catappa_leaf' | 'alder_cones' | 'cholla_wood';
+
 export interface ConsumableDef {
   itemId: string;
   displayName: string;
@@ -184,6 +190,8 @@ export interface ConsumableDef {
   tanninPhDelta?: number;
   stressReduction?: number;
   durationDays?: number;
+  isPowderFeed?: boolean; // e.g. Bacter AE: applied instantly to biofilm + food level
+  visualVariant?: ConsumableVisualVariant; // optional renderer silhouette key (catalog-driven, no itemId checks)
 }
 
 export interface VesselBounds {
@@ -225,6 +233,7 @@ export interface DecorItemDef {
   algaeReductionBonus: number;
   stressReduction: number;
   isHidingSpot: boolean;
+  mutationTag?: 'moss' | 'moon_pebble' | 'teacup';
   priceCents: number;
   description: string;
 }
@@ -283,12 +292,12 @@ export type TestableParam =
   | 'gh'
   | 'kh'
   | 'tds'
-  | 'salinity'
-  | 'temperature';
+  | 'salinity';
 
 export interface TestedReading {
   value: number;
   testedAt: string; // ISO timestamp
+  overRange?: boolean; // true when a TDS pen reading exceeded its 999 ppm range
 }
 
 export type LastTestedReadings = Partial<Record<TestableParam, TestedReading>>;
@@ -396,6 +405,7 @@ export interface TankState {
   lastTestedReadings: LastTestedReadings;
   isPublic: boolean;
   shareSlug: string | null;
+  isCullTank: boolean;
   loginGraceUntil?: string | null;
   lastSimulatedAt: string;
   createdAt: string;
@@ -415,6 +425,9 @@ export interface TankSummary {
   warningReason: string | null;
   hasStaleTests: boolean;
   liveTemp: number | null; // non-null only if thermometer installed
+  hasMatureSponge: boolean; // cycled tank with a mature, seedable sponge filter
+  isCullTank: boolean;
+  loginGraceUntil?: string | null;
 }
 
 export interface UserProfile {

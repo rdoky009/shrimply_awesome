@@ -61,7 +61,7 @@ shrimply_awesome/
    - `requestAnimationFrame` renders crisp `320 × 200` pixel-art movement (grazing, breeding zoomies, sinking pellets, sponge bubbles, algae cells).
    - Lightweight 1Hz local tick advances active timers (acclimation timers, pellet age, subtle visual cues) using `shared/sim`.
 3. **On Player Action (`POST /api/tanks/:tankId/actions`):**
-   - Client sends typed actions (`TEST_WATER`, `CHECK_TDS`, `CHECK_SALINITY`, `PREP_SULAWESI_85`, `WATER_CHANGE`, `TOP_OFF`, `DOSE_AMMONIA`, `DOSE_BACTERIA`, `SEED_SPONGE`, `FEED`, `EAT_PELLET`, `SCRAPE_ALGAE`, `INSTALL_EQUIPMENT`, `SET_TEMP`, `ADD_BOTANICAL`, `RESET_SUBSTRATE`, `HOT_SWAP_UGF`, `TRANSFER_SHRIMP`, `PLACE_DECOR`, `MOVE_DECOR`, `FLIP_DECOR`, `REMOVE_DECOR`, `EQUIP_HAT`).
+   - Client sends typed actions (`TEST_WATER`, `CHECK_TDS`, `CHECK_SALINITY`, `PREP_SULAWESI_85`, `WATER_CHANGE`, `TOP_OFF`, `DOSE_AMMONIA`, `DOSE_BACTERIA`, `SEED_SPONGE`, `RINSE_SPONGE`, `FEED`, `EAT_PELLET`, `SCRAPE_ALGAE`, `INSTALL_EQUIPMENT`, `SET_TEMP`, `ADD_BOTANICAL`, `RESET_SUBSTRATE`, `HOT_SWAP_UGF`, `TRANSFER_SHRIMP`, `REMOVE_DEAD_SHRIMP`, `RENAME_TANK`, `RENAME_SHRIMP`, `SET_CULL_TANK`, `PLACE_DECOR`, `MOVE_DECOR`, `FLIP_DECOR`, `REMOVE_DECOR`, `EQUIP_HAT`).
    - Server catches up to `now` (with `isOfflineCatchup: false` for short live intervals), validates costs/inventory, applies the mutation atomically in Postgres, and returns the updated snapshot.
 
 ---
@@ -132,6 +132,7 @@ CREATE TABLE tanks (
   is_public         BOOLEAN NOT NULL DEFAULT FALSE,
   share_slug        TEXT UNIQUE,
 
+  is_cull_tank      BOOLEAN NOT NULL DEFAULT FALSE,
   last_simulated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (user_id, rack_slot)

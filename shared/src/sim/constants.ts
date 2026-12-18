@@ -20,6 +20,13 @@ export const CYCLED_AOB_MIN = 80;
 export const CYCLED_NOB_MIN = 80;
 export const CYCLED_NH3_MAX = 0.05;
 export const CYCLED_NO2_MAX = 0.05;
+// Brackish Opae Ula ecospheres have tiny bioloads and cycle at 80% of the filterless 20-colony cap
+export const CYCLED_BRACKISH_MIN = 16;
+
+// Market payout configuration (single source of truth for pricing, validation, and UI)
+export const LFS_BUYBACK_PERCENT = 40;
+export const MARKETPLACE_PAYOUT_PERCENT = 100;
+export const MARKETPLACE_PACK_SIZES = [5, 10] as const;
 export const NITRIFIER_STALL_THRESHOLD = 5.0; // >5 ppm TAN or NO2 stalls nitrifiers
 
 // Sulawesi 8.5 external CO2 + aeration prep loop

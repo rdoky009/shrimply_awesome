@@ -18,7 +18,7 @@ export type TankAction =
   | { type: 'CHECK_TDS' }
   | { type: 'CHECK_SALINITY' }
   | { type: 'PREP_SULAWESI_85' }
-  | { type: 'WATER_CHANGE'; percent: number; waterMix: WaterMixType }
+  | { type: 'WATER_CHANGE'; percent: number; waterMix: WaterMixType; useConditioner?: boolean }
   | { type: 'TOP_OFF'; waterMix: 'RO_PURE' | 'TAP_DECHLORINATED' }
   | { type: 'DOSE_AMMONIA' }
   | { type: 'DOSE_BACTERIA' }
@@ -36,6 +36,7 @@ export type TankAction =
   | { type: 'REMOVE_DEAD_SHRIMP'; shrimpId: string }
   | { type: 'RENAME_TANK'; name: string }
   | { type: 'RENAME_SHRIMP'; shrimpId: string; nickname: string }
+  | { type: 'SET_CULL_TANK'; isCull: boolean }
   | { type: 'PLACE_DECOR'; itemId: string; x: number; y: number; layer?: DecorLayer }
   | { type: 'MOVE_DECOR'; placedDecorId: string; x: number; y: number }
   | { type: 'FLIP_DECOR'; placedDecorId: string }
@@ -60,6 +61,7 @@ export type SimulationEventType =
   | 'EGGS_DROPPED'
   | 'OSMOTIC_SHOCK'
   | 'SOIL_EXHAUSTED'
+  | 'CULL_TANK_SET'
   | 'OFFLINE_SAFETY_CLAMPED';
 
 export interface SimulationEvent {
@@ -71,7 +73,7 @@ export interface SimulationEvent {
 
 /**
  * Client-safe tank snapshot: raw untested chemistry is NOT exposed directly,
- * except for visible physical properties (waterClarity, algaeLevel, waterVolumePct,
+ * except for visible physical properties (waterClarity, algaeLevel, biofilm, waterVolumePct,
  * soilBuffering, isCycled, liveTemp if thermometer installed) and lastTestedReadings.
  */
 export interface TankSnapshot {
@@ -97,6 +99,7 @@ export interface TankSnapshot {
   decor: PlacedDecor[];
   isPublic: boolean;
   shareSlug: string | null;
+  isCullTank: boolean;
   loginGraceUntil?: string | null;
   lastSimulatedAt: string;
 }
@@ -104,6 +107,7 @@ export interface TankSnapshot {
 export interface RackResponse {
   user: UserProfile;
   tanks: TankSummary[];
+  events?: SimulationEvent[];
 }
 
 export interface TankDetailResponse {
@@ -124,8 +128,13 @@ export interface BuyItemRequest {
   itemType: ShopItemType;
   itemId: string;
   tankId?: string;
-  quantity?: number;
   sex?: 'male' | 'female';
+}
+
+export interface CommissionTankRequest {
+  name: string;
+  vesselId: string;
+  substrateId: string;
 }
 
 export type SalesChannel = 'LFS' | 'MARKETPLACE' | 'BREEDER_ORDER';
@@ -149,6 +158,10 @@ export interface MarketResponse {
   orders: MarketOrder[];
   canTriggerRescue: boolean;
   shippingPacksOwned: number;
+  lfsBuybackPercent: number;
+  marketplacePayoutPercent: number;
+  marketplacePackSizes: number[];
+  events?: SimulationEvent[];
 }
 
 export interface JournalResponse {

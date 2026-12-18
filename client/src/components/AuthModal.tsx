@@ -48,7 +48,7 @@ export function AuthModal({ onSuccess, onClose }: AuthModalProps) {
             : 'Welcome back to your Shrimp Rack!'}
         </p>
 
-        {error && <div className="alert-danger">{error}</div>}
+        {error && <div className="alert-warning">{error}</div>}
 
         <form className="form-stack" onSubmit={handleSubmit}>
           <label>

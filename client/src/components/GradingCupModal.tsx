@@ -21,7 +21,7 @@ interface GradingCupModalProps {
   tankShrimp: ShrimpEntity[];
   currentTankId: string;
   allTanks: TankSummary[];
-  onAction: (action: TankAction) => Promise<void>;
+  onAction: (action: TankAction) => Promise<boolean>;
   onQueueForSale: (shrimpId: string) => void;
   onClose: () => void;
 }
@@ -41,8 +41,7 @@ export function GradingCupModal({
   const marketVal = calculateShrimpMarketPriceCents(shrimp);
   const lfsVal = calculateChannelPayoutCents([shrimp], 'LFS').payoutCents;
   const otherTanks = allTanks.filter((t) => t.id !== currentTankId);
-  const cullTank =
-    otherTanks.find((t) => /cull|skittle/i.test(t.name)) ?? otherTanks[otherTanks.length - 1];
+  const cullTank = otherTanks.find((t) => t.isCullTank);
 
   const mother = shrimp.motherId ? tankShrimp.find((s) => s.id === shrimp.motherId) : undefined;
   const father = shrimp.fatherId ? tankShrimp.find((s) => s.id === shrimp.fatherId) : undefined;
@@ -153,10 +152,11 @@ export function GradingCupModal({
         {shrimp.status === 'dead' ? (
           <button
             type="button"
-            className="btn-small btn-danger full-width"
+            className="btn-small btn-warning full-width"
             onClick={async () => {
-              await onAction({ type: 'REMOVE_DEAD_SHRIMP', shrimpId: shrimp.id });
-              onClose();
+              if (await onAction({ type: 'REMOVE_DEAD_SHRIMP', shrimpId: shrimp.id })) {
+                onClose();
+              }
             }}
           >
             Remove Dead Shrimp (Prevents Ammonia Spike)
@@ -197,13 +197,13 @@ export function GradingCupModal({
                     className="btn-small btn-accent"
                     disabled={!targetTankId}
                     onClick={async () => {
-                      await onAction({
+                      const ok = await onAction({
                         type: 'TRANSFER_SHRIMP',
                         shrimpId: shrimp.id,
                         targetTankId,
                         useDripAcclimation: useDrip,
                       });
-                      onClose();
+                      if (ok) onClose();
                     }}
                   >
                     Move Shrimp
@@ -230,17 +230,22 @@ export function GradingCupModal({
                     type="button"
                     className="btn-small"
                     onClick={async () => {
-                      await onAction({
+                      const ok = await onAction({
                         type: 'TRANSFER_SHRIMP',
                         shrimpId: shrimp.id,
                         targetTankId: cullTank.id,
                         useDripAcclimation: user.hasDripKit,
                       });
-                      onClose();
+                      if (ok) onClose();
                     }}
                   >
                     Send to Cull Tank ({cullTank.name})
                   </button>
+                )}
+                {otherTanks.length > 0 && !cullTank && (
+                  <span className="muted-note">
+                    Mark a tank as Cull / Skittles Tank in Hardware to enable one-click culling.
+                  </span>
                 )}
                 <button
                   type="button"

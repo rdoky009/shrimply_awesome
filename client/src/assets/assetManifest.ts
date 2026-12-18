@@ -8,6 +8,13 @@ import {
   VESSEL_CATALOG,
 } from '@shrimply/shared';
 
+export interface AssetOverride {
+  src?: string;
+  frames?: number;
+  width?: number;
+  height?: number;
+}
+
 export interface AssetSpec {
   key: string;
   src?: string;
@@ -26,16 +33,19 @@ export interface AssetSpec {
  * Drop transparent 1x pixel-art PNGs into `client/public/assets/` and add an entry here
  * (e.g. `shrimp_neo_red_cherry: { src: '/assets/shrimp_neo_red_cherry.png', frames: 4 }`)
  * — zero renderer or simulation code edits required!
+ * Optional width/height overrides adjust the virtual bounding box without code edits.
  */
-export const ASSET_OVERRIDES: Partial<Record<string, { src: string; frames?: number }>> = {};
+export const ASSET_OVERRIDES: Partial<Record<string, AssetOverride>> = {};
 
 function withOverride(spec: AssetSpec): AssetSpec {
   const ov = ASSET_OVERRIDES[spec.key];
   if (!ov) return spec;
   return {
     ...spec,
-    src: ov.src,
+    src: ov.src ?? spec.src,
     frames: ov.frames ?? spec.frames,
+    width: ov.width ?? spec.width,
+    height: ov.height ?? spec.height,
   };
 }
 

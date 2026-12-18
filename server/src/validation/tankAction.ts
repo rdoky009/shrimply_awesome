@@ -26,11 +26,24 @@ export function parseTankAction(body: unknown): TankAction | null {
         raw.percent < 5 ||
         raw.percent > 80 ||
         typeof raw.waterMix !== 'string' ||
-        !VALID_WATER_MIXES.has(raw.waterMix)
+        !VALID_WATER_MIXES.has(raw.waterMix) ||
+        (raw.useConditioner !== undefined && typeof raw.useConditioner !== 'boolean')
       ) {
         return null;
       }
-      return { type, percent: Math.round(raw.percent), waterMix: raw.waterMix as WaterMixType };
+      if (raw.useConditioner === true) {
+        return {
+          type,
+          percent: Math.round(raw.percent),
+          waterMix: raw.waterMix as WaterMixType,
+          useConditioner: true,
+        };
+      }
+      return {
+        type,
+        percent: Math.round(raw.percent),
+        waterMix: raw.waterMix as WaterMixType,
+      };
 
     case 'TOP_OFF':
       if (raw.waterMix !== 'RO_PURE' && raw.waterMix !== 'TAP_DECHLORINATED') return null;
@@ -120,6 +133,10 @@ export function parseTankAction(body: unknown): TankAction | null {
     case 'RENAME_SHRIMP':
       if (typeof raw.shrimpId !== 'string' || typeof raw.nickname !== 'string') return null;
       return { type, shrimpId: raw.shrimpId, nickname: raw.nickname.trim().slice(0, 24) };
+
+    case 'SET_CULL_TANK':
+      if (typeof raw.isCull !== 'boolean') return null;
+      return { type, isCull: raw.isCull };
 
     case 'PLACE_DECOR':
       if (

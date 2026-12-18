@@ -16,7 +16,7 @@ import {
 interface HardwareModalProps {
   user: UserProfile;
   tank: TankSnapshot;
-  onAction: (action: TankAction) => Promise<void>;
+  onAction: (action: TankAction) => Promise<boolean>;
   onClose: () => void;
 }
 
@@ -57,6 +57,19 @@ export function HardwareModal({ user, tank, onAction, onClose }: HardwareModalPr
               onClick={() => onAction({ type: 'RENAME_TANK', name: tankName.trim() })}
             >
               Rename Tank
+            </button>
+          </div>
+          <div className="inline-row">
+            <span className="muted-note">
+              Cull / Skittles Tank designation makes this tank the destination for
+              &ldquo;Send to Cull Tank&rdquo; actions in the Grading Cup.
+            </span>
+            <button
+              type="button"
+              className={`btn-small ${tank.isCullTank ? '' : 'btn-accent'}`}
+              onClick={() => onAction({ type: 'SET_CULL_TANK', isCull: !tank.isCullTank })}
+            >
+              {tank.isCullTank ? 'Unmark Cull Tank' : 'Mark as Cull / Skittles Tank'}
             </button>
           </div>
         </section>

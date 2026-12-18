@@ -4,9 +4,11 @@ import {
   VIRTUAL_WIDTH,
   tickTankSnapshotTimers,
   type BuyItemRequest,
-  type JournalEntry,
+  type CommissionTankRequest,
+  type JournalResponse,
   type MarketResponse,
   type SellRequest,
+  type SimulationEvent,
   type TankAction,
   type TankSnapshot,
   type TankSummary,
@@ -19,6 +21,7 @@ import { GradingCupModal } from './components/GradingCupModal';
 import { HardwareModal } from './components/HardwareModal';
 import { JournalModal } from './components/JournalModal';
 import { MarketModal } from './components/MarketModal';
+import { OfflineGraceBanner } from './components/OfflineGraceBanner';
 import { RackSwitcher } from './components/RackSwitcher';
 import { ShopModal } from './components/ShopModal';
 import { TestKitModal } from './components/TestKitModal';
@@ -51,10 +54,25 @@ export function App() {
   const [showHardware, setShowHardware] = useState(false);
   const [marketData, setMarketData] = useState<MarketResponse | null>(null);
   const [queuedSaleIds, setQueuedSaleIds] = useState<string[]>([]);
-  const [journalEntries, setJournalEntries] = useState<JournalEntry[] | null>(null);
+  const [journalData, setJournalData] = useState<JournalResponse | null>(null);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
+  }, []);
+
+  const notifyLastEvent = useCallback(
+    (events?: SimulationEvent[] | null) => {
+      const last = events && events.length > 0 ? events[events.length - 1] : undefined;
+      if (last) notify(last.message);
+    },
+    [notify],
+  );
+
+  // A visible tab counts as active play; hidden/unattended tabs fall back to the server's
+  // offline safety cap (which also applies automatically after 15 min without polling).
+  const isUserActive = useCallback((): boolean => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
+    return true;
   }, []);
 
   useEffect(() => {
@@ -73,14 +91,13 @@ export function App() {
         const detail = await api.getTank(targetId);
         setUser(detail.user);
         setActiveTank(detail.tank);
-        if (detail.events.length > 0) {
-          notify(detail.events[detail.events.length - 1]!.message);
-        }
+        notifyLastEvent([...(rack.events ?? []), ...detail.events]);
       } else {
+        notifyLastEvent(rack.events);
         setActiveTank(null);
       }
     },
-    [notify],
+    [notifyLastEvent],
   );
 
   // Initial session check
@@ -107,7 +124,7 @@ export function App() {
       }
       if (tick.acclimationCompleted || tick.pelletsSpoiled) {
         api
-          .getTank(tankId, { active: true })
+          .getTank(tankId, { active: isUserActive() })
           .then((detail) => {
             setUser(detail.user);
             setActiveTank(detail.tank);
@@ -116,25 +133,23 @@ export function App() {
       }
     }, 1000);
     return () => window.clearInterval(id);
-  }, [user, activeTank?.id]);
+  }, [user, activeTank?.id, isUserActive]);
 
-  // Periodic background sync every 45s while active
+  // Periodic background sync every 45s — active only while the player is present
   useEffect(() => {
     if (!user || !activeTank) return;
     const id = window.setInterval(() => {
       api
-        .getTank(activeTank.id, { active: true })
+        .getTank(activeTank.id, { active: isUserActive() })
         .then((detail) => {
           setUser(detail.user);
           setActiveTank(detail.tank);
-          if (detail.events.length > 0) {
-            notify(detail.events[detail.events.length - 1]!.message);
-          }
+          notifyLastEvent(detail.events);
         })
         .catch(() => {});
     }, 45_000);
     return () => window.clearInterval(id);
-  }, [user, activeTank?.id, notify]);
+  }, [user, activeTank?.id, notifyLastEvent, isUserActive]);
 
   const handleSelectTank = useCallback(
     async (tankId: string) => {
@@ -143,37 +158,35 @@ export function App() {
         setUser(detail.user);
         setActiveTank(detail.tank);
         setSelectedShrimpId(null);
-        if (detail.events.length > 0) {
-          notify(detail.events[detail.events.length - 1]!.message);
-        }
+        notifyLastEvent(detail.events);
       } catch (err) {
         notify(err instanceof Error ? err.message : 'Failed to load tank');
       }
     },
-    [notify],
+    [notify, notifyLastEvent],
   );
 
   const handleAction = useCallback(
-    async (action: TankAction) => {
-      if (!activeTank) return;
+    async (action: TankAction): Promise<boolean> => {
+      if (!activeTank) return false;
       try {
         const detail = await api.sendAction(activeTank.id, action);
         setUser(detail.user);
         setActiveTank(detail.tank);
         const rack = await api.listTanks({ active: true });
         setTanks(rack.tanks);
-        if (detail.events.length > 0) {
-          notify(detail.events[detail.events.length - 1]!.message);
-        }
+        notifyLastEvent(detail.events);
+        return true;
       } catch (err) {
         notify(err instanceof Error ? err.message : 'Action failed');
+        return false;
       }
     },
-    [activeTank, notify],
+    [activeTank, notify, notifyLastEvent],
   );
 
   const handleCommissionTank = useCallback(
-    async (payload: { name: string; vesselId: string; substrateId: string }) => {
+    async (payload: CommissionTankRequest) => {
       try {
         const detail = await api.commissionTank(payload);
         setUser(detail.user);
@@ -209,13 +222,14 @@ export function App() {
       const m = await api.getMarket();
       setQueuedSaleIds(preselectIds ?? []);
       setMarketData(m);
+      notifyLastEvent(m.events);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed to load market');
     }
-  }, [notify]);
+  }, [notify, notifyLastEvent]);
 
   const handleSell = useCallback(
-    async (req: SellRequest) => {
+    async (req: SellRequest): Promise<boolean> => {
       try {
         const res = await api.sellShrimp(req);
         setUser(res.user);
@@ -228,8 +242,10 @@ export function App() {
             res.reputationGain > 0 ? ` (+${res.reputationGain} Rep)` : ''
           }!`,
         );
+        return true;
       } catch (err) {
         notify(err instanceof Error ? err.message : 'Sale failed');
+        return false;
       }
     },
     [notify],
@@ -252,7 +268,7 @@ export function App() {
   const handleOpenJournal = useCallback(async () => {
     try {
       const j = await api.getJournal();
-      setJournalEntries(j.entries);
+      setJournalData(j);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed to load journal');
     }
@@ -344,6 +360,7 @@ export function App() {
 
           {activeTank && (
             <>
+              <OfflineGraceBanner loginGraceUntil={activeTank.loginGraceUntil} />
               <div className="workbench-layout">
                 <div className="stage-wrap">
                   <div className="canvas-frame">
@@ -471,10 +488,10 @@ export function App() {
         />
       )}
 
-      {journalEntries && (
+      {journalData && (
         <JournalModal
-          entries={journalEntries}
-          onClose={() => setJournalEntries(null)}
+          journal={journalData}
+          onClose={() => setJournalData(null)}
         />
       )}
     </div>

@@ -1,16 +1,17 @@
 import {
   SPECIES_CATALOG,
   getGradeBadge,
-  type JournalEntry,
+  type JournalResponse,
 } from '@shrimply/shared';
 import { getAssetSpec } from '../assets/assetManifest';
 
 interface JournalModalProps {
-  entries: JournalEntry[];
+  journal: JournalResponse;
   onClose: () => void;
 }
 
-export function JournalModal({ entries, onClose }: JournalModalProps) {
+export function JournalModal({ journal, onClose }: JournalModalProps) {
+  const entries = journal.entries;
   const byId = new Map(entries.map((e) => [e.speciesId, e]));
 
   return (

@@ -51,7 +51,7 @@ $$\text{p}K_a = 0.09018 + \frac{2729.92}{T_{\text{K}}}, \qquad f_{\text{NH}_3} =
 ### Cycling, Acid-Adapted Seeding & Nitrifier Stall Rules
 - **Tank #1 (Onboarding):** Starts pre-cycled (`aobColony = 90`, `nobColony = 90`, `biofilterPhAffinity = 7.2`, `biofilm = 65`, `TAN = 0`, `NO2 = 0`, `NO3 = 5`).
 - **Tank #2+ (Uncycled):** Starts sterile (`aobColony = 2`, `nobColony = 2`, `biofilm = 5`).
-- **Cycled Threshold:** `aobColony >= 80 && nobColony >= 80 && ammonia < 0.05 && nitrite < 0.05`.
+- **Cycled Threshold:** `aobColony >= 80 && nobColony >= 80 && ammonia < 0.05 && nitrite < 0.05`. Brackish *Opae Ula* ecospheres (tiny bioloads, often run filterless where colonies cap at `20`) use a scaled threshold of `aobColony >= 16 && nobColony >= 16` with the same `ammonia < 0.05 && nitrite < 0.05` water checks.
 - **High-Ammonia / Nitrite Stall:** If `TAN > 5.0 ppm` or `NO2 > 5.0 ppm` (e.g., dosing liquid ammonia onto fresh high-leach ADA Amazonia), nitrifier growth slows by **75%** until diluted with a water change.
 - **Sponge-Filter Seeding (`SEED_SPONGE`) with pH Affinity:** Squeezing a mature sponge transfers up to `+45 aobColony / +45 nobColony / +20 biofilm` when donor and target pH match (`|ΔpH| <= 0.6`). Transferring an alkaline *Neocaridina* sponge (`pH 7.5`) into an acidic *Caridina* tank (`pH 5.8`) shocks alkaline-adapted microbes, cutting transfer efficiency down to `~30%` until acid-adapted AOA establish.
 - **Bottled Bacteria (`DOSE_BACTERIA`):** Full boost in neutral/alkaline water, ~50% effectiveness in acidic tannin-rich soil (`pH < 6.3`).
@@ -77,7 +77,7 @@ Every tank tracks `ph` (`4.5–9.0`), `gh` (`0–25 dGH`), `kh` (`0–20 dKH`), 
   - **Fluval-Style Stratum (`sub_active_stratum`):** Minimal 4h mild leach (fast cycle), `24d` RO buffering life.
   - Pouring hard `KH > 1` tap water saturates CEC sites rapidly!
 - **UGF Box Modular Hot-Swap (`HOT_SWAP_UGF`):** Continuous flow through a compact UGF box soil charge depletes `soilBuffering` **2.2× faster**, but enables instant **Hot-Swap** with a fresh active soil bag in inventory—restoring `soilBuffering = 100` with **zero ammonia leach, zero biofilter loss, and zero shrimp stress** (unlike full `RESET_SUBSTRATE`, which loses 35% biofilter colony, restarts soil leach, and stresses residents `+20`).
-- **Alkaline Aragonite / Crushed Coral (`sub_lava_sand`):** Marine salt at `1.010 SG` supplies only `~3.5 dKH`; lava rock alone is inert. Aragonite sand actively dissolves CaCO₃ to maintain `8–12 dKH` and `pH 7.8–8.2` for *Opae Ula* and *Sulawesi*.
+- **Alkaline Aragonite / Crushed Coral (`sub_lava_sand`):** Marine salt at `1.010 SG` supplies only `~3.5 dKH`; lava rock alone is inert. Aragonite sand actively dissolves CaCO₃ to maintain `8–12 dKH` (target `~9.5 dKH`) and `pH 7.8–8.2` for *Opae Ula* and *Sulawesi*. Because `TDS` is derived stoichiometrically from GH + KH + non-hardness salts, aragonite-buffered Sulawesi water lands at `~264 ppm` (Cardinal, Sulawesi 7.5) / `~229 ppm` (Harlequin, Sulawesi 8.5); the Sulawesi ideal TDS bands below include this range.
 - **Botanicals (Tannins):** Catappa leaves, alder cones, and cholla wood grow biofilm and soothe stress; tannins measurably lower `pH` only in low-KH water (`KH < 3`).
 - **Tactile Testing:**
   - **Master Liquid Test Kit** → updates `TAN (NH3/NH4+)`, `NO2`, `NO3`, `pH` (auto-computing un-ionized `NH3` warning on clipboard!).
@@ -99,8 +99,8 @@ Every tank tracks `ph` (`4.5–9.0`), `gh` (`0–25 dGH`), `kh` (`0–20 dKH`), 
 | **Tiger Caridina** | *Caridina mariae* (OEBT) / *C. cantonensis* (Tangerine) | `6.0 – 7.5` | `4 – 8` | `0 – 4` | `120 – 220 ppm` | `19 – 24°C` | `10 ppm` | Overlaps comfortably with *Neocaridina* without interbreeding! |
 | **Amano Shrimp** | *Caridina multidentata* | `6.5 – 7.8` | `6 – 10` | `2 – 6` | `150 – 300 ppm` | `18 – 26°C` | `20 ppm` | Algae grazer (`-12%` algae growth each); larvae require marine water (does not breed in freshwater) |
 | **Opae Ula** | *Halocaridina rubra* | `7.5 – 8.4` | Brackish | `6 – 12` | **`1.008 – 1.016 SG`** | `18 – 27°C` | `20 ppm` | **Strictly brackish** (dies in freshwater `< 1.004 SG`); needs marine salt + aragonite (`< 4 dKH` risks WROD); yolk-fed planktonic zoea larvae! |
-| **Sulawesi Cardinal** | *Caridina dennerli* | `7.4 – 8.4` | `5 – 8` | `2.5 – 6` | `130 – 210 ppm` | `27 – 29°C` | `5 ppm` | Thrives on instant **Sulawesi Mineral 7.5** + inert/mineral substrate + heater |
-| **Sulawesi Harlequin** | *Caridina woltereckae* | `8.0 – 8.6` | `6 – 8` | `4.5 – 6.5` | `130 – 180 ppm` | `27.5 – 29.5°C` | `3 ppm` | **Lake Towuti Endgame Boss:** requires CO₂-prepped **Sulawesi Mineral 8.5** + rock-solid zero-ammonia maturity |
+| **Sulawesi Cardinal** | *Caridina dennerli* | `7.4 – 8.4` | `5 – 8` | `2.5 – 12` | `130 – 300 ppm` | `27 – 29°C` | `5 ppm` | Thrives on instant **Sulawesi Mineral 7.5** + inert/mineral substrate + heater (tolerates aragonite-buffered 8–12 dKH & derived ~264 TDS) |
+| **Sulawesi Harlequin** | *Caridina woltereckae* | `8.0 – 8.6` | `6 – 8` | `4.5 – 12` | `130 – 260 ppm` | `27.5 – 29.5°C` | `3 ppm` | **Lake Towuti Endgame Boss:** requires CO₂-prepped **Sulawesi Mineral 8.5** + rock-solid zero-ammonia maturity (tolerates aragonite-buffered 8–12 dKH & derived ~229 TDS) |
 
 ### Stress, Molting (Pre-Molt vs. WROD) & Mortality Rules
 1. **Un-Ionized NH₃ & Nitrite Toxicity:** Driven by dynamic `computeUnionizedNh3(TAN, pH, temp)` and `NO2 > 0.25 ppm`.
@@ -140,7 +140,7 @@ Every tank tracks `ph` (`4.5–9.0`), `gh` (`0–25 dGH`), `kh` (`0–20 dKH`), 
   - **Tiger / Tibee / Pinto / Galaxy / Boa (`caridina_pinto`):** `Low Pattern` → `Mid Pattern` → `Spotted / Zebra` → `Spider-Legs / Fishbone` → `High Metallic` → `Show Master`.
 
 ### Whimsical Easter-Egg Mutations
-Thriving tanks (`stress < 15`, `biofilm >= 60`) with matching whimsical trinkets roll a **2% clutch mutation** for at most one rare collectible (*Matcha*, *Starlight*, *Boba*).
+Thriving *Neocaridina* tanks (`stress < 15`, `biofilm >= 60`) with matching whimsical trinkets roll a **2% clutch mutation** for at most one rare collectible (*Matcha*, *Starlight*, *Boba*). *Caridina*, *Sulawesi*, and *Opae Ula* clutches never produce these Neocaridina variants.
 
 ---
 

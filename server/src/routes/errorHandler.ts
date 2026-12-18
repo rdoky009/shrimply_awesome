@@ -1,5 +1,5 @@
 import type { Response } from 'express';
-import { ServiceError } from '../services/tankPersistence.js';
+import { ServiceError } from '../errors.js';
 
 export function handleRouteError(
   res: Response,

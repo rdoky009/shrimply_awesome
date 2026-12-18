@@ -48,6 +48,27 @@ describe('parseTankAction (Hardcore Breeder actions)', () => {
     });
   });
 
+  it('accepts optional water conditioner and cull tank designation payloads', () => {
+    expect(
+      parseTankAction({
+        type: 'WATER_CHANGE',
+        percent: 20,
+        waterMix: 'TAP_DECHLORINATED',
+        useConditioner: true,
+      }),
+    ).toEqual({
+      type: 'WATER_CHANGE',
+      percent: 20,
+      waterMix: 'TAP_DECHLORINATED',
+      useConditioner: true,
+    });
+    expect(parseTankAction({ type: 'SET_CULL_TANK', isCull: true })).toEqual({
+      type: 'SET_CULL_TANK',
+      isCull: true,
+    });
+    expect(parseTankAction({ type: 'SET_CULL_TANK', isCull: 'yes' })).toBeNull();
+  });
+
   it('rejects out-of-range water changes and invalid mixes', () => {
     expect(parseTankAction({ type: 'WATER_CHANGE', percent: 95, waterMix: 'RO_PURE' })).toBeNull();
     expect(parseTankAction({ type: 'WATER_CHANGE', percent: 20, waterMix: 'INVALID' })).toBeNull();

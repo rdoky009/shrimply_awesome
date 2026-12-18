@@ -6,7 +6,8 @@ import type {
   TankSummary,
   TestableParam,
 } from '../types/index.js';
-import { isBrackishTds, stepChemistryAndClimate } from './chemistry.js';
+import { isBrackishTds, resolveThermostatTarget, stepChemistryAndClimate } from './chemistry.js';
+import { cloneTankState } from './clone.js';
 import {
   MAX_CATCHUP_SECONDS,
   POST_LOGIN_GRACE_MINUTES,
@@ -14,10 +15,11 @@ import {
   STALE_TEST_HOURS,
   roundTo,
 } from './constants.js';
+import { isSnapshotTestedRecently } from './eligibility.js';
 import { areCompatibleMates, breedOffspring, rollClutchWhimsicalMutation } from './genetics.js';
 import { stepShrimpHealthAndMortality } from './mortality.js';
-import { stepNitrogenAndBiology } from './nitrogen.js';
-import { createRng, hashStringToSeed } from './rng.js';
+import { hasMatureSpongeFilter, stepNitrogenAndBiology } from './nitrogen.js';
+import { createRng, deterministicUuidFromSeed, hashStringToSeed } from './rng.js';
 
 export interface SimulateOptions {
   isOfflineCatchup: boolean;
@@ -30,24 +32,6 @@ export interface SimulationResult {
   events: SimulationEvent[];
   elapsedSeconds: number;
   offlineClamped: boolean;
-}
-
-function cloneTankState(tank: TankState): TankState {
-  return {
-    ...tank,
-    chemistry: { ...tank.chemistry },
-    equipment: tank.equipment.map((e) => ({ ...e })),
-    botanicals: tank.botanicals.map((b) => ({ ...b })),
-    shrimp: tank.shrimp.map((s) => ({
-      ...s,
-      beeAlleles: s.beeAlleles ? ([...s.beeAlleles] as [typeof s.beeAlleles[0], typeof s.beeAlleles[1]]) : null,
-      tigerAlleles: s.tigerAlleles ? ([...s.tigerAlleles] as [typeof s.tigerAlleles[0], typeof s.tigerAlleles[1]]) : null,
-      eyeAlleles: s.eyeAlleles ? ([...s.eyeAlleles] as [typeof s.eyeAlleles[0], typeof s.eyeAlleles[1]]) : null,
-    })),
-    pellets: tank.pellets.map((p) => ({ ...p })),
-    decor: tank.decor.map((d) => ({ ...d })),
-    lastTestedReadings: { ...tank.lastTestedReadings },
-  };
 }
 
 export function simulateElapsedTime(
@@ -79,7 +63,8 @@ export function simulateElapsedTime(
     options.idFactory ??
     (() => {
       idCounter += 1;
-      return `sim-${hashStringToSeed(`${tank.id}:${endMs}:${idCounter}`).toString(16)}`;
+      // Deterministic UUID-shaped IDs keep offspring reproducible across server/client replays.
+      return deterministicUuidFromSeed(`${tank.id}:${endMs}:${idCounter}`);
     });
 
   const vessel = getVesselDef(tank.vesselId);
@@ -313,14 +298,11 @@ export function simulateElapsedTime(
 }
 
 export function isTankTestedRecently(tank: TankState, nowMs: number): boolean {
-  const cutoff = nowMs - STALE_TEST_HOURS * 3_600_000;
-  const fresh = (param: TestableParam) => {
-    const reading = tank.lastTestedReadings[param];
-    return reading !== undefined && Date.parse(reading.testedAt) >= cutoff;
-  };
-  const baseOk = fresh('ph') && fresh('gh') && fresh('kh');
-  if (!baseOk) return false;
-  return isBrackishTds(tank.chemistry.tds) ? fresh('salinity') : fresh('tds');
+  return isSnapshotTestedRecently(
+    tank.lastTestedReadings,
+    isBrackishTds(tank.chemistry.tds),
+    nowMs,
+  );
 }
 
 export function hasStaleTests(tank: TankState, nowMs: number): boolean {
@@ -332,16 +314,14 @@ export function hasStaleTests(tank: TankState, nowMs: number): boolean {
   });
 }
 
+function hasLiveTemperatureReadout(tank: TankState): boolean {
+  return tank.equipment.some((e) => getEquipmentDef(e.itemId)?.enablesLiveTemp === true);
+}
+
 export function toTankSnapshot(tank: TankState): TankSnapshot {
-  const hasThermometer = tank.equipment.some((e) => e.slot === 'thermometer');
+  const hasLiveTemp = hasLiveTemperatureReadout(tank);
   const heater = tank.equipment.find((e) => e.slot === 'heater');
-  const heaterDef = heater ? getEquipmentDef(heater.itemId) : undefined;
-  const heaterTarget = heater
-    ? Math.max(
-        heaterDef?.minTargetTemp ?? 22,
-        Math.min(heaterDef?.maxTargetTemp ?? 29.5, heater.targetTemp ?? 25),
-      )
-    : null;
+  const heaterTarget = heater ? resolveThermostatTarget(heater) : null;
   const isHeaterActive =
     heaterTarget !== null && tank.chemistry.temperature < heaterTarget - 0.15;
 
@@ -367,7 +347,7 @@ export function toTankSnapshot(tank: TankState): TankSnapshot {
     waterClarity: tank.chemistry.waterClarity,
     soilBuffering: tank.chemistry.soilBuffering,
     biofilm: tank.chemistry.biofilm,
-    liveTemp: hasThermometer ? tank.chemistry.temperature : null,
+    liveTemp: hasLiveTemp ? tank.chemistry.temperature : null,
     isHeaterActive,
     hasActiveZoomies,
     lastTestedReadings: { ...tank.lastTestedReadings },
@@ -378,22 +358,28 @@ export function toTankSnapshot(tank: TankState): TankSnapshot {
     decor: tank.decor,
     isPublic: tank.isPublic,
     shareSlug: tank.shareSlug,
+    isCullTank: tank.isCullTank,
     loginGraceUntil: tank.loginGraceUntil ?? null,
     lastSimulatedAt: tank.lastSimulatedAt,
   };
 }
 
 export function toTankSummary(tank: TankState, nowMs: number): TankSummary {
-  const hasThermometer = tank.equipment.some((e) => e.slot === 'thermometer');
+  const hasLiveTemp = hasLiveTemperatureReadout(tank);
   const living = tank.shrimp.filter((s) => s.status !== 'dead');
   const hasDead = tank.shrimp.some((s) => s.status === 'dead');
   const hasWrod = living.some((s) => s.status === 'wrod_warning');
   const hasStressed = living.some((s) => s.status === 'stressed');
   const stale = hasStaleTests(tank, nowMs);
+  const loginGraceActive =
+    tank.loginGraceUntil != null && Date.parse(tank.loginGraceUntil) > nowMs;
 
   let warningReason: string | null = null;
   let warningSeverity: 'none' | 'amber' | 'red' = 'none';
-  if (hasWrod) {
+  if (loginGraceActive) {
+    warningReason = 'Offline Safety Cap active — intervene!';
+    warningSeverity = 'red';
+  } else if (hasWrod) {
     warningReason = 'WROD Warning!';
     warningSeverity = 'red';
   } else if (hasDead) {
@@ -426,6 +412,9 @@ export function toTankSummary(tank: TankState, nowMs: number): TankSummary {
     warningSeverity,
     warningReason,
     hasStaleTests: stale,
-    liveTemp: hasThermometer ? tank.chemistry.temperature : null,
+    liveTemp: hasLiveTemp ? tank.chemistry.temperature : null,
+    hasMatureSponge: hasMatureSpongeFilter(tank),
+    isCullTank: tank.isCullTank,
+    loginGraceUntil: tank.loginGraceUntil ?? null,
   };
 }

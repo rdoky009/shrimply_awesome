@@ -35,6 +35,7 @@ import {
   hasMatureSpongeFilter,
   toTankSnapshot,
   toTankSummary,
+  type CommissionTankRequest,
   type RackResponse,
   type SimulationEvent,
   type TankAction,
@@ -43,8 +44,9 @@ import {
   type UserProfile,
 } from '@shrimply/shared';
 import { withTransaction } from '../db/pool.js';
+import { ServiceError } from '../errors.js';
 import {
-  ServiceError,
+  clearOtherCullTanks,
   loadAndSimulateTank,
   loadTankState,
   persistTankState,
@@ -54,8 +56,40 @@ import {
   consumeInventory,
   getUserProfile,
   recordJournalDiscoveries,
+  settleSulawesiPrep,
   spendCash,
 } from './userService.js';
+
+/**
+ * Advances every tank on the user's rack to `nowIso`, persists state, and records journal
+ * discoveries. Shared by rack listing, market reads, and rescue so catch-up side effects
+ * are identical across entry points. Uses live mortality when recently active; elapsed
+ * time beyond the active poll window automatically falls back to the Offline Safety Cap.
+ */
+export async function catchUpUserTanks(
+  client: PoolClient,
+  userId: string,
+  nowIso: string,
+  options?: { isActive?: boolean },
+): Promise<{ tanks: TankState[]; events: SimulationEvent[] }> {
+  const idRes = await client.query<{ id: string }>(
+    `SELECT id FROM tanks WHERE user_id = $1 ORDER BY rack_slot ASC`,
+    [userId],
+  );
+
+  const tanks: TankState[] = [];
+  const events: SimulationEvent[] = [];
+  for (const row of idRes.rows) {
+    const sim = await loadAndSimulateTank(client, row.id, userId, nowIso, {
+      isActive: options?.isActive === true,
+    });
+    await persistTankState(client, sim.tank);
+    await recordJournalDiscoveries(client, userId, sim.tank.shrimp);
+    events.push(...sim.events);
+    tanks.push(sim.tank);
+  }
+  return { tanks, events };
+}
 
 export async function listUserTanks(
   userId: string,
@@ -65,23 +99,10 @@ export async function listUserTanks(
   const nowMs = Date.parse(nowIso);
 
   return withTransaction(async (client) => {
-    const idRes = await client.query<{ id: string }>(
-      `SELECT id FROM tanks WHERE user_id = $1 ORDER BY rack_slot ASC`,
-      [userId],
-    );
-
-    const summaries = [];
-    for (const row of idRes.rows) {
-      const sim = await loadAndSimulateTank(client, row.id, userId, nowIso, {
-        isActive: options?.isActive === true,
-      });
-      await persistTankState(client, sim.tank);
-      await recordJournalDiscoveries(client, userId, sim.tank.shrimp);
-      summaries.push(toTankSummary(sim.tank, nowMs));
-    }
-
-    const user = await getUserProfile(client, userId);
-    return { user, tanks: summaries };
+    const { tanks, events } = await catchUpUserTanks(client, userId, nowIso, options);
+    const summaries = tanks.map((tank) => toTankSummary(tank, nowMs));
+    const user = await getUserProfile(client, userId, nowMs);
+    return { user, tanks: summaries, events };
   });
 }
 
@@ -91,6 +112,7 @@ export async function getTankDetail(
   options?: { isActivePoll?: boolean },
 ): Promise<TankDetailResponse> {
   const nowIso = new Date().toISOString();
+  const nowMs = Date.parse(nowIso);
 
   return withTransaction(async (client) => {
     const sim = await loadAndSimulateTank(client, tankId, userId, nowIso, {
@@ -98,7 +120,7 @@ export async function getTankDetail(
     });
     await persistTankState(client, sim.tank);
     await recordJournalDiscoveries(client, userId, sim.tank.shrimp);
-    const user = await getUserProfile(client, userId);
+    const user = await getUserProfile(client, userId, nowMs);
 
     return {
       user,
@@ -110,7 +132,7 @@ export async function getTankDetail(
 
 export async function commissionNewTank(
   userId: string,
-  params: { name: string; vesselId: string; substrateId: string },
+  params: CommissionTankRequest,
 ): Promise<TankDetailResponse> {
   const vessel = getVesselDef(params.vesselId);
   const substrate = getSubstrateDef(params.substrateId);
@@ -118,9 +140,11 @@ export async function commissionNewTank(
   if (!substrate) throw new ServiceError(400, 'Invalid substrateId');
 
   const nowIso = new Date().toISOString();
+  const nowMs = Date.parse(nowIso);
 
   return withTransaction(async (client) => {
-    const user = await getUserProfile(client, userId);
+    await settleSulawesiPrep(client, userId, nowMs);
+    const user = await getUserProfile(client, userId, nowMs);
     const maxSlots = Math.min(user.maxRackSlots, MAX_RACK_SLOTS);
     const existingRes = await client.query<{ rack_slot: number }>(
       `SELECT rack_slot FROM tanks WHERE user_id = $1 ORDER BY rack_slot ASC`,
@@ -191,7 +215,7 @@ export async function commissionNewTank(
     );
 
     const newTank = await loadTankState(client, tankRes.rows[0]!.id, userId);
-    const updatedUser = await getUserProfile(client, userId);
+    const updatedUser = await getUserProfile(client, userId, nowMs);
 
     return {
       user: updatedUser,
@@ -224,7 +248,8 @@ type ActionHandlerMap = {
 };
 
 const ACTION_HANDLERS: ActionHandlerMap = {
-  async TEST_WATER({ client, userId, tank, nowIso }, action) {
+  async TEST_WATER(ctx, action) {
+    const { client, userId, nowIso } = ctx;
     const itemId =
       action.kitType === 'master' ? 'tool_liquid_test_kit' : 'tool_gh_kh_kit';
     const ok = await consumeInventory(client, userId, itemId, 1);
@@ -234,27 +259,28 @@ const ACTION_HANDLERS: ActionHandlerMap = {
         `Out of ${action.kitType === 'master' ? 'Master Liquid Test Kit' : 'GH/KH Drop Kit'} reagents! Buy more in the Shop.`,
       );
     }
-    applyTestWater(tank, action.kitType, nowIso);
+    ctx.tank = applyTestWater(ctx.tank, action.kitType, nowIso);
   },
 
-  async CHECK_TDS({ user, tank, nowIso }) {
-    if (!user.hasTdsPen) {
+  async CHECK_TDS(ctx) {
+    if (!ctx.user.hasTdsPen) {
       throw new ServiceError(400, 'Buy a Digital TDS Pen in the Shop to measure TDS.');
     }
-    applyCheckTds(tank, nowIso);
+    ctx.tank = applyCheckTds(ctx.tank, ctx.nowIso);
   },
 
-  async CHECK_SALINITY({ user, tank, nowIso }) {
-    if (!user.hasRefractometer) {
+  async CHECK_SALINITY(ctx) {
+    if (!ctx.user.hasRefractometer) {
       throw new ServiceError(
         400,
         'Buy an Optical Salinity Refractometer in the Shop to measure brackish Specific Gravity.',
       );
     }
-    applyCheckSalinity(tank, nowIso);
+    ctx.tank = applyCheckSalinity(ctx.tank, ctx.nowIso);
   },
 
-  async PREP_SULAWESI_85({ client, userId, user, events, nowMs }) {
+  async PREP_SULAWESI_85(ctx) {
+    const { client, userId, user, events, nowMs } = ctx;
     if (!user.hasRodiUnit) {
       throw new ServiceError(
         400,
@@ -285,8 +311,15 @@ const ACTION_HANDLERS: ActionHandlerMap = {
     });
   },
 
-  async WATER_CHANGE({ client, userId, user, tank, events }, action) {
+  async WATER_CHANGE(ctx, action) {
+    const { client, userId, user, events } = ctx;
     const mix = WATER_MIX_PROFILES[action.waterMix];
+    if (action.useConditioner && action.waterMix !== 'TAP_DECHLORINATED') {
+      throw new ServiceError(
+        400,
+        'Water Conditioner can only be used with dechlorinated tap water changes.',
+      );
+    }
     if (mix.requiresRodi && !user.hasRodiUnit) {
       throw new ServiceError(400, 'Requires an Under-Sink RO/DI Unit (available in Shop).');
     }
@@ -313,12 +346,30 @@ const ACTION_HANDLERS: ActionHandlerMap = {
         );
       }
     }
-    const shock = applyWaterChange(tank, action.percent, action.waterMix);
-    if (action.waterMix === 'TAP_DECHLORINATED') {
-      const usedConditioner = await consumeInventory(client, userId, 'chem_dechlorinator', 1);
-      if (usedConditioner) {
-        applyDechlorinatorRelief(tank);
+
+    if (action.waterMix === 'TAP_DECHLORINATED' && action.useConditioner) {
+      const usedConditioner = await consumeInventory(
+        client,
+        userId,
+        'chem_dechlorinator',
+        1,
+      );
+      if (!usedConditioner) {
+        throw new ServiceError(
+          400,
+          'No Water Conditioner in inventory for this tap water change.',
+        );
       }
+    }
+
+    const { tank, shock } = applyWaterChange(
+      ctx.tank,
+      action.percent,
+      action.waterMix,
+    );
+    ctx.tank = tank;
+    if (action.waterMix === 'TAP_DECHLORINATED' && action.useConditioner) {
+      ctx.tank = applyDechlorinatorRelief(ctx.tank);
     }
     if (shock.isShock) {
       events.push({
@@ -328,14 +379,15 @@ const ACTION_HANDLERS: ActionHandlerMap = {
     }
   },
 
-  async TOP_OFF({ user, tank }, action) {
-    if (action.waterMix === 'RO_PURE' && !user.hasRodiUnit) {
+  async TOP_OFF(ctx, action) {
+    if (action.waterMix === 'RO_PURE' && !ctx.user.hasRodiUnit) {
       throw new ServiceError(400, 'Pure RO top-offs require an RO/DI Unit.');
     }
-    applyTopOff(tank, action.waterMix);
+    ctx.tank = applyTopOff(ctx.tank, action.waterMix);
   },
 
-  async DOSE_AMMONIA({ client, userId, tank, events }) {
+  async DOSE_AMMONIA(ctx) {
+    const { client, userId, events } = ctx;
     const ok = await consumeInventory(client, userId, 'chem_ammonia_bottle', 1);
     if (!ok) {
       throw new ServiceError(
@@ -343,7 +395,8 @@ const ACTION_HANDLERS: ActionHandlerMap = {
         'No Pure Liquid Ammonia in inventory. Buy a bottle in the Shop.',
       );
     }
-    const res = applyDoseAmmonia(tank);
+    const res = applyDoseAmmonia(ctx.tank);
+    ctx.tank = res.tank;
     if (res.stalled) {
       events.push({
         type: 'AMMONIA_STALL',
@@ -353,19 +406,21 @@ const ACTION_HANDLERS: ActionHandlerMap = {
     }
   },
 
-  async DOSE_BACTERIA({ client, userId, tank }) {
+  async DOSE_BACTERIA(ctx) {
+    const { client, userId } = ctx;
     const ok = await consumeInventory(client, userId, 'chem_quick_start', 1);
     if (!ok) {
       throw new ServiceError(400, 'No Bottled Nitrifying Bacteria in inventory.');
     }
-    applyDoseBacteria(tank);
+    ctx.tank = applyDoseBacteria(ctx.tank).tank;
   },
 
-  async SEED_SPONGE({ client, userId, tank, events, nowIso }, action) {
-    if (action.sourceTankId === tank.id) {
+  async SEED_SPONGE(ctx, action) {
+    const { client, userId, events, nowIso } = ctx;
+    if (action.sourceTankId === ctx.tank.id) {
       throw new ServiceError(400, 'Select a different mature tank to seed from.');
     }
-    if (!tank.equipment.some((e) => e.slot === 'filter')) {
+    if (!ctx.tank.equipment.some((e) => e.slot === 'filter')) {
       throw new ServiceError(
         400,
         'Install a filter in this tank before seeding bacteria from a mature sponge.',
@@ -384,29 +439,32 @@ const ACTION_HANDLERS: ActionHandlerMap = {
         'Source tank must be cycled and running a mature Sponge Filter (AOB/AOA >= 80).',
       );
     }
-    const seedRes = applySpongeSeeding(tank, sourceTank);
-    await persistTankState(client, sourceTank);
+    const seedRes = applySpongeSeeding(ctx.tank, sourceTank);
+    ctx.tank = seedRes.tank;
+    await persistTankState(client, seedRes.donorTank ?? sourceTank);
     events.push({
       type: 'SPONGE_SEEDED',
       message:
         seedRes.efficiency < 0.85
           ? `Seeded from ${sourceTank.name} across a pH gap (ΔpH ${seedRes.phGap.toFixed(1)}): ${Math.round(seedRes.efficiency * 100)}% microbial survival (+${seedRes.transferredColony} colony) while acid/alkaline AOA adapt.`
-          : `Seeded ${tank.name} with pH-matched mature sponge media from ${sourceTank.name} (+${seedRes.transferredColony} colony)!`,
+          : `Seeded ${ctx.tank.name} with pH-matched mature sponge media from ${sourceTank.name} (+${seedRes.transferredColony} colony)!`,
     });
   },
 
-  async RINSE_SPONGE({ tank, events }) {
-    const ok = applyRinseSponge(tank);
-    if (!ok) {
+  async RINSE_SPONGE(ctx) {
+    const res = applyRinseSponge(ctx.tank);
+    if (!res.ok) {
       throw new ServiceError(400, 'Install a Sponge Filter before rinsing sponge media.');
     }
-    events.push({
+    ctx.tank = res.tank;
+    ctx.events.push({
       type: 'SPONGE_RINSED',
-      message: `Rinsed ${tank.name}'s sponge in old tank water ($0) — clarity restored without disturbing nitrifiers.`,
+      message: `Rinsed ${ctx.tank.name}'s sponge in old tank water ($0) — clarity restored without disturbing nitrifiers.`,
     });
   },
 
-  async FEED({ client, userId, tank, nowIso }, action) {
+  async FEED(ctx, action) {
+    const { client, userId, nowIso } = ctx;
     const foodDef = getConsumableDef(action.foodItemId);
     if (!foodDef || foodDef.category !== 'food') {
       throw new ServiceError(400, 'Invalid food item');
@@ -415,24 +473,27 @@ const ACTION_HANDLERS: ActionHandlerMap = {
     if (!ok) {
       throw new ServiceError(400, `Out of ${foodDef.displayName}. Buy more in the Shop.`);
     }
-    applyFeedPellet(tank, {
+    const res = applyFeedPellet(ctx.tank, {
       foodItemId: foodDef.itemId,
       pelletId: crypto.randomUUID(),
       nowIso,
       x: action.x,
       y: action.y,
     });
+    if (!res.ok) throw new ServiceError(400, 'Unable to feed this item.');
+    ctx.tank = res.tank;
   },
 
-  async EAT_PELLET({ tank }, action) {
-    applyEatPellet(tank, action.pelletId, action.shrimpId);
+  async EAT_PELLET(ctx, action) {
+    ctx.tank = applyEatPellet(ctx.tank, action.pelletId, action.shrimpId).tank;
   },
 
-  async SCRAPE_ALGAE({ tank }, action) {
-    applyScrapeAlgae(tank, action.amount);
+  async SCRAPE_ALGAE(ctx, action) {
+    ctx.tank = applyScrapeAlgae(ctx.tank, action.amount);
   },
 
-  async INSTALL_EQUIPMENT({ client, userId, tank, nowIso }, action) {
+  async INSTALL_EQUIPMENT(ctx, action) {
+    const { client, userId, nowIso } = ctx;
     const eqDef = getEquipmentDef(action.itemId);
     if (!eqDef) throw new ServiceError(400, 'Invalid equipment item');
     const ok = await consumeInventory(client, userId, eqDef.itemId, 1);
@@ -442,11 +503,11 @@ const ACTION_HANDLERS: ActionHandlerMap = {
         `You don't own an unplaced ${eqDef.displayName}. Buy it in the Shop.`,
       );
     }
-    const existing = tank.equipment.find((e) => e.slot === eqDef.slot);
+    const existing = ctx.tank.equipment.find((e) => e.slot === eqDef.slot);
     if (existing) {
       await addInventory(client, userId, existing.itemId, 1);
     }
-    const res = applyInstallEquipment(tank, {
+    const res = applyInstallEquipment(ctx.tank, {
       id: crypto.randomUUID(),
       itemId: eqDef.itemId,
       targetTemp: action.targetTemp,
@@ -455,16 +516,19 @@ const ACTION_HANDLERS: ActionHandlerMap = {
     if (!res.ok) {
       throw new ServiceError(400, res.error);
     }
+    ctx.tank = res.tank;
   },
 
-  async SET_TEMP({ tank }, action) {
-    const res = applySetTemp(tank, action.targetTemp, action.slot);
+  async SET_TEMP(ctx, action) {
+    const res = applySetTemp(ctx.tank, action.targetTemp, action.slot);
     if (!res.ok) {
       throw new ServiceError(400, res.error);
     }
+    ctx.tank = res.tank;
   },
 
-  async ADD_BOTANICAL({ client, userId, tank, nowIso, nowMs }, action) {
+  async ADD_BOTANICAL(ctx, action) {
+    const { client, userId, nowIso, nowMs } = ctx;
     const botDef = getConsumableDef(action.itemId);
     if (!botDef || botDef.category !== 'botanical') {
       throw new ServiceError(400, 'Invalid botanical item');
@@ -473,7 +537,7 @@ const ACTION_HANDLERS: ActionHandlerMap = {
     if (!ok) {
       throw new ServiceError(400, `Out of ${botDef.displayName}. Buy more in the Shop.`);
     }
-    const res = applyAddBotanical(tank, {
+    const res = applyAddBotanical(ctx.tank, {
       id: crypto.randomUUID(),
       itemId: botDef.itemId,
       nowIso,
@@ -482,9 +546,11 @@ const ACTION_HANDLERS: ActionHandlerMap = {
     if (!res.ok) {
       throw new ServiceError(400, res.error);
     }
+    ctx.tank = res.tank;
   },
 
-  async RESET_SUBSTRATE({ client, userId, tank }, action) {
+  async RESET_SUBSTRATE(ctx, action) {
+    const { client, userId } = ctx;
     const sub = getSubstrateDef(action.substrateId);
     if (!sub) throw new ServiceError(400, 'Invalid substrate');
     const ok = await consumeInventory(client, userId, sub.substrateId, 1);
@@ -494,11 +560,14 @@ const ACTION_HANDLERS: ActionHandlerMap = {
         `Buy ${sub.displayName} in the Shop before resetting substrate.`,
       );
     }
-    applyResetSubstrate(tank, sub.substrateId);
+    const res = applyResetSubstrate(ctx.tank, sub.substrateId);
+    if (!res.ok) throw new ServiceError(400, 'Invalid substrate');
+    ctx.tank = res.tank;
   },
 
-  async HOT_SWAP_UGF({ client, userId, tank, events }, action) {
-    const filter = tank.equipment.find((e) => e.slot === 'filter');
+  async HOT_SWAP_UGF(ctx, action) {
+    const { client, userId, events } = ctx;
+    const filter = ctx.tank.equipment.find((e) => e.slot === 'filter');
     const eqDef = filter ? getEquipmentDef(filter.itemId) : undefined;
     if (!eqDef?.enablesHotSwap) {
       throw new ServiceError(
@@ -517,18 +586,21 @@ const ACTION_HANDLERS: ActionHandlerMap = {
         `Buy ${sub.displayName} in the Shop to hot-swap your UGF Box.`,
       );
     }
-    applyHotSwapUgf(tank, sub.substrateId);
+    const res = applyHotSwapUgf(ctx.tank, sub.substrateId);
+    if (!res.ok) throw new ServiceError(400, 'UGF Hot-Swap requires an active aquasoil bag.');
+    ctx.tank = res.tank;
     events.push({
       type: 'UGF_HOT_SWAPPED',
       message: `Hot-swapped UGF Box with fresh pre-cycled ${sub.displayName}! 100% buffer restored with zero cycle loss or colony stress.`,
     });
   },
 
-  async TRANSFER_SHRIMP({ client, userId, user, tank, events, nowIso, nowMs }, action) {
-    if (action.targetTankId === tank.id) {
+  async TRANSFER_SHRIMP(ctx, action) {
+    const { client, userId, user, events, nowIso, nowMs } = ctx;
+    if (action.targetTankId === ctx.tank.id) {
       throw new ServiceError(400, 'Target tank must be different from source tank.');
     }
-    const sIdx = tank.shrimp.findIndex(
+    const sIdx = ctx.tank.shrimp.findIndex(
       (s) => s.id === action.shrimpId && s.status !== 'dead',
     );
     if (sIdx === -1) throw new ServiceError(404, 'Living shrimp not found in this tank.');
@@ -553,18 +625,18 @@ const ACTION_HANDLERS: ActionHandlerMap = {
       throw new ServiceError(400, `${targetTank.name} is at full shrimp capacity!`);
     }
 
-    const [moved] = tank.shrimp.splice(sIdx, 1);
+    const [moved] = ctx.tank.shrimp.splice(sIdx, 1);
     if (!moved) throw new ServiceError(404, 'Shrimp not found');
 
     const shockRes = evaluateTransferShock(
-      tank,
+      ctx.tank,
       targetTank,
       moved,
       action.useDripAcclimation,
       nowMs,
       DRIP_ACCLIMATION_MINUTES,
     );
-    targetTank.shrimp.push(moved);
+    targetTank.shrimp.push(shockRes.shrimp);
     await persistTankState(client, targetTank);
 
     if (shockRes.shocked) {
@@ -576,37 +648,52 @@ const ACTION_HANDLERS: ActionHandlerMap = {
     }
   },
 
-  async REMOVE_DEAD_SHRIMP({ client, userId, tank }, action) {
-    const idx = tank.shrimp.findIndex(
+  async REMOVE_DEAD_SHRIMP(ctx, action) {
+    const { client, userId } = ctx;
+    const idx = ctx.tank.shrimp.findIndex(
       (s) => s.id === action.shrimpId && s.status === 'dead',
     );
     if (idx === -1) throw new ServiceError(404, 'Dead shrimp not found');
-    const [removed] = tank.shrimp.splice(idx, 1);
+    const [removed] = ctx.tank.shrimp.splice(idx, 1);
     if (removed?.hatId) {
       await addInventory(client, userId, removed.hatId, 1);
     }
   },
 
-  async RENAME_TANK({ tank }, action) {
-    tank.name = action.name;
+  async RENAME_TANK(ctx, action) {
+    ctx.tank.name = action.name;
   },
 
-  async RENAME_SHRIMP({ tank }, action) {
-    const s = tank.shrimp.find((sh) => sh.id === action.shrimpId);
+  async RENAME_SHRIMP(ctx, action) {
+    const s = ctx.tank.shrimp.find((sh) => sh.id === action.shrimpId);
     if (!s) throw new ServiceError(404, 'Shrimp not found');
     s.nickname = action.nickname || null;
   },
 
-  async PLACE_DECOR({ client, userId, tank }, action) {
+  async SET_CULL_TANK(ctx, action) {
+    if (action.isCull) {
+      await clearOtherCullTanks(ctx.client, ctx.userId, ctx.tank.id);
+    }
+    ctx.tank.isCullTank = action.isCull;
+    ctx.events.push({
+      type: 'CULL_TANK_SET',
+      message: action.isCull
+        ? `${ctx.tank.name} is now your dedicated Cull / Skittles Tank.`
+        : `${ctx.tank.name} is no longer marked as the Cull Tank.`,
+    });
+  },
+
+  async PLACE_DECOR(ctx, action) {
+    const { client, userId } = ctx;
     const def = getDecorItem(action.itemId);
     if (!def) throw new ServiceError(400, 'Invalid decor item');
-    const vessel = getVesselDef(tank.vesselId);
-    if (tank.decor.length >= (vessel?.maxDecor ?? 6)) {
+    const vessel = getVesselDef(ctx.tank.vesselId);
+    if (ctx.tank.decor.length >= (vessel?.maxDecor ?? 6)) {
       throw new ServiceError(400, 'Tank decor slots are full.');
     }
     const ok = await consumeInventory(client, userId, def.decorId, 1);
     if (!ok) throw new ServiceError(400, `No ${def.displayName} in inventory.`);
-    tank.decor.push({
+    ctx.tank.decor.push({
       id: crypto.randomUUID(),
       itemId: def.decorId,
       x: action.x,
@@ -616,30 +703,32 @@ const ACTION_HANDLERS: ActionHandlerMap = {
     });
   },
 
-  async MOVE_DECOR({ tank }, action) {
-    const d = tank.decor.find((item) => item.id === action.placedDecorId);
+  async MOVE_DECOR(ctx, action) {
+    const d = ctx.tank.decor.find((item) => item.id === action.placedDecorId);
     if (!d) throw new ServiceError(404, 'Decor not found');
     d.x = action.x;
     d.y = action.y;
   },
 
-  async FLIP_DECOR({ tank }, action) {
-    const d = tank.decor.find((item) => item.id === action.placedDecorId);
+  async FLIP_DECOR(ctx, action) {
+    const d = ctx.tank.decor.find((item) => item.id === action.placedDecorId);
     if (!d) throw new ServiceError(404, 'Decor not found');
     d.flipped = !d.flipped;
   },
 
-  async REMOVE_DECOR({ client, userId, tank }, action) {
-    const idx = tank.decor.findIndex((item) => item.id === action.placedDecorId);
+  async REMOVE_DECOR(ctx, action) {
+    const { client, userId } = ctx;
+    const idx = ctx.tank.decor.findIndex((item) => item.id === action.placedDecorId);
     if (idx === -1) throw new ServiceError(404, 'Decor not found');
-    const [removed] = tank.decor.splice(idx, 1);
+    const [removed] = ctx.tank.decor.splice(idx, 1);
     if (removed) {
       await addInventory(client, userId, removed.itemId, 1);
     }
   },
 
-  async EQUIP_HAT({ client, userId, tank }, action) {
-    const s = tank.shrimp.find((sh) => sh.id === action.shrimpId && sh.status !== 'dead');
+  async EQUIP_HAT(ctx, action) {
+    const { client, userId } = ctx;
+    const s = ctx.tank.shrimp.find((sh) => sh.id === action.shrimpId && sh.status !== 'dead');
     if (!s) throw new ServiceError(404, 'Shrimp not found');
     if (action.hatId === null) {
       if (s.hatId) {
@@ -679,24 +768,25 @@ export async function executeTankAction(
   const nowMs = Date.parse(nowIso);
 
   return withTransaction(async (client) => {
+    await settleSulawesiPrep(client, userId, nowMs);
     const sim = await loadAndSimulateTank(client, tankId, userId, nowIso, {
       isActive: true,
     });
     const tank = sim.tank;
     const events: SimulationEvent[] = [...sim.events];
-    const user = await getUserProfile(client, userId);
+    const user = await getUserProfile(client, userId, nowMs);
     const ctx: ActionContext = { client, userId, user, tank, events, nowIso, nowMs };
 
     await dispatchAction(ctx, action);
 
-    await persistTankState(client, tank);
-    await recordJournalDiscoveries(client, userId, tank.shrimp);
-    const updatedUser = await getUserProfile(client, userId);
+    await persistTankState(client, ctx.tank);
+    await recordJournalDiscoveries(client, userId, ctx.tank.shrimp);
+    const updatedUser = await getUserProfile(client, userId, nowMs);
 
     return {
       user: updatedUser,
-      tank: toTankSnapshot(tank),
-      events,
+      tank: toTankSnapshot(ctx.tank),
+      events: ctx.events,
     };
   });
 }

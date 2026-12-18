@@ -8,11 +8,13 @@ const __dirname = path.dirname(__filename);
 const migrationsDir = path.resolve(__dirname, '../../migrations');
 
 describe('SQL migrations (hardcore breeder schema)', () => {
-  it('lists versioned migration files in ascending order including 008', async () => {
+  it('lists versioned migration files in ascending order including 010', async () => {
     const files = (await fs.readdir(migrationsDir)).filter((f) => f.endsWith('.sql')).sort();
     expect(files).toContain('006_hardcore_breeder_overhaul.sql');
     expect(files).toContain('007_login_grace_and_berried_father.sql');
-    expect(files[files.length - 1]).toBe('008_scientific_accuracy_overhaul.sql');
+    expect(files).toContain('009_cull_tank_designation.sql');
+    expect(files).toContain('010_rack_slot_and_tds_defaults.sql');
+    expect(files[files.length - 1]).toBe('010_rack_slot_and_tds_defaults.sql');
   });
 
   it('migration 006 creates multi-tank, chemistry, genetics, equipment, botanicals, and market tables', async () => {
@@ -31,5 +33,14 @@ describe('SQL migrations (hardcore breeder schema)', () => {
     expect(sql).toMatch(/bee_alleles\s+TEXT\[\]/i);
     expect(sql).toMatch(/CREATE TABLE market_orders/i);
     expect(sql).toMatch(/CREATE TABLE journal_entries/i);
+  });
+
+  it('migration 010 adjusts defaults additively instead of rewriting applied migration 006', async () => {
+    const sql = await fs.readFile(
+      path.join(migrationsDir, '010_rack_slot_and_tds_defaults.sql'),
+      'utf8',
+    );
+    expect(sql).toMatch(/ALTER TABLE users[\s\S]*ALTER COLUMN max_rack_slots SET DEFAULT 2/i);
+    expect(sql).toMatch(/ALTER TABLE tanks[\s\S]*ALTER COLUMN tds SET DEFAULT 185/i);
   });
 });

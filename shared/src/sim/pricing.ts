@@ -1,5 +1,6 @@
 import { getSpeciesDef } from '../catalog/index.js';
 import type { MarketOrder, SalesChannel, ShrimpEntity } from '../types/index.js';
+import { LFS_BUYBACK_PERCENT } from './constants.js';
 import { hasOrangeEyes, isMischlingCarrier, resolveGradeTier } from './genetics.js';
 import type { SeededRng } from './rng.js';
 
@@ -31,8 +32,8 @@ export function calculateShrimpMarketPriceCents(shrimp: ShrimpEntity): number {
   let orangeEyeBonus = 1.0;
   if (hasOrangeEyes(shrimp) && !baseAlreadyOe) {
     if (sp.speciesGroup === 'neocaridina' && sp.speciesId !== 'neo_wild') {
-      // Bred OE Green Demon / OE Black Rose / OE Yellow -> huge 2025-2026 Neo endgame premium!
-      orangeEyeBonus = 4.5;
+      // Bred OE Green Demon / OE Black Rose / OE Yellow -> $65–$90+ Neo endgame tier at SS grade!
+      orangeEyeBonus = 6.5;
     } else if (
       sp.speciesId === 'car_metallic_boa' ||
       sp.speciesId === 'car_galaxy_pinto' ||
@@ -69,7 +70,10 @@ export function calculateChannelPayoutCents(
 
   if (channel === 'LFS') {
     return {
-      payoutCents: Math.max(shrimpList.length * 100, Math.round(baseSum * 0.4)),
+      payoutCents: Math.max(
+        shrimpList.length * 100,
+        Math.round(baseSum * (LFS_BUYBACK_PERCENT / 100)),
+      ),
       reputationGain: 0,
     };
   }

@@ -1,16 +1,16 @@
 import { useState } from 'react';
 import {
-  STALE_TEST_HOURS,
-  TDS_PEN_MAX_PPM,
   calculateChannelPayoutCents,
+  canFulfillBreederOrder,
   getGradeBadge,
+  getMarketplacePackIssue,
   getSpeciesDef,
   hasOrangeEyes,
+  isMarketplaceBrackish,
   type MarketOrder,
   type MarketResponse,
   type SellRequest,
   type TankSnapshot,
-  type TestableParam,
 } from '@shrimply/shared';
 import { formatCash } from '../utils/format';
 
@@ -18,7 +18,7 @@ interface MarketModalProps {
   tank: TankSnapshot;
   market: MarketResponse;
   initialSelectedIds?: string[];
-  onSell: (req: SellRequest) => Promise<void>;
+  onSell: (req: SellRequest) => Promise<boolean>;
   onTriggerRescue: () => Promise<void>;
   onClose: () => void;
 }
@@ -40,41 +40,18 @@ export function MarketModal({
   const lfsQuote = calculateChannelPayoutCents(selectedShrimp, 'LFS');
   const mktQuote = calculateChannelPayoutCents(selectedShrimp, 'MARKETPLACE');
 
-  const cutoffMs = Date.now() - STALE_TEST_HOURS * 3_600_000;
-  const isFresh = (param: TestableParam): boolean => {
-    const reading = tank.lastTestedReadings[param];
-    return reading !== undefined && Date.parse(reading.testedAt) >= cutoffMs;
-  };
-  const sameSpecies =
-    selectedShrimp.length > 0 &&
-    selectedShrimp.every((s) => s.speciesId === selectedShrimp[0]!.speciesId);
-  const selectedIsBrackish =
-    selectedShrimp.some((s) => getSpeciesDef(s.speciesId)?.bands.specificGravity !== undefined) ||
-    (tank.lastTestedReadings.tds !== undefined &&
-      tank.lastTestedReadings.tds.value > TDS_PEN_MAX_PPM);
-  const hasFreshMarketplaceTests =
-    isFresh('ph') &&
-    isFresh('gh') &&
-    isFresh('kh') &&
-    (selectedIsBrackish ? isFresh('salinity') : isFresh('tds'));
-
-  const canShipMarketplace =
-    (selectedShrimp.length === 5 || selectedShrimp.length === 10) &&
-    sameSpecies &&
-    hasFreshMarketplaceTests &&
-    market.shippingPacksOwned > 0 &&
-    !busy;
+  const nowMs = Date.now();
+  const tankIsBrackish = isMarketplaceBrackish(selectedShrimp, tank.lastTestedReadings);
+  const packIssue = getMarketplacePackIssue(
+    selectedShrimp,
+    { lastTestedReadings: tank.lastTestedReadings, isBrackish: tankIsBrackish },
+    market.shippingPacksOwned > 0,
+    nowMs,
+  );
+  const canShipMarketplace = !busy && packIssue === null;
 
   const canFulfillOrder = (ord: MarketOrder): boolean =>
-    !busy &&
-    market.shippingPacksOwned > 0 &&
-    selectedShrimp.length === ord.quantityNeeded &&
-    selectedShrimp.every(
-      (s) =>
-        s.speciesId === ord.speciesId &&
-        s.gradeScore >= ord.minGrade &&
-        (!ord.requireOe || hasOrangeEyes(s)),
-    );
+    !busy && canFulfillBreederOrder(selectedShrimp, ord, market.shippingPacksOwned > 0);
 
   function toggle(id: string) {
     setSelectedIds((prev) =>
@@ -85,8 +62,8 @@ export function MarketModal({
   async function handleSell(channel: SellRequest['channel'], orderId?: string) {
     setBusy(true);
     try {
-      await onSell({ channel, tankId: tank.id, shrimpIds: selectedIds, orderId });
-      setSelectedIds([]);
+      const ok = await onSell({ channel, tankId: tank.id, shrimpIds: selectedIds, orderId });
+      if (ok) setSelectedIds([]);
     } finally {
       setBusy(false);
     }
@@ -103,7 +80,7 @@ export function MarketModal({
         </div>
 
         {market.canTriggerRescue && (
-          <div className="alert-danger">
+          <div className="alert-warning">
             <strong>Low Cash &amp; Empty Colonies!</strong> Trigger your free LFS Starter Rescue
             (+2 Red Cherries &amp; +5 Test Drops).{' '}
             <button
@@ -157,8 +134,8 @@ export function MarketModal({
           <div className="shop-card">
             <h3>1. Local Fish Store (LFS) Trade-In</h3>
             <p className="muted-note">
-              Instant bulk trade-in (~40% value). Best for culls &amp; wild-type Skittles. No shipping
-              pack needed.
+              Instant bulk trade-in (~{market.lfsBuybackPercent}% value). Best for culls &amp;
+              wild-type Skittles. No shipping pack needed.
             </p>
             <button
               type="button"
@@ -171,19 +148,16 @@ export function MarketModal({
           </div>
 
           <div className="shop-card">
-            <h3>2. Hobbyist Marketplace (Pack of 5 or 10)</h3>
+            <h3>
+              2. Hobbyist Marketplace (Pack of {market.marketplacePackSizes.join(' or ')})
+            </h3>
             <p className="muted-note">
-              100% market value! Requires 5 or 10 matching-species shrimp, 1× Shipping Pack, and
-              pH/GH/KH/{selectedIsBrackish ? 'Salinity (SG)' : 'TDS'} tested within 24h.
+              {market.marketplacePayoutPercent}% market value! Requires{' '}
+              {market.marketplacePackSizes.join(' or ')} matching-species shrimp, 1× Shipping Pack,
+              and pH/GH/KH/{tankIsBrackish ? 'Salinity (SG)' : 'TDS'} tested within 24h.
             </p>
-            {selectedShrimp.length > 0 && !sameSpecies && (
-              <p className="text-danger">Selected shrimp must all be the same species/line.</p>
-            )}
-            {!hasFreshMarketplaceTests && (
-              <p className="text-danger">
-                Run fresh pH, GH, KH, and {selectedIsBrackish ? 'Refractometer SG' : 'TDS'} tests
-                (&lt;24h) before listing.
-              </p>
+            {selectedShrimp.length > 0 && packIssue && (
+              <p className="text-warning">{packIssue}</p>
             )}
             <button
               type="button"

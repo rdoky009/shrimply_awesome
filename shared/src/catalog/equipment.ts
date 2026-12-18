@@ -25,6 +25,8 @@ export const EQUIPMENT_CATALOG: readonly EquipmentDef[] = [
     enablesLiveTemp: false,
     halvesSpoilage: false,
     enablesPlantNitrate: false,
+    airDriven: true,
+    visualVariant: 'sponge',
     description: 'Shrimp-safe bio-filtration, steady biofilm growth, and seedable to new tanks (pH-affinity aware).',
   },
   {
@@ -51,6 +53,8 @@ export const EQUIPMENT_CATALOG: readonly EquipmentDef[] = [
     enablesLiveTemp: false,
     halvesSpoilage: false,
     enablesPlantNitrate: false,
+    airDriven: true,
+    visualVariant: 'sponge_dual',
     description: 'Dual bio-sponges with rapid AOA/nitrifier colonization and lush biofilm.',
   },
   {
@@ -77,6 +81,7 @@ export const EQUIPMENT_CATALOG: readonly EquipmentDef[] = [
     enablesLiveTemp: false,
     halvesSpoilage: false,
     enablesPlantNitrate: false,
+    visualVariant: 'hob',
     description: 'Strong clarity and flow, but risks shrimplet & planktonic larva loss without an Intake Pre-Filter Sponge!',
   },
   {
@@ -126,6 +131,8 @@ export const EQUIPMENT_CATALOG: readonly EquipmentDef[] = [
     enablesLiveTemp: false,
     halvesSpoilage: false,
     enablesPlantNitrate: false,
+    airDriven: true,
+    visualVariant: 'ugf',
     description: 'Pro Caridina modular box. Compact flow depletes soil 2.2× faster, but unlocks instant zero-shock Soil Hot-Swapping!',
   },
   {

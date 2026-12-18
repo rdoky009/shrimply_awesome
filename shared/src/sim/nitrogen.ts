@@ -6,9 +6,12 @@ import {
   getSubstrateDef,
   getVesselDef,
 } from '../catalog/index.js';
-import type { TankState } from '../types/index.js';
+import type { FoodPellet, TankState } from '../types/index.js';
+import { cloneTankState } from './clone.js';
 import {
+  BRACKISH_TDS_THRESHOLD,
   CYCLED_AOB_MIN,
+  CYCLED_BRACKISH_MIN,
   CYCLED_NH3_MAX,
   CYCLED_NO2_MAX,
   CYCLED_NOB_MIN,
@@ -16,14 +19,39 @@ import {
   clamp,
 } from './constants.js';
 
+export function getCycledColonyThreshold(tds: number): { aobMin: number; nobMin: number } {
+  // Brackish Opae Ula ecospheres carry tiny bioloads and run without a filter (20-colony cap),
+  // so they reach the cycled threshold at 16/16 instead of 80/80. Documented in SIMULATION.md §2.
+  if (tds >= BRACKISH_TDS_THRESHOLD) {
+    return { aobMin: CYCLED_BRACKISH_MIN, nobMin: CYCLED_BRACKISH_MIN };
+  }
+  return { aobMin: CYCLED_AOB_MIN, nobMin: CYCLED_NOB_MIN };
+}
+
 export function isTankCycled(tank: TankState): boolean {
   const c = tank.chemistry;
+  const { aobMin, nobMin } = getCycledColonyThreshold(c.tds);
   return (
-    c.aobColony >= CYCLED_AOB_MIN &&
-    c.nobColony >= CYCLED_NOB_MIN &&
+    c.aobColony >= aobMin &&
+    c.nobColony >= nobMin &&
     c.ammonia < CYCLED_NH3_MAX &&
     c.nitrite < CYCLED_NO2_MAX
   );
+}
+
+export function getPelletSpoilHours(foodItemId: string): number | null {
+  const foodDef = getConsumableDef(foodItemId);
+  return foodDef?.spoilageHours === undefined ? 2 : foodDef.spoilageHours;
+}
+
+export function isPelletSpoiled(
+  pellet: Pick<FoodPellet, 'foodItemId' | 'spawnedAt'>,
+  nowMs: number,
+): boolean {
+  const spoilHours = getPelletSpoilHours(pellet.foodItemId);
+  if (spoilHours === null) return false;
+  const ageHours = Math.max(0, nowMs - Date.parse(pellet.spawnedAt)) / 3_600_000;
+  return ageHours >= spoilHours;
 }
 
 export function getFilterBioCapacity(tank: TankState): number {
@@ -46,15 +74,18 @@ export function hasMatureSpongeFilter(tank: TankState): boolean {
  * $0 sponge filter maintenance: gently rinses detritus in old tank water,
  * restoring clarity and trimming algae without disturbing nitrifying colonies.
  */
-export function applyRinseSponge(tank: TankState): boolean {
-  if (!hasSpongeFilter(tank)) return false;
-  tank.chemistry.waterClarity = clamp(tank.chemistry.waterClarity + 12, 0, 100);
-  tank.chemistry.algaeLevel = clamp(tank.chemistry.algaeLevel - 5, 0, 100);
-  tank.chemistry.biofilm = clamp(tank.chemistry.biofilm + 4, 0, 100);
-  return true;
+export function applyRinseSponge(tank: TankState): { tank: TankState; ok: boolean } {
+  if (!hasSpongeFilter(tank)) return { tank, ok: false };
+  const next = cloneTankState(tank);
+  next.chemistry.waterClarity = clamp(next.chemistry.waterClarity + 12, 0, 100);
+  next.chemistry.algaeLevel = clamp(next.chemistry.algaeLevel - 5, 0, 100);
+  next.chemistry.biofilm = clamp(next.chemistry.biofilm + 4, 0, 100);
+  return { tank: next, ok: true };
 }
 
 export interface SpongeSeedResult {
+  tank: TankState;
+  donorTank?: TankState;
   efficiency: number;
   phGap: number;
   transferredColony: number;
@@ -64,43 +95,47 @@ export interface SpongeSeedResult {
  * Squeezing a mature sponge filter from a cycled tank transfers AOA/comammox/AOB & NOB.
  * Accounts for microbial pH affinity: transferring an alkaline Neocaridina sponge (pH 7.6)
  * into an acidic Caridina aquasoil tank (pH 5.8) shocks alkaline-adapted microbes and
- * reduces transfer efficiency until acid-adapted AOA establish.
+ * reduces transfer efficiency to ~30% until acid-adapted AOA establish.
  */
 export function applySpongeSeeding(target: TankState, donor?: TankState): SpongeSeedResult {
-  const bioCap = getFilterBioCapacity(target);
+  const nextTarget = cloneTankState(target);
+  const bioCap = getFilterBioCapacity(nextTarget);
   const seedCap = Math.min(bioCap, CYCLED_AOB_MIN - 15);
 
-  const donorPh = donor ? donor.chemistry.biofilterPhAffinity : target.chemistry.ph;
-  const phGap = Math.abs(donorPh - target.chemistry.ph);
+  const donorPh = donor ? donor.chemistry.biofilterPhAffinity : nextTarget.chemistry.ph;
+  const phGap = Math.abs(donorPh - nextTarget.chemistry.ph);
   const efficiency =
-    phGap <= 0.6 ? 1.0 : clamp(1.0 - (phGap - 0.6) * 0.55, 0.3, 1.0);
+    phGap <= 0.6 ? 1.0 : clamp(1.0 - (phGap - 0.6) * 0.64, 0.3, 1.0);
 
   const colonyTransfer = Math.round(45 * efficiency);
   const biofilmTransfer = Math.round(20 * efficiency);
 
   const nextAob =
-    target.chemistry.aobColony >= seedCap
-      ? target.chemistry.aobColony
-      : Math.min(seedCap, target.chemistry.aobColony + colonyTransfer);
+    nextTarget.chemistry.aobColony >= seedCap
+      ? nextTarget.chemistry.aobColony
+      : Math.min(seedCap, nextTarget.chemistry.aobColony + colonyTransfer);
   const nextNob =
-    target.chemistry.nobColony >= seedCap
-      ? target.chemistry.nobColony
-      : Math.min(seedCap, target.chemistry.nobColony + colonyTransfer);
+    nextTarget.chemistry.nobColony >= seedCap
+      ? nextTarget.chemistry.nobColony
+      : Math.min(seedCap, nextTarget.chemistry.nobColony + colonyTransfer);
 
-  target.chemistry.aobColony = clamp(nextAob, 0, bioCap);
-  target.chemistry.nobColony = clamp(nextNob, 0, bioCap);
-  target.chemistry.biofilm = clamp(target.chemistry.biofilm + biofilmTransfer, 0, 100);
-  target.chemistry.biofilterPhAffinity =
-    (target.chemistry.ph + donorPh) / 2;
-  target.chemistry.isCycled = isTankCycled(target);
+  nextTarget.chemistry.aobColony = clamp(nextAob, 0, bioCap);
+  nextTarget.chemistry.nobColony = clamp(nextNob, 0, bioCap);
+  nextTarget.chemistry.biofilm = clamp(nextTarget.chemistry.biofilm + biofilmTransfer, 0, 100);
+  nextTarget.chemistry.biofilterPhAffinity = (nextTarget.chemistry.ph + donorPh) / 2;
+  nextTarget.chemistry.isCycled = isTankCycled(nextTarget);
 
+  let nextDonor: TankState | undefined;
   if (donor) {
-    donor.chemistry.aobColony = Math.max(70, donor.chemistry.aobColony - 8);
-    donor.chemistry.nobColony = Math.max(70, donor.chemistry.nobColony - 8);
-    donor.chemistry.isCycled = isTankCycled(donor);
+    nextDonor = cloneTankState(donor);
+    nextDonor.chemistry.aobColony = Math.max(70, nextDonor.chemistry.aobColony - 8);
+    nextDonor.chemistry.nobColony = Math.max(70, nextDonor.chemistry.nobColony - 8);
+    nextDonor.chemistry.isCycled = isTankCycled(nextDonor);
   }
 
   return {
+    tank: nextTarget,
+    donorTank: nextDonor,
     efficiency,
     phGap,
     transferredColony: colonyTransfer,
@@ -129,9 +164,10 @@ export function stepNitrogenAndBiology(
     c.soilLeachHours = Math.max(0, c.soilLeachHours - dtHours);
   }
 
-  // 2. Bioload from living & dead shrimp
+  // 2. Bioload from living & dead shrimp (Opae Ula ecospheres have tiny bioloads)
   let livingCount = 0;
   let deadCount = 0;
+  let livingBioloadUnits = 0;
   let amanoAlgaeReduction = 0;
   for (const s of tank.shrimp) {
     if (s.status === 'dead') {
@@ -139,10 +175,15 @@ export function stepNitrogenAndBiology(
     } else {
       livingCount += 1;
       const sp = getSpeciesDef(s.speciesId);
-      if (sp) amanoAlgaeReduction += sp.algaeReduction;
+      if (sp) {
+        amanoAlgaeReduction += sp.algaeReduction;
+        livingBioloadUnits += sp.speciesGroup === 'opae_ula' ? 0.18 : 1.0;
+      } else {
+        livingBioloadUnits += 1.0;
+      }
     }
   }
-  const wasteNh3 = (livingCount * 0.008 + deadCount * 0.14) * (dtHours / stability);
+  const wasteNh3 = (livingBioloadUnits * 0.008 + deadCount * 0.14) * (dtHours / stability);
   c.ammonia = clamp(c.ammonia + wasteNh3, 0, 8);
 
   // 3. Pellet grazing (eating by hungry shrimp) & spoilage (Basic pellets spoil after 2h)
@@ -156,13 +197,14 @@ export function stepNitrogenAndBiology(
     .sort((a, b) => a.foodLevel - b.foodLevel);
 
   let pelletBiofilmPerHour = 0;
+  const halvesSpoilage = tank.equipment.some(
+    (e) => getEquipmentDef(e.itemId)?.halvesSpoilage === true,
+  );
 
   const remainingPellets = [];
   for (const pellet of tank.pellets) {
     const foodDef = getConsumableDef(pellet.foodItemId);
-    const spoilHours = foodDef?.spoilageHours === undefined ? 2 : foodDef.spoilageHours;
     const ageMs = Math.max(0, nowMs - Date.parse(pellet.spawnedAt));
-    const ageHours = ageMs / 3_600_000;
     const ageMinutes = ageMs / 60_000;
 
     // Hungry shrimp graze ~1 bite every 5 minutes during catch-up (step-size independent)
@@ -186,8 +228,8 @@ export function stepNitrogenAndBiology(
       continue;
     }
 
-    if (spoilHours !== null && ageHours >= spoilHours) {
-      const dishMult = pellet.inFeedingDish ? 0.5 : 1.0;
+    if (isPelletSpoiled(pellet, nowMs)) {
+      const dishMult = pellet.inFeedingDish && halvesSpoilage ? 0.5 : 1.0;
       c.ammonia = clamp(c.ammonia + (0.22 * dishMult) / stability, 0, 8);
       c.algaeLevel = clamp(c.algaeLevel + 2.5 * dishMult, 0, 100);
       c.waterClarity = clamp(c.waterClarity - 2.0 * dishMult, 0, 100);
@@ -206,6 +248,8 @@ export function stepNitrogenAndBiology(
   const filter = tank.equipment.find((e) => e.slot === 'filter');
   const filterDef = filter ? getEquipmentDef(filter.itemId) : undefined;
   const baseGrowthMult = filterDef?.nitrifierGrowthMult ?? 1.0;
+  c.aobColony = clamp(c.aobColony, 0, bioCap);
+  c.nobColony = clamp(c.nobColony, 0, bioCap);
 
   // High TAN or NO2 (>5 ppm) inhibits nitrifiers and stalls the cycle!
   const stallMult =
@@ -251,7 +295,10 @@ export function stepNitrogenAndBiology(
     c.nobColony = clamp(c.nobColony - 0.05 * dtHours, 0, bioCap);
   }
 
-  // 5. Live plants nitrate absorption (enhanced with LED light)
+  // 5. Live plants nitrate absorption (requires an LED light enabled via equipment catalog)
+  const hasPlantLight = tank.equipment.some(
+    (e) => getEquipmentDef(e.itemId)?.enablesPlantNitrate === true,
+  );
   const hasLight = tank.equipment.some((e) => e.slot === 'light');
   let plantNitratePerDay = 0;
   let decorBiofilmPerHour = 0;
@@ -259,7 +306,7 @@ export function stepNitrogenAndBiology(
   for (const d of tank.decor) {
     const def = getDecorItem(d.itemId);
     if (!def) continue;
-    plantNitratePerDay += def.nitrateAbsorption * (hasLight ? 1.0 : 0.35);
+    plantNitratePerDay += def.nitrateAbsorption * (hasPlantLight ? 1.0 : 0.0);
     decorBiofilmPerHour += def.biofilmBonus;
     decorAlgaeReduction += def.algaeReductionBonus;
   }

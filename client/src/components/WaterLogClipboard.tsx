@@ -56,7 +56,7 @@ export function WaterLogClipboard({ tank, onOpenTestKit }: WaterLogClipboardProp
           const ago = reading ? formatAgo(reading.testedAt) : null;
           const formattedVal = reading
             ? row.key === 'tds'
-              ? formatTdsReading(reading.value)
+              ? formatTdsReading(reading.value, false, reading.overRange)
               : row.key === 'salinity'
                 ? `${reading.value.toFixed(3)} SG`
                 : `${reading.value}${row.unit ? ` ${row.unit}` : ''}`
@@ -118,7 +118,7 @@ export function WaterLogClipboard({ tank, onOpenTestKit }: WaterLogClipboardProp
         {sub?.type === 'active' && (
           <div className="log-row">
             <span>Soil Buffer</span>
-            <strong className={tank.soilBuffering <= 15 ? 'text-danger' : ''}>
+            <strong className={tank.soilBuffering <= 15 ? 'text-warning' : ''}>
               {Math.round(tank.soilBuffering)}%
             </strong>
           </div>

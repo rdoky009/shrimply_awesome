@@ -10,7 +10,7 @@ import { computeTestedNh3, formatTdsReading } from '../utils/format';
 interface TestKitModalProps {
   user: UserProfile;
   tank: TankSnapshot;
-  onAction: (action: TankAction) => Promise<void>;
+  onAction: (action: TankAction) => Promise<boolean>;
   onClose: () => void;
 }
 

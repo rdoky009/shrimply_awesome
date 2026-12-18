@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { type AuthenticatedRequest, requireAuth } from '../auth/middleware.js';
 import { getPool } from '../db/pool.js';
+import { handleRouteError } from './errorHandler.js';
 
 export const journalRouter = Router();
 journalRouter.use(requireAuth);
@@ -19,15 +20,14 @@ journalRouter.get('/', async (req: AuthenticatedRequest, res) => {
       [req.userId],
     );
 
-    res.json({
-      entries: result.rows.map((r) => ({
-        speciesId: r.species_id,
-        bestGrade: r.best_grade,
-        discoveredAt: new Date(r.discovered_at).toISOString(),
-      })),
-    });
+    const entries = result.rows.map((r) => ({
+      speciesId: r.species_id,
+      bestGrade: r.best_grade,
+      discoveredAt: new Date(r.discovered_at).toISOString(),
+    }));
+
+    res.json({ entries });
   } catch (err) {
-    console.error('[GET /api/journal]', err);
-    res.status(500).json({ error: 'Failed to load breeder journal' });
+    handleRouteError(res, err, '[GET /api/journal]', 'Failed to load breeder journal');
   }
 });

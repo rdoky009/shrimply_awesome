@@ -16,8 +16,12 @@ export function computeTestedNh3(tank: TankSnapshot): number | null {
   return computeUnionizedNh3(r.ammonia.value, r.ph.value, temp);
 }
 
-export function formatTdsReading(value: number, compact = false): string {
-  if (value > TDS_PEN_MAX_PPM) {
+export function formatTdsReading(
+  value: number,
+  compact = false,
+  overRange = false,
+): string {
+  if (overRange || value > TDS_PEN_MAX_PPM) {
     return compact ? '>999 ppm' : '>999 (Use Refract.)';
   }
   return `${value} ppm`;

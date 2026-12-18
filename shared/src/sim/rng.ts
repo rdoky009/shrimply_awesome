@@ -42,3 +42,19 @@ export function hashStringToSeed(input: string): number {
   }
   return hash >>> 0;
 }
+
+/**
+ * Deterministically derives a UUID-shaped identifier from a seed string.
+ * Used by pure simulation so offspring IDs are reproducible across client/server replays.
+ */
+export function deterministicUuidFromSeed(seed: string): string {
+  let hex = '';
+  for (let i = 0; i < 4; i++) {
+    hex += hashStringToSeed(`${seed}#${i}`).toString(16).padStart(8, '0');
+  }
+  const chars = hex.split('');
+  chars[12] = '4';
+  chars[16] = ((parseInt(chars[16] ?? '0', 16) & 0x3) | 0x8).toString(16);
+  const normalized = chars.join('');
+  return `${normalized.slice(0, 8)}-${normalized.slice(8, 12)}-${normalized.slice(12, 16)}-${normalized.slice(16, 20)}-${normalized.slice(20, 32)}`;
+}

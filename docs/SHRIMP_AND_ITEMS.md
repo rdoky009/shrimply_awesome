@@ -20,6 +20,9 @@ Mixing different color lines in one tank causes wild-type reversion; recessive *
 | `neo_black_rose` | Black Rose | `black` | `$5.50` (up to `$16.50` SS) | `#2B2D42` | Glossy obsidian shell |
 | `neo_oe_red_demon` | Orange Eye Red Demon | `red` (`OE/OE`) | `$29` (up to `$87` SS) | `#C1121F` + `#FF9F1C` | Recessive Orange Eye *Neocaridina* endgame line |
 | `neo_oe_blue_dream` | Orange Eye Blue Dream | `blue` (`OE/OE`) | `$30` (up to `$90` SS) | `#1D4ED8` + `#FF9F1C` | Stabilized OE sapphire *Neocaridina*; gateway to OE Green/Black lines |
+| `neo_oe_green_jade` | Orange Eye Green Demon | `green` (`OE/OE`) | `$35` (up to `$105` SS) | `#1B7F5A` + `#FF9F1C` | Bred-only OE Green Jade endgame line (`$80+` show grade) |
+| `neo_oe_yellow_neon` | Orange Eye Yellow Golden Back | `yellow` (`OE/OE`) | `$30` (up to `$90` SS) | `#D4A017` + `#FF9F1C` | Bred-only OE Yellow line |
+| `neo_oe_black_rose` | Orange Eye Black Rose | `black` (`OE/OE`) | `$35` (up to `$105` SS) | `#1B1B2F` + `#FF9F1C` | Bred-only OE Black Rose line |
 
 ### B. Softwater & Tiger *Caridina* (*C. logemanni*, *C. mariae*, *C. cantonensis*)
 Crystal/Bee/PRL and Taiwan Bees use the **`C–SSS (K0–K14)`** shell-opacity scale; Tigers, Tibees, Pintos, Galaxies, and Boas use the separate **Pattern & Metallic Sheen** scale.
@@ -97,13 +100,13 @@ Preserved as charming rare mutations (`~2%` clutch chance when thriving + matchi
 - `tool_drip_kit` (**Drip Acclimation Kit**, `$14`, permanent) — Safely equalizes parameters during transfers.
 
 ### Water Mixes & Remineralizers (Consumable)
-- `chem_dechlorinator` (**Water Conditioner**, `$8`, 25 uses) — Neutralizes tap chlorine/chloramines & soothes stress.
+- `chem_dechlorinator` (**Water Conditioner**, `$8`, 25 uses) — Optional tap-water conditioner: neutralizes tap chlorine/chloramines & soothes stress (`-8` stress) when selected on a tap water change.
 - `chem_ammonia_bottle` (**Pure Liquid Ammonia**, `$10`, 20 doses) — Kickstarts fishless cycling on inert/low-leach substrates (avoid on fresh Amazonia!).
 - `chem_quick_start` (**Bottled Nitrifying Bacteria**, `$16`, 5 doses) — Seeds nitrifiers (~50% efficiency in acidic `< 6.3 pH` soil).
 - `min_gh_kh_plus` (**Mineral GH/KH+**, `$18`, 20 mixes) — Remineralizes RO water to `pH 7.2, GH 7, KH 4, ~185 TDS` for *Neocaridina*.
 - `min_bee_gh_plus` (**Bee Mineral GH+**, `$22`, 20 mixes) — Remineralizes RO water to `GH 5, KH 0, ~130 TDS` for softwater *Caridina*.
 - `min_sulawesi_75` (**Sulawesi Mineral 7.5**, `$24`, 20 mixes) — Instant-dissolving mineral salt (`pH 7.6, GH 6, KH 2.5, ~170 TDS`) for Sulawesi Cardinals (*C. dennerli*).
-- `min_sulawesi_85` (**Sulawesi Mineral 8.5**, `$32`, 15 mixes) — Lake Towuti salt (`pH 8.4, GH 7, KH 5.5, ~150 TDS`) for Harlequins (*C. woltereckae*); requires **4h CO₂ + aeration prep** (yields 3 ready batches).
+- `min_sulawesi_85` (**Sulawesi Mineral 8.5**, `$32`, 15 mixes) — Lake Towuti salt (`pH 8.4, GH 6.5, KH 5, ~168 TDS`) for Harlequins (*C. woltereckae*); requires **4h CO₂ + aeration prep** (yields 3 ready batches).
 - `min_brackish_salt` (**Reef / Marine Salt Mix**, `$14`, 20 mixes) — Mixes `1.010 SG` brackish water (`~3.5 dKH` alone — pair with Aragonite substrate for `8–12 dKH`!) for *Opae Ula*.
 
 ### Botanicals, Foods & Shipping Supplies

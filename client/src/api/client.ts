@@ -1,5 +1,6 @@
 import type {
   BuyItemRequest,
+  CommissionTankRequest,
   JournalResponse,
   MarketResponse,
   RackResponse,
@@ -56,7 +57,7 @@ export const api = {
     const query = options?.active ? '?active=1' : '';
     return request<RackResponse>(`/api/tanks${query}`);
   },
-  commissionTank(payload: { name: string; vesselId: string; substrateId: string }) {
+  commissionTank(payload: CommissionTankRequest) {
     return request<TankDetailResponse>('/api/tanks', {
       method: 'POST',
       body: JSON.stringify(payload),

@@ -9,7 +9,9 @@ import {
   SUBSTRATE_CATALOG,
   VESSEL_CATALOG,
   isRoomUpgradeOwned,
+  isSpeciesRodiLocked,
   type BuyItemRequest,
+  type CommissionTankRequest,
   type ShopItemType,
   type TankSnapshot,
   type UserProfile,
@@ -24,11 +26,7 @@ interface ShopModalProps {
   activeTank: TankSnapshot | null;
   tankCount: number;
   onBuy: (payload: BuyItemRequest) => Promise<void>;
-  onCommissionTank: (payload: {
-    name: string;
-    vesselId: string;
-    substrateId: string;
-  }) => Promise<void>;
+  onCommissionTank: (payload: CommissionTankRequest) => Promise<void>;
   onClose: () => void;
 }
 
@@ -108,8 +106,7 @@ export function ShopModal({
         <div className="shop-grid">
           {tab === 'broodstock' &&
             SPECIES_CATALOG.filter((s) => s.shopPriceCents !== null).map((sp) => {
-              const rodiLocked =
-                sp.requiresRodiUnlock === true && !user.hasRodiUnit && user.reputation < 100;
+              const rodiLocked = isSpeciesRodiLocked(sp, user);
               return (
                 <div key={sp.speciesId} className="shop-card">
                   <div className="shop-card-top">

@@ -29,10 +29,10 @@ export function TopBar({
         <span className="badge badge-hardcore">BREEDER ROOM</span>
         {user && (
           <div className="room-badges">
-            {user.hasRodiUnit && <span className="badge badge-thriving">RO/DI</span>}
-            {user.hasTdsPen && <span className="badge badge-content">TDS PEN</span>}
-            {user.hasDripKit && <span className="badge badge-content">DRIP KIT</span>}
-            {user.hasRefractometer && <span className="badge badge-content">REFRACT</span>}
+            {user.hasRodiUnit && <span className="badge badge-owned">RO/DI</span>}
+            {user.hasTdsPen && <span className="badge badge-tool">TDS PEN</span>}
+            {user.hasDripKit && <span className="badge badge-tool">DRIP KIT</span>}
+            {user.hasRefractometer && <span className="badge badge-tool">REFRACT</span>}
           </div>
         )}
       </div>
@@ -48,7 +48,7 @@ export function TopBar({
         </button>
         {user ? (
           <>
-            <span className="pearl-pill" title="Breeder Cash Balance">
+            <span className="cash-pill" title="Breeder Cash Balance">
               {formatCash(user.cashCents)}
             </span>
             <span className="badge" title="Breeder Reputation">
