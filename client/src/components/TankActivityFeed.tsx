@@ -40,7 +40,11 @@ export function TankActivityFeed({
         <p className="muted-note">Tank is quiet — events will appear here.</p>
       ) : (
         <>
-          <ol className="activity-list">
+          <ol
+            className="activity-list"
+            tabIndex={0}
+            aria-label="Tank activity entries"
+          >
             {visible.map((entry) => (
               <li
                 key={entry.id}

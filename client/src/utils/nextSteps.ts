@@ -112,7 +112,7 @@ export function deriveNextSteps(input: NextStepsInput): NextStep[] {
       user.cashCents < RESCUE_CASH_THRESHOLD_CENTS &&
       rescueCooldownElapsed;
     candidates.push({
-      priority: 25,
+      priority: 45,
       step: canRescueLikely
         ? {
             id: 'restock-colony',

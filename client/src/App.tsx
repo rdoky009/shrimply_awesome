@@ -37,7 +37,7 @@ import { useTankCanvas, type ActiveTool } from './hooks/useTankCanvas';
 import { createActionGate } from './utils/actionGate';
 import {
   appendClientConfirmation,
-  appendSimulationEvents,
+  appendSimulationEventsDetailed,
   describeActionConfirmation,
   type ActivityEntry,
   type ActivityKind,
@@ -50,6 +50,7 @@ import {
 } from './utils/dayBookPrefs';
 import { formatCash } from './utils/format';
 import { deriveNextSteps, type NextStep } from './utils/nextSteps';
+import { createRequestEpoch } from './utils/requestEpoch';
 import type { ShopTab } from './utils/shopTabs';
 import './styles.css';
 
@@ -84,8 +85,10 @@ export function App() {
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [activityEntries, setActivityEntries] = useState<ActivityEntry[]>([]);
+  const activityEntriesRef = useRef<ActivityEntry[]>([]);
   const [actionPending, setActionPending] = useState(false);
   const actionGateRef = useRef(createActionGate());
+  const requestEpochRef = useRef(createRequestEpoch());
   const lastScrapeConfirmRef = useRef(0);
   const pollInFlightRef = useRef(false);
   const activeTankRef = useRef<TankSnapshot | null>(null);
@@ -117,12 +120,19 @@ export function App() {
     (
       events: readonly SimulationEvent[] | null | undefined,
       context?: { tankId?: string | null; tankName?: string | null },
-    ) => {
-      if (!events || events.length === 0) return;
+    ): SimulationEvent[] => {
+      if (!events || events.length === 0) return [];
       const timestamp = new Date().toISOString();
-      setActivityEntries((prev) =>
-        appendSimulationEvents(prev, events, { ...context, timestamp }),
+      const { entries, appended } = appendSimulationEventsDetailed(
+        activityEntriesRef.current,
+        events,
+        { ...context, timestamp },
       );
+      if (appended.length > 0) {
+        activityEntriesRef.current = entries;
+        setActivityEntries(entries);
+      }
+      return appended;
     },
     [],
   );
@@ -134,12 +144,22 @@ export function App() {
       context?: { tankId?: string | null; tankName?: string | null },
     ) => {
       const timestamp = new Date().toISOString();
-      setActivityEntries((prev) =>
-        appendClientConfirmation(prev, { message, kind, ...context, timestamp }),
-      );
+      const entries = appendClientConfirmation(activityEntriesRef.current, {
+        message,
+        kind,
+        ...context,
+        timestamp,
+      });
+      activityEntriesRef.current = entries;
+      setActivityEntries(entries);
     },
     [],
   );
+
+  const clearActivity = useCallback(() => {
+    activityEntriesRef.current = [];
+    setActivityEntries([]);
+  }, []);
 
   const notifyEvents = useCallback(
     (events: readonly SimulationEvent[] | null | undefined) => {
@@ -194,23 +214,24 @@ export function App() {
   const loadRackAndSelect = useCallback(
     async (preferredTankId?: string) => {
       const rack = await api.listTanks();
+      requestEpochRef.current.bump();
       setUser(rack.user);
       setTanks(rack.tanks);
       const rackEvents = rack.events ?? [];
       const targetId = preferredTankId ?? rack.tanks[0]?.id;
       if (targetId) {
         const detail = await api.getTank(targetId);
+        requestEpochRef.current.bump();
         setUser(detail.user);
         setActiveTank(detail.tank);
-        recordEvents(rackEvents);
-        recordEvents(detail.events, {
+        const appendedRack = recordEvents(rackEvents);
+        const appendedDetail = recordEvents(detail.events, {
           tankId: detail.tank.id,
           tankName: detail.tank.name,
         });
-        notifyEvents([...rackEvents, ...detail.events]);
+        notifyEvents([...appendedRack, ...appendedDetail]);
       } else {
-        recordEvents(rackEvents);
-        notifyEvents(rackEvents);
+        notifyEvents(recordEvents(rackEvents));
         setActiveTank(null);
       }
     },
@@ -239,17 +260,28 @@ export function App() {
       if (tick.changed) {
         setActiveTank(tick.snapshot);
       }
-      if (tick.acclimationCompleted || tick.pelletsSpoiled) {
+      if (
+        (tick.acclimationCompleted || tick.pelletsSpoiled) &&
+        !actionGateRef.current.hasActiveRequests()
+      ) {
+        const epochToken = requestEpochRef.current.current();
         api
           .getTank(tankId, { active: isUserActive() })
           .then((detail) => {
+            if (
+              !requestEpochRef.current.isCurrent(epochToken) ||
+              actionGateRef.current.hasActiveRequests()
+            ) {
+              return;
+            }
+            requestEpochRef.current.bump();
             setUser(detail.user);
             setActiveTank(detail.tank);
-            recordEvents(detail.events, {
+            const appended = recordEvents(detail.events, {
               tankId: detail.tank.id,
               tankName: detail.tank.name,
             });
-            notifyEvents(detail.events);
+            notifyEvents(appended);
           })
           .catch(() => {});
       }
@@ -274,18 +306,24 @@ export function App() {
     async function runPoll(): Promise<void> {
       if (cancelled) return;
       const active = isUserActive();
-      if (!pollInFlightRef.current) {
+      if (!pollInFlightRef.current && !actionGateRef.current.hasActiveRequests()) {
         pollInFlightRef.current = true;
+        const epochToken = requestEpochRef.current.current();
         try {
           const detail = await api.getTank(activeTankId!, { active });
-          if (!cancelled) {
+          if (
+            !cancelled &&
+            requestEpochRef.current.isCurrent(epochToken) &&
+            !actionGateRef.current.hasActiveRequests()
+          ) {
+            requestEpochRef.current.bump();
             setUser(detail.user);
             setActiveTank(detail.tank);
-            recordEvents(detail.events, {
+            const appended = recordEvents(detail.events, {
               tankId: detail.tank.id,
               tankName: detail.tank.name,
             });
-            notifyEvents(detail.events);
+            notifyEvents(appended);
           }
         } catch {
           // Ignore transient poll failures; the next tick will retry.
@@ -305,18 +343,22 @@ export function App() {
 
   const handleSelectTank = useCallback(
     async (tankId: string) => {
+      actionGateRef.current.tryBegin(true);
       try {
         const detail = await api.getTank(tankId, { active: true });
+        requestEpochRef.current.bump();
         setUser(detail.user);
         setActiveTank(detail.tank);
         setSelectedShrimpId(null);
-        recordEvents(detail.events, {
+        const appended = recordEvents(detail.events, {
           tankId: detail.tank.id,
           tankName: detail.tank.name,
         });
-        notifyEvents(detail.events);
+        notifyEvents(appended);
       } catch (err) {
         notify(err instanceof Error ? err.message : 'Failed to load tank', 'error');
+      } finally {
+        actionGateRef.current.end(true);
       }
     },
     [notify, notifyEvents, recordEvents],
@@ -330,19 +372,20 @@ export function App() {
       if (!background) setActionPending(true);
       try {
         const detail = await api.sendAction(activeTank.id, action);
+        requestEpochRef.current.bump();
         setUser(detail.user);
         setActiveTank(detail.tank);
         const rack = await api.listTanks({ active: true });
         setTanks(rack.tanks);
         const rackEvents = rack.events ?? [];
-        const allEvents = [...detail.events, ...rackEvents];
-        recordEvents(detail.events, {
+        const appendedDetail = recordEvents(detail.events, {
           tankId: detail.tank.id,
           tankName: detail.tank.name,
         });
-        recordEvents(rackEvents);
-        notifyEvents(allEvents);
-        if (allEvents.length === 0) {
+        const appendedRack = recordEvents(rackEvents);
+        const appendedEvents = [...appendedDetail, ...appendedRack];
+        notifyEvents(appendedEvents);
+        if (appendedEvents.length === 0) {
           const confirmation = describeActionConfirmation(action);
           if (confirmation) {
             const shouldConfirm =
@@ -365,10 +408,8 @@ export function App() {
         notify(err instanceof Error ? err.message : 'Action failed', 'error');
         return false;
       } finally {
-        if (!background) {
-          actionGateRef.current.end(false);
-          setActionPending(false);
-        }
+        actionGateRef.current.end(background);
+        if (!background) setActionPending(false);
       }
     },
     [activeTank, notify, notifyEvents, recordConfirmation, recordEvents],
@@ -376,18 +417,22 @@ export function App() {
 
   const handleCommissionTank = useCallback(
     async (payload: CommissionTankRequest) => {
+      actionGateRef.current.tryBegin(true);
       try {
         const detail = await api.commissionTank(payload);
+        requestEpochRef.current.bump();
         setUser(detail.user);
         setActiveTank(detail.tank);
         const rack = await api.listTanks({ active: true });
         setTanks(rack.tanks);
-        recordEvents(detail.events, {
+        const appendedRack = recordEvents(rack.events);
+        const appendedDetail = recordEvents(detail.events, {
           tankId: detail.tank.id,
           tankName: detail.tank.name,
         });
-        if (detail.events.length > 0) {
-          notifyEvents(detail.events);
+        const appendedEvents = [...appendedRack, ...appendedDetail];
+        if (appendedEvents.length > 0) {
+          notifyEvents(appendedEvents);
         } else {
           notify(`Commissioned ${detail.tank.name} (Uncycled)!`);
         }
@@ -395,6 +440,8 @@ export function App() {
         const message = err instanceof Error ? err.message : 'Failed to commission tank';
         notify(message, 'error');
         throw err instanceof Error ? err : new Error(message);
+      } finally {
+        actionGateRef.current.end(true);
       }
     },
     [notify, notifyEvents, recordEvents],
@@ -402,12 +449,16 @@ export function App() {
 
   const handleBuy = useCallback(
     async (payload: BuyItemRequest) => {
+      actionGateRef.current.tryBegin(true);
       try {
         const res = await api.buyShopItem(payload);
+        requestEpochRef.current.bump();
         setUser(res.user);
         if (res.tank) setActiveTank(res.tank);
         const rack = await api.listTanks({ active: true });
         setTanks(rack.tanks);
+        const appendedRack = recordEvents(rack.events);
+        if (appendedRack.length > 0) notifyEvents(appendedRack);
         notify(res.message);
         recordConfirmation(
           res.message,
@@ -418,9 +469,11 @@ export function App() {
         );
       } catch (err) {
         notify(err instanceof Error ? err.message : 'Purchase failed', 'error');
+      } finally {
+        actionGateRef.current.end(true);
       }
     },
-    [notify, recordConfirmation],
+    [notify, notifyEvents, recordConfirmation, recordEvents],
   );
 
   const handleOpenMarket = useCallback(async (preselectIds?: string[]) => {
@@ -428,8 +481,7 @@ export function App() {
       const m = await api.getMarket();
       setQueuedSaleIds(preselectIds ?? []);
       setMarketData(m);
-      recordEvents(m.events);
-      notifyEvents(m.events);
+      notifyEvents(recordEvents(m.events));
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed to load market', 'error');
     }
@@ -437,15 +489,19 @@ export function App() {
 
   const handleSell = useCallback(
     async (req: SellRequest): Promise<boolean> => {
+      actionGateRef.current.tryBegin(true);
       try {
         const res = await api.sellShrimp(req);
+        requestEpochRef.current.bump();
         setUser(res.user);
         setActiveTank(res.tank);
         const [rack, m] = await Promise.all([api.listTanks({ active: true }), api.getMarket()]);
         setTanks(rack.tanks);
         setMarketData(m);
-        recordEvents(rack.events);
-        recordEvents(m.events);
+        const appendedRack = recordEvents(rack.events);
+        const appendedMarket = recordEvents(m.events);
+        const appendedEvents = [...appendedRack, ...appendedMarket];
+        if (appendedEvents.length > 0) notifyEvents(appendedEvents);
         const saleMessage = `Sold ${res.soldCount} shrimp for ${formatCash(res.payoutCents)}${
           res.reputationGain > 0 ? ` (+${res.reputationGain} Rep)` : ''
         }!`;
@@ -458,26 +514,34 @@ export function App() {
       } catch (err) {
         notify(err instanceof Error ? err.message : 'Sale failed', 'error');
         return false;
+      } finally {
+        actionGateRef.current.end(true);
       }
     },
-    [notify, recordConfirmation, recordEvents],
+    [notify, notifyEvents, recordConfirmation, recordEvents],
   );
 
   const handleRescue = useCallback(async () => {
+    actionGateRef.current.tryBegin(true);
     try {
       const res = await api.triggerRescue();
+      requestEpochRef.current.bump();
       setUser(res.user);
       setActiveTank(res.tank);
       const [rack, m] = await Promise.all([api.listTanks({ active: true }), api.getMarket()]);
       setTanks(rack.tanks);
       setMarketData(m);
-      recordEvents(res.events, {
+      const appendedRack = recordEvents(rack.events);
+      const appendedMarket = recordEvents(m.events);
+      const appendedRescue = recordEvents(res.events, {
         tankId: res.tank.id,
         tankName: res.tank.name,
       });
-      notifyEvents(res.events);
+      notifyEvents([...appendedRack, ...appendedMarket, ...appendedRescue]);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Rescue failed', 'error');
+    } finally {
+      actionGateRef.current.end(true);
     }
   }, [notify, notifyEvents, recordEvents]);
 
@@ -540,8 +604,9 @@ export function App() {
     setTanks([]);
     setActiveTank(null);
     setSelectedShrimpId(null);
-    setActivityEntries([]);
-  }, [notify]);
+    clearActivity();
+    requestEpochRef.current.bump();
+  }, [clearActivity, notify]);
 
   const handleRunNextStep = useCallback(
     (step: NextStep) => {
@@ -744,7 +809,7 @@ export function App() {
                     <TankActivityFeed
                       entries={activityEntries}
                       nowMs={nowMs}
-                      onClear={() => setActivityEntries([])}
+                      onClear={clearActivity}
                     />
                   </div>
                 </div>

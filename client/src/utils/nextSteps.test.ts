@@ -266,6 +266,19 @@ describe('deriveNextSteps', () => {
     });
   });
 
+  it('prioritizes filter and cycling ahead of restocking a new uncycled tank', () => {
+    const tank = makeTank({ isCycled: false, shrimp: [] });
+    const steps = deriveNextSteps(
+      makeInput({
+        tank,
+        user: makeUser({ inventory: {}, cashCents: 500 }),
+        rackLivingCount: 0,
+      }),
+    );
+    expect(steps[0]?.id).toBe('buy-filter');
+    expect(steps.some((s) => s.id === 'restock-colony')).toBe(true);
+  });
+
   it('handles empty tank rescue vs broodstock shop', () => {
     const emptyTank = makeTank({ shrimp: [] });
     const rescue = deriveNextSteps(

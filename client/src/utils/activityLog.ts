@@ -79,43 +79,77 @@ function capEntries(
   return entries.slice(entries.length - limit);
 }
 
+export interface AppendSimulationEventsResult {
+  entries: ActivityEntry[];
+  appended: SimulationEvent[];
+}
+
+export function appendSimulationEventsDetailed(
+  existing: readonly ActivityEntry[],
+  events: readonly SimulationEvent[],
+  context: ActivityContext,
+): AppendSimulationEventsResult {
+  if (events.length === 0) {
+    return { entries: existing as ActivityEntry[], appended: [] };
+  }
+
+  const incomingTime = Date.parse(context.timestamp);
+  const reusableCounts = new Map<string, number>();
+  if (Number.isFinite(incomingTime)) {
+    for (const entry of existing) {
+      const entryTime = Date.parse(entry.timestamp);
+      if (
+        Number.isFinite(entryTime) &&
+        Math.abs(incomingTime - entryTime) <= ACTIVITY_DEDUPE_WINDOW_MS
+      ) {
+        reusableCounts.set(
+          entry.fingerprint,
+          (reusableCounts.get(entry.fingerprint) ?? 0) + 1,
+        );
+      }
+    }
+  }
+
+  const toAppend: Array<{ event: SimulationEvent; fingerprint: string }> = [];
+  for (const event of events) {
+    const fingerprint = fingerprintForEvent(event);
+    const reusable = reusableCounts.get(fingerprint) ?? 0;
+    if (reusable > 0) {
+      reusableCounts.set(fingerprint, reusable - 1);
+      continue;
+    }
+    toAppend.push({ event, fingerprint });
+  }
+
+  if (toAppend.length === 0) {
+    return { entries: existing as ActivityEntry[], appended: [] };
+  }
+
+  const appendedEntries = toAppend.map(
+    ({ event, fingerprint }, index): ActivityEntry => ({
+      id: `${context.timestamp}-${existing.length + index}-${event.type}`,
+      type: event.type,
+      kind: activityKindForEvent(event.type),
+      message: event.message,
+      timestamp: context.timestamp,
+      tankId: context.tankId ?? undefined,
+      tankName: context.tankName ?? undefined,
+      fingerprint,
+    }),
+  );
+
+  return {
+    entries: capEntries([...existing, ...appendedEntries], context.maxEntries),
+    appended: toAppend.map(({ event }) => event),
+  };
+}
+
 export function appendSimulationEvents(
   existing: readonly ActivityEntry[],
   events: readonly SimulationEvent[],
   context: ActivityContext,
 ): ActivityEntry[] {
-  if (events.length === 0) return existing as ActivityEntry[];
-
-  const incomingFingerprints = events.map(fingerprintForEvent);
-  if (existing.length >= events.length) {
-    const tail = existing.slice(existing.length - events.length);
-    const matches = tail.every(
-      (entry, index) => entry.fingerprint === incomingFingerprints[index],
-    );
-    const tailTime = Date.parse(tail[0]!.timestamp);
-    const incomingTime = Date.parse(context.timestamp);
-    if (
-      matches &&
-      Number.isFinite(tailTime) &&
-      Number.isFinite(incomingTime) &&
-      Math.abs(incomingTime - tailTime) <= ACTIVITY_DEDUPE_WINDOW_MS
-    ) {
-      return existing as ActivityEntry[];
-    }
-  }
-
-  const appended = events.map((event, index): ActivityEntry => ({
-    id: `${context.timestamp}-${existing.length + index}-${event.type}`,
-    type: event.type,
-    kind: activityKindForEvent(event.type),
-    message: event.message,
-    timestamp: context.timestamp,
-    tankId: context.tankId ?? undefined,
-    tankName: context.tankName ?? undefined,
-    fingerprint: incomingFingerprints[index]!,
-  }));
-
-  return capEntries([...existing, ...appended], context.maxEntries);
+  return appendSimulationEventsDetailed(existing, events, context).entries;
 }
 
 export function appendClientConfirmation(

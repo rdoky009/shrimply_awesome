@@ -28,4 +28,18 @@ describe('createActionGate', () => {
     gate.end(true);
     expect(gate.isPending()).toBe(false);
   });
+
+  it('tracks any active request so polling can skip while actions run', () => {
+    const gate = createActionGate();
+    expect(gate.hasActiveRequests()).toBe(false);
+    expect(gate.tryBegin(false)).toBe(true);
+    expect(gate.hasActiveRequests()).toBe(true);
+    expect(gate.tryBegin(true)).toBe(true);
+    expect(gate.hasActiveRequests()).toBe(true);
+    gate.end(true);
+    expect(gate.hasActiveRequests()).toBe(true);
+    gate.end(false);
+    expect(gate.hasActiveRequests()).toBe(false);
+    expect(gate.isPending()).toBe(false);
+  });
 });

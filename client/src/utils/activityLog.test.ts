@@ -6,6 +6,7 @@ import {
   activityKindForEvent,
   appendClientConfirmation,
   appendSimulationEvents,
+  appendSimulationEventsDetailed,
   describeActionConfirmation,
 } from './activityLog';
 
@@ -63,17 +64,39 @@ describe('appendSimulationEvents', () => {
     expect(appendSimulationEvents(existing, [], { timestamp: atOffset(1000) })).toBe(existing);
   });
 
-  it('dedupes repeated tail batch within window but preserves same-batch duplicates and later repeats', () => {
+  it('dedupes repeated events within window even when interleaved', () => {
     const a = event({ type: 'SHRIMP_HATCHED', message: 'Ruby hatched 2 shrimplets!' });
-    let log = appendSimulationEvents([], [a], { timestamp: T0 });
+    const c = event({ type: 'TANK_CYCLED', message: 'Tank #1 cycled.' });
+    let log = appendSimulationEvents([], [a, c], { timestamp: T0 });
+    expect(log).toHaveLength(2);
+
+    // Same event arrives again after an intervening entry (e.g. overlapping responses).
     log = appendSimulationEvents(log, [a], { timestamp: atOffset(1000) });
-    expect(log).toHaveLength(1);
+    expect(log).toHaveLength(2);
 
-    log = appendSimulationEvents(log, [a, a], { timestamp: atOffset(2000) });
-    expect(log).toHaveLength(3);
+    const detailed = appendSimulationEventsDetailed(log, [c], {
+      timestamp: atOffset(1500),
+    });
+    expect(detailed.entries).toHaveLength(2);
+    expect(detailed.appended).toEqual([]);
+  });
 
-    log = appendSimulationEvents(log, [a], { timestamp: atOffset(8000) });
-    expect(log).toHaveLength(4);
+  it('preserves same-batch duplicates and allows repeats after the dedupe window', () => {
+    const a = event({ type: 'SHRIMP_HATCHED', message: 'Ruby hatched 2 shrimplets!' });
+    let log = appendSimulationEvents([], [a, a], { timestamp: T0 });
+    expect(log).toHaveLength(2);
+
+    const duplicate = appendSimulationEventsDetailed(log, [a, a], {
+      timestamp: atOffset(1000),
+    });
+    expect(duplicate.entries).toHaveLength(2);
+    expect(duplicate.appended).toEqual([]);
+
+    const later = appendSimulationEventsDetailed(duplicate.entries, [a], {
+      timestamp: atOffset(8000),
+    });
+    expect(later.entries).toHaveLength(3);
+    expect(later.appended).toEqual([a]);
     expect(ACTIVITY_DEDUPE_WINDOW_MS).toBe(5000);
   });
 
