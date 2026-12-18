@@ -12,6 +12,7 @@ import {
 import {
   renderTankCanvas,
   type BubbleParticle,
+  type ClickPulse,
   type ShrimpVisualPose,
 } from '../game/renderer';
 import { computeWaterlineY, pointToAlgaeCell } from '../game/tankGeometry';
@@ -47,6 +48,7 @@ export function useTankCanvas({
   const lastScrapeMsRef = useRef(0);
   const draggingRef = useRef(false);
   const scrapedCellsRef = useRef<Set<number>>(new Set());
+  const pulsesRef = useRef<ClickPulse[]>([]);
   const eatCooldownRef = useRef<Map<string, number>>(new Map());
   const onEatPelletRef = useRef(onEatPellet);
   const scrapeVersionRef = useRef(0);
@@ -60,6 +62,7 @@ export function useTankCanvas({
   // Reset locally scrubbed algae cells when switching tanks or when algae clears
   useEffect(() => {
     scrapedCellsRef.current.clear();
+    pulsesRef.current.length = 0;
     scrapeVersionRef.current += 1;
   }, [tank?.id]);
 
@@ -136,6 +139,7 @@ export function useTankCanvas({
         lastRenderedTool = tool;
         lastRenderedScrapeVersion = scrapeVersion;
         bubblesRef.current.length = 0;
+        pulsesRef.current.length = 0;
 
         updateVisualPoses(
           currentTank,
@@ -152,6 +156,7 @@ export function useTankCanvas({
           selectedShrimpId: selectedId,
           hoveredShrimpId: hoveredId,
           scrapedAlgaeCells: scrapedCellsRef.current,
+          pulses: pulsesRef.current,
           timeSec: 0,
         });
         return;
@@ -160,6 +165,12 @@ export function useTankCanvas({
       wasReducedMotion = false;
       const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
+
+      for (let i = pulsesRef.current.length - 1; i >= 0; i--) {
+        const pulse = pulsesRef.current[i]!;
+        pulse.ageSec += dt;
+        if (pulse.ageSec >= 0.5) pulsesRef.current.splice(i, 1);
+      }
 
       updateVisualPoses(
         currentTank,
@@ -176,6 +187,7 @@ export function useTankCanvas({
         selectedShrimpId: selectedRef.current,
         hoveredShrimpId: hoveredShrimpIdRef.current,
         scrapedAlgaeCells: scrapedCellsRef.current,
+        pulses: pulsesRef.current,
         timeSec: now / 1000,
       });
     };
@@ -215,7 +227,13 @@ export function useTankCanvas({
     const { key: cellKey } = pointToAlgaeCell(x, y, b, waterY);
     const newlyScrubbed = !scrapedCellsRef.current.has(cellKey);
     scrapedCellsRef.current.add(cellKey);
-    if (newlyScrubbed) scrapeVersionRef.current += 1;
+    if (newlyScrubbed) {
+      scrapeVersionRef.current += 1;
+      if (!reducedMotionRef.current) {
+        pulsesRef.current.push({ x, y, kind: 'scrape', ageSec: 0 });
+        if (pulsesRef.current.length > 12) pulsesRef.current.shift();
+      }
+    }
 
     const now = Date.now();
     if (newlyScrubbed && now - lastScrapeMsRef.current > 350) {
@@ -236,6 +254,10 @@ export function useTankCanvas({
     }
 
     if (toolRef.current === 'feed') {
+      if (!reducedMotionRef.current) {
+        pulsesRef.current.push({ x: pt.x, y: pt.y, kind: 'feed', ageSec: 0 });
+        if (pulsesRef.current.length > 8) pulsesRef.current.shift();
+      }
       onFeedAt(Math.round(pt.x), Math.round(pt.y));
       return;
     }

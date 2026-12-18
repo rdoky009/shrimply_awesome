@@ -36,6 +36,13 @@ export interface BubbleParticle {
   speed: number;
 }
 
+export interface ClickPulse {
+  x: number;
+  y: number;
+  kind: 'feed' | 'scrape';
+  ageSec: number;
+}
+
 export interface RenderContextState {
   tank: TankSnapshot;
   poses: Map<string, ShrimpVisualPose>;
@@ -43,6 +50,7 @@ export interface RenderContextState {
   selectedShrimpId: string | null;
   hoveredShrimpId: string | null;
   scrapedAlgaeCells?: ReadonlySet<number>;
+  pulses?: readonly ClickPulse[];
   timeSec: number;
 }
 
@@ -165,7 +173,16 @@ export function renderTankCanvas(
   ctx: CanvasRenderingContext2D,
   state: RenderContextState,
 ): void {
-  const { tank, poses, bubbles, selectedShrimpId, hoveredShrimpId, scrapedAlgaeCells, timeSec } = state;
+  const {
+    tank,
+    poses,
+    bubbles,
+    selectedShrimpId,
+    hoveredShrimpId,
+    scrapedAlgaeCells,
+    pulses,
+    timeSec,
+  } = state;
   const vessel = getVesselDef(tank.vesselId);
   const b = vessel?.bounds ?? DEFAULT_VESSEL_BOUNDS;
 
@@ -197,6 +214,7 @@ export function renderTankCanvas(
   }
 
   drawAlgaeAndGlass(ctx, tank, vessel?.assetKey, b, waterY, waterH, scrapedAlgaeCells);
+  drawClickPulses(ctx, pulses ?? []);
   if (acclimatingShrimp.length > 0) {
     drawDripCup(ctx, acclimatingShrimp[0]!, b, timeSec);
   }
@@ -476,6 +494,38 @@ function drawAlgaeAndGlass(
     ctx.strokeRect(b.x, b.y, b.width, b.height);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
     ctx.fillRect(b.x + 3, b.y + 4, 2, b.height - 10);
+  }
+}
+
+const PULSE_DURATION_SEC = 0.5;
+
+function drawClickPulses(
+  ctx: CanvasRenderingContext2D,
+  pulses: readonly ClickPulse[],
+): void {
+  for (const pulse of pulses) {
+    if (pulse.ageSec >= PULSE_DURATION_SEC) continue;
+    const progress = pulse.ageSec / PULSE_DURATION_SEC;
+    const radius = 2 + Math.floor(progress * 7);
+    const x = Math.round(pulse.x);
+    const y = Math.round(pulse.y);
+    const color =
+      pulse.kind === 'feed'
+        ? `rgba(233, 196, 106, ${1 - progress})`
+        : `rgba(255, 255, 255, ${0.8 * (1 - progress)})`;
+    ctx.fillStyle = color;
+    // Cardinal points of an expanding pixel ring.
+    ctx.fillRect(x - radius, y, 1, 1);
+    ctx.fillRect(x + radius, y, 1, 1);
+    ctx.fillRect(x, y - radius, 1, 1);
+    ctx.fillRect(x, y + radius, 1, 1);
+    if (progress > 0.25) {
+      const diag = Math.max(1, Math.round(radius * 0.7));
+      ctx.fillRect(x - diag, y - diag, 1, 1);
+      ctx.fillRect(x + diag, y - diag, 1, 1);
+      ctx.fillRect(x - diag, y + diag, 1, 1);
+      ctx.fillRect(x + diag, y + diag, 1, 1);
+    }
   }
 }
 
