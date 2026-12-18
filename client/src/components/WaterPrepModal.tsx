@@ -120,7 +120,9 @@ export function WaterPrepModal({
         <h3>Partial Water Change</h3>
         <div className="inline-row">
           <label>
-            Volume: <strong>{percent}%</strong>
+            <span>
+              Volume: <strong>{percent}%</strong>
+            </span>
             <input
               type="range"
               min={10}

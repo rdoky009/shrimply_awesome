@@ -1,4 +1,5 @@
 import { getGradeBadge, getSpeciesDef, type ShrimpEntity } from '@shrimply/shared';
+import { FeedIcon, ScrapeIcon } from './icons';
 
 interface TankRosterPanelProps {
   shrimp: ShrimpEntity[];
@@ -27,20 +28,28 @@ export function TankRosterPanel({
       <div className="tank-roster-actions">
         <button
           type="button"
-          className="btn-small"
+          className="btn-small roster-action"
           disabled={actionPending}
           onClick={onFeed}
           title={foodLabel ? `Drop ${foodLabel} into the tank` : 'Drop food into the tank'}
         >
-          Drop Food{foodLabel ? ` (${foodLabel})` : ''}
+          <span className="roster-action-main">
+            <FeedIcon size={16} />
+            <span>Drop Food</span>
+          </span>
+          {foodLabel && <small className="roster-action-sub">{foodLabel}</small>}
         </button>
         <button
           type="button"
-          className="btn-small"
+          className="btn-small roster-action"
           disabled={actionPending}
           onClick={onScrape}
         >
-          Scrape Algae
+          <span className="roster-action-main">
+            <ScrapeIcon size={16} />
+            <span>Scrape Algae</span>
+          </span>
+          <small className="roster-action-sub">Clean viewing glass</small>
         </button>
       </div>
 
@@ -65,7 +74,7 @@ export function TankRosterPanel({
               <button
                 key={s.id}
                 type="button"
-                className="btn-small"
+                className="btn-small roster-chip"
                 aria-label={ariaLabel}
                 aria-pressed={s.id === selectedShrimpId}
                 onClick={() => onInspect(s.id)}

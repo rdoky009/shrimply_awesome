@@ -6,10 +6,11 @@
 
 ### Virtual Pixel Resolution & Scaling
 - **Virtual Canvas Resolution:** `320 × 200` virtual pixels per active tank view.
-- **Crisp Integer Scaling:**
+- **Crisp Scaling:**
   - Always set `ctx.imageSmoothingEnabled = false`.
   - Apply CSS `image-rendering: pixelated; image-rendering: crisp-edges;`.
-  - Scale display size by clean integer multiples (`2x`, `3x`, `4x`) and snap all entity coordinates with `Math.round(x)`, `Math.round(y)`.
+  - Scale display size by clean integer multiples (`2x` = `640 × 400` desktop cap, `3x`/`4x` on larger displays) and snap all entity coordinates with `Math.round(x)`, `Math.round(y)`.
+  - On narrow viewports the tank scales to the available frame width (keeping the `8:5` aspect ratio) with pixelated rendering so phones get a useful, edge-to-edge aquarium view.
 
 ---
 
@@ -54,6 +55,14 @@ The UI feels like a clean, atmospheric **breeder's workbench**—never an overwh
 4. **Feed:** Select owned food (`Basic Pellet`, `Snowflake`, `Mineral Ball`, `Bacter AE`) and click to drop—aim for the **Glass Feeding Dish** to avoid fouling the soil.
 5. **Algae Scraper:** Click-and-drag across the tank glass to scrub algae patches cell-by-cell.
 6. **Aquascape & Hardware:** Install/swap filters, heaters, coolers, lights, botanicals, plants, hardscape, and whimsical trinkets.
+
+### Mobile-First Layout
+- **Compact Header:** On phones the top bar keeps the brand, cash balance, and a **Room** menu button; secondary actions (Sound, Shop, Market, Journal, Room badges, Sign Out) live in the expandable Room panel.
+- **Rack Shelf:** The Shrimp Rack strip scrolls horizontally with touch-friendly tank tabs and keeps the + Add Tank action in reach.
+- **Tank-First Stage:** The pixel canvas spans the available phone width, followed by the tank caption, quick feed/scrape actions, and a 2-column colony roster.
+- **Fixed Bottom Tool Dock:** On viewports under `960px`, the bottom dock becomes a 5-item thumb bar: **Net**, **Feed**, **Test**, **Water**, and **Tools** (Algae Scraper + Hardware & Scape + food picker). Activating Feed or Algae Scraper shows a slim mode bar above the dock, and toasts sit just above it.
+- **Readable Water Log:** Tested parameters render as a 2-column tile grid with compact status chips, keeping the log scannable without a wall of rows.
+- **Bottom-Sheet Modals:** Under `640px`, modals slide up as full-width bottom sheets with 44px+ controls, 16px inputs, horizontally scrollable tab strips (Shop), and safe-area padding. Larger screens retain centered desktop dialogs and the two-column workbench layout.
 
 ---
 

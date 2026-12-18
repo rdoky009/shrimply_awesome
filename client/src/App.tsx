@@ -18,6 +18,7 @@ import {
 import { api } from './api/client';
 import { cozyAudio } from './audio/cozyAudio';
 import { AuthModal } from './components/AuthModal';
+import { CloseIcon } from './components/icons';
 import { DayBook } from './components/DayBook';
 import { GradingCupModal } from './components/GradingCupModal';
 import { HardwareModal } from './components/HardwareModal';
@@ -687,8 +688,12 @@ export function App() {
     ],
   );
 
+  const hasMobileModeBar = Boolean(
+    user && activeTank && (activeTool === 'feed' || activeTool === 'scrape'),
+  );
+
   return (
-    <div className="app-shell">
+    <div className={`app-shell${hasMobileModeBar ? ' has-mobile-mode-bar' : ''}`}>
       <a className="skip-link" href="#main-content">Skip to main content</a>
       <TopBar
         user={user}
@@ -709,14 +714,14 @@ export function App() {
             aria-live={toast.kind === 'error' ? 'assertive' : 'polite'}
             aria-atomic="true"
           >
-            <span>{toast.message}</span>
+            <span className="toast-message">{toast.message}</span>
             <button
               type="button"
-              className="btn-small"
+              className="btn-small toast-dismiss"
               onClick={() => setToast(null)}
               aria-label="Dismiss notification"
             >
-              Dismiss
+              <CloseIcon size={16} />
             </button>
           </div>
         )}
@@ -724,16 +729,21 @@ export function App() {
         {loading ? (
           <div className="empty-card">Loading Shrimp Room...</div>
         ) : !user ? (
-          <div className="empty-card">
-            <h2>Welcome to Shrimply Awesome (Hardcore Breeder Edition)</h2>
+          <div className="empty-card welcome-card">
+            <span className="badge badge-hardcore">HARDCORE BREEDER EDITION</span>
+            <h2>Build your shrimp rack.</h2>
             <p>
-              Build an 8-tank pixel-art shrimp rack, cycle fresh tanks, balance real water chemistry
-              (NH3, NO2, NO3, pH, GH, KH, TDS), selectively breed Neocaridina &amp; Caridina lines,
-              and sell graded colonies on the breeder market.
+              Cycle tanks, balance real water chemistry, breed show-grade lines, and sell colonies —
+              starting with a pre-cycled tank and 4 Red Cherry shrimp.
             </p>
+            <div className="welcome-points" aria-label="Game features">
+              <span className="badge">8-tank rack</span>
+              <span className="badge">Real water chemistry</span>
+              <span className="badge">Genetics &amp; grading</span>
+            </div>
             <button
               type="button"
-              className="btn-small btn-accent"
+              className="btn-small btn-accent btn-large welcome-cta"
               onClick={() => setShowAuth(true)}
             >
               Create Breeder Account / Sign In
@@ -772,6 +782,7 @@ export function App() {
                         onPointerDown={handlePointerDown}
                         onPointerMove={handlePointerMove}
                         onPointerUp={handlePointerUp}
+                        onPointerCancel={handlePointerLeave}
                         onPointerLeave={handlePointerLeave}
                       />
                     </div>
@@ -781,8 +792,8 @@ export function App() {
                         {activeTank.hasActiveZoomies ? ' · Breeding Zoomies!' : ''}
                         {actionPending ? ' · Syncing…' : ''}
                       </span>
-                      <span className="muted-note">
-                        Active Tool: <strong>{activeTool.toUpperCase()}</strong>
+                      <span className="stage-tool-chip">
+                        Tool: <strong>{activeTool.toUpperCase()}</strong>
                       </span>
                     </div>
                     <TankRosterPanel
