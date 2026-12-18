@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   VIRTUAL_HEIGHT,
   VIRTUAL_WIDTH,
@@ -18,6 +18,7 @@ import {
 import { api } from './api/client';
 import { cozyAudio } from './audio/cozyAudio';
 import { AuthModal } from './components/AuthModal';
+import { DayBook } from './components/DayBook';
 import { GradingCupModal } from './components/GradingCupModal';
 import { HardwareModal } from './components/HardwareModal';
 import { JournalModal } from './components/JournalModal';
@@ -32,7 +33,14 @@ import { ToolDock } from './components/ToolDock';
 import { WaterLogClipboard } from './components/WaterLogClipboard';
 import { WaterPrepModal } from './components/WaterPrepModal';
 import { useTankCanvas, type ActiveTool } from './hooks/useTankCanvas';
+import {
+  loadDayBookCollapsed,
+  loadInspectedTankIds,
+  saveDayBookCollapsed,
+  saveInspectedTankIds,
+} from './utils/dayBookPrefs';
 import { formatCash } from './utils/format';
+import { deriveNextSteps, type NextStep } from './utils/nextSteps';
 import type { ShopTab } from './utils/shopTabs';
 import './styles.css';
 
@@ -56,6 +64,13 @@ export function App() {
   const [selectedFoodId, setSelectedFoodId] = useState('food_basic_pellet');
   const [selectedShrimpId, setSelectedShrimpId] = useState<string | null>(null);
   const [soundEnabled, setSoundEnabled] = useState(false);
+  const [dayBookCollapsed, setDayBookCollapsed] = useState<boolean>(() =>
+    loadDayBookCollapsed(),
+  );
+  const [inspectedTankIds, setInspectedTankIds] = useState<Set<string>>(
+    () => new Set(loadInspectedTankIds()),
+  );
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const activeTankRef = useRef<TankSnapshot | null>(null);
   activeTankRef.current = activeTank;
 
@@ -68,6 +83,11 @@ export function App() {
   const [marketData, setMarketData] = useState<MarketResponse | null>(null);
   const [queuedSaleIds, setQueuedSaleIds] = useState<string[]>([]);
   const [journalData, setJournalData] = useState<JournalResponse | null>(null);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const notify = useCallback((msg: string, kind: ToastKind = 'info') => {
     toastIdRef.current += 1;
@@ -325,6 +345,28 @@ export function App() {
     setShowShop(true);
   }, []);
 
+  const toggleDayBook = useCallback(() => {
+    setDayBookCollapsed((prev) => {
+      const next = !prev;
+      saveDayBookCollapsed(next);
+      return next;
+    });
+  }, []);
+
+  const handleInspectShrimp = useCallback((shrimpId: string | null) => {
+    setSelectedShrimpId(shrimpId);
+    if (!shrimpId) return;
+    const tankId = activeTankRef.current?.id;
+    if (!tankId) return;
+    setInspectedTankIds((prev) => {
+      if (prev.has(tankId)) return prev;
+      const next = new Set(prev);
+      next.add(tankId);
+      saveInspectedTankIds([...next]);
+      return next;
+    });
+  }, []);
+
   const handleToggleSound = useCallback(() => {
     setSoundEnabled((prev) => {
       const next = !prev;
@@ -346,6 +388,35 @@ export function App() {
     setSelectedShrimpId(null);
   }, [notify]);
 
+  const handleRunNextStep = useCallback(
+    (step: NextStep) => {
+      switch (step.action.kind) {
+        case 'open_test_kit':
+          setShowTestKit(true);
+          break;
+        case 'open_water_prep':
+          setShowWaterPrep(true);
+          break;
+        case 'open_hardware':
+          setShowHardware(true);
+          break;
+        case 'open_market':
+          void handleOpenMarket();
+          break;
+        case 'open_shop':
+          openShop(step.action.tab);
+          break;
+        case 'select_tool':
+          setActiveTool(step.action.tool);
+          break;
+        case 'inspect_shrimp':
+          handleInspectShrimp(step.action.shrimpId);
+          break;
+      }
+    },
+    [handleInspectShrimp, handleOpenMarket, openShop],
+  );
+
   const {
     canvasRef,
     handlePointerDown,
@@ -356,7 +427,7 @@ export function App() {
     tank: activeTank,
     activeTool,
     selectedShrimpId,
-    onSelectShrimp: setSelectedShrimpId,
+    onSelectShrimp: handleInspectShrimp,
     onFeedAt: (x, y) => {
       void handleAction({ type: 'FEED', foodItemId: selectedFoodId, x, y });
     },
@@ -373,6 +444,28 @@ export function App() {
   const livingCount = activeTank
     ? activeTank.shrimp.filter((s) => s.status !== 'dead').length
     : 0;
+  const rackLivingCount = tanks.reduce((sum, t) => sum + t.livingCount, 0);
+  const nextSteps = useMemo(
+    () =>
+      activeTank && user
+        ? deriveNextSteps({
+            tank: activeTank,
+            user,
+            selectedFoodId,
+            nowMs,
+            hasInspectedColony: inspectedTankIds.has(activeTank.id),
+            rackLivingCount,
+          })
+        : [],
+    [
+      activeTank,
+      user,
+      selectedFoodId,
+      nowMs,
+      inspectedTankIds,
+      rackLivingCount,
+    ],
+  );
 
   return (
     <div className="app-shell">
@@ -439,6 +532,12 @@ export function App() {
             {activeTank && (
               <>
                 <OfflineGraceBanner loginGraceUntil={activeTank.loginGraceUntil} />
+                <DayBook
+                  steps={nextSteps}
+                  collapsed={dayBookCollapsed}
+                  onToggleCollapsed={toggleDayBook}
+                  onRunStep={handleRunNextStep}
+                />
                 <div className="workbench-layout">
                   <div className="stage-wrap">
                     <div className="canvas-frame">
@@ -468,7 +567,7 @@ export function App() {
                     <TankRosterPanel
                       shrimp={activeTank.shrimp}
                       selectedShrimpId={selectedShrimpId}
-                      onInspect={setSelectedShrimpId}
+                      onInspect={handleInspectShrimp}
                       onFeed={() => {
                         void handleAction({ type: 'FEED', foodItemId: selectedFoodId });
                       }}
