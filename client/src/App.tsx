@@ -55,6 +55,9 @@ import './styles.css';
 
 type ToastKind = 'info' | 'error';
 
+const ACTIVE_TANK_POLL_MS = 12_000;
+const IDLE_TANK_POLL_MS = 45_000;
+
 interface ToastNotification {
   id: number;
   message: string;
@@ -84,8 +87,11 @@ export function App() {
   const [actionPending, setActionPending] = useState(false);
   const actionGateRef = useRef(createActionGate());
   const lastScrapeConfirmRef = useRef(0);
+  const pollInFlightRef = useRef(false);
   const activeTankRef = useRef<TankSnapshot | null>(null);
   activeTankRef.current = activeTank;
+  const userId = user?.id ?? null;
+  const activeTankId = activeTank?.id ?? null;
 
   const [showAuth, setShowAuth] = useState(false);
   const [showShop, setShowShop] = useState(false);
@@ -251,25 +257,51 @@ export function App() {
     return () => window.clearInterval(id);
   }, [user, activeTank?.id, isUserActive, notifyEvents, recordEvents]);
 
-  // Periodic background sync every 45s — active only while the player is present
+  // Background sync: ~12s while actively playing, 45s while idle/hidden (never overlapping).
   useEffect(() => {
-    if (!user || !activeTank) return;
-    const id = window.setInterval(() => {
-      api
-        .getTank(activeTank.id, { active: isUserActive() })
-        .then((detail) => {
-          setUser(detail.user);
-          setActiveTank(detail.tank);
-          recordEvents(detail.events, {
-            tankId: detail.tank.id,
-            tankName: detail.tank.name,
-          });
-          notifyEvents(detail.events);
-        })
-        .catch(() => {});
-    }, 45_000);
-    return () => window.clearInterval(id);
-  }, [user, activeTank?.id, isUserActive, notifyEvents, recordEvents]);
+    if (!userId || !activeTankId) return;
+    let cancelled = false;
+    let timerId = 0;
+
+    function scheduleNext(): void {
+      if (cancelled) return;
+      const delay = isUserActive() ? ACTIVE_TANK_POLL_MS : IDLE_TANK_POLL_MS;
+      timerId = window.setTimeout(() => {
+        void runPoll();
+      }, delay);
+    }
+
+    async function runPoll(): Promise<void> {
+      if (cancelled) return;
+      const active = isUserActive();
+      if (!pollInFlightRef.current) {
+        pollInFlightRef.current = true;
+        try {
+          const detail = await api.getTank(activeTankId!, { active });
+          if (!cancelled) {
+            setUser(detail.user);
+            setActiveTank(detail.tank);
+            recordEvents(detail.events, {
+              tankId: detail.tank.id,
+              tankName: detail.tank.name,
+            });
+            notifyEvents(detail.events);
+          }
+        } catch {
+          // Ignore transient poll failures; the next tick will retry.
+        } finally {
+          pollInFlightRef.current = false;
+        }
+      }
+      scheduleNext();
+    }
+
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+    };
+  }, [userId, activeTankId, isUserActive, notifyEvents, recordEvents]);
 
   const handleSelectTank = useCallback(
     async (tankId: string) => {
@@ -706,10 +738,12 @@ export function App() {
                   <div className="workbench-side">
                     <WaterLogClipboard
                       tank={activeTank}
+                      nowMs={nowMs}
                       onOpenTestKit={() => setShowTestKit(true)}
                     />
                     <TankActivityFeed
                       entries={activityEntries}
+                      nowMs={nowMs}
                       onClear={() => setActivityEntries([])}
                     />
                   </div>

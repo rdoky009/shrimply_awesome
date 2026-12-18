@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import type { ActivityEntry, ActivityKind } from '../utils/activityLog';
+import { formatElapsedAgo } from '../utils/time';
 
 export interface TankActivityFeedProps {
   entries: readonly ActivityEntry[];
+  nowMs: number;
   onClear: () => void;
 }
 
@@ -14,7 +16,11 @@ const ACTIVITY_ICONS: Record<ActivityKind, string> = {
   info: '•',
 };
 
-export function TankActivityFeed({ entries, onClear }: TankActivityFeedProps) {
+export function TankActivityFeed({
+  entries,
+  nowMs,
+  onClear,
+}: TankActivityFeedProps) {
   const [expanded, setExpanded] = useState(false);
   const newestFirst = entries.slice().reverse();
   const visible = expanded ? newestFirst : newestFirst.slice(0, PREVIEW_ACTIVITY_COUNT);
@@ -50,10 +56,7 @@ export function TankActivityFeed({ entries, onClear }: TankActivityFeedProps) {
                       <span className="activity-tank">{entry.tankName}</span>
                     )}
                     <time dateTime={entry.timestamp}>
-                      {new Date(entry.timestamp).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
+                      {formatElapsedAgo(entry.timestamp, nowMs)}
                     </time>
                   </div>
                 </div>

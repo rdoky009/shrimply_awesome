@@ -1,27 +1,16 @@
 import {
   NH3_ACUTE_THRESHOLD,
-  STALE_TEST_HOURS,
   getSubstrateDef,
   type TankSnapshot,
   type TestableParam,
 } from '@shrimply/shared';
 import { computeTestedNh3, formatTdsReading } from '../utils/format';
+import { formatElapsedAgo, isTestReadingStale } from '../utils/time';
 
 interface WaterLogClipboardProps {
   tank: TankSnapshot;
+  nowMs: number;
   onOpenTestKit: () => void;
-}
-
-function formatAgo(iso: string): { text: string; isStale: boolean } {
-  const diffMs = Math.max(0, Date.now() - Date.parse(iso));
-  const mins = Math.floor(diffMs / 60_000);
-  const hours = diffMs / 3_600_000;
-  const isStale = hours >= STALE_TEST_HOURS;
-  if (mins < 2) return { text: 'just now', isStale };
-  if (mins < 60) return { text: `${mins}m ago`, isStale };
-  const h = Math.floor(hours);
-  if (h < 48) return { text: `${h}h ago`, isStale };
-  return { text: `${Math.floor(h / 24)}d ago`, isStale };
 }
 
 const ROWS: Array<{ key: TestableParam; label: string; unit: string }> = [
@@ -35,7 +24,7 @@ const ROWS: Array<{ key: TestableParam; label: string; unit: string }> = [
   { key: 'salinity', label: 'Salinity', unit: 'SG' },
 ];
 
-export function WaterLogClipboard({ tank, onOpenTestKit }: WaterLogClipboardProps) {
+export function WaterLogClipboard({ tank, nowMs, onOpenTestKit }: WaterLogClipboardProps) {
   const sub = getSubstrateDef(tank.substrateId);
 
   // Derive un-ionized toxic NH3 (Emerson 1975) when both TAN and pH have been tested
@@ -53,7 +42,8 @@ export function WaterLogClipboard({ tank, onOpenTestKit }: WaterLogClipboardProp
       <div className="clipboard-list">
         {ROWS.map((row) => {
           const reading = tank.lastTestedReadings[row.key];
-          const ago = reading ? formatAgo(reading.testedAt) : null;
+          const agoText = reading ? formatElapsedAgo(reading.testedAt, nowMs) : null;
+          const isStale = reading ? isTestReadingStale(reading.testedAt, nowMs) : true;
           const formattedVal = reading
             ? row.key === 'tds'
               ? formatTdsReading(reading.value, false, reading.overRange)
@@ -64,14 +54,14 @@ export function WaterLogClipboard({ tank, onOpenTestKit }: WaterLogClipboardProp
           return (
             <div
               key={row.key}
-              className={`log-row ${!reading || ago?.isStale ? 'log-row-stale' : ''}`}
+              className={`log-row ${isStale ? 'log-row-stale' : ''}`}
             >
               <span>{row.label}</span>
               <span className="log-val">
                 {reading ? (
                   <>
                     <strong>{formattedVal}</strong>
-                    <small>{ago?.text}</small>
+                    <small>{agoText}</small>
                   </>
                 ) : (
                   <em>Untested</em>
