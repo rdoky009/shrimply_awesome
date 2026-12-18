@@ -29,6 +29,7 @@ export function ToolDock({
       <button
         type="button"
         className={`dock-btn ${activeTool === 'net' ? 'dock-btn-active' : ''}`}
+        aria-pressed={activeTool === 'net'}
         onClick={() => onSelectTool('net')}
       >
         Net / Grading Cup
@@ -46,6 +47,7 @@ export function ToolDock({
         <button
           type="button"
           className={`dock-btn ${activeTool === 'feed' ? 'dock-btn-active' : ''}`}
+          aria-pressed={activeTool === 'feed'}
           onClick={() => onSelectTool('feed')}
         >
           Feed (Click Tank)
@@ -67,6 +69,7 @@ export function ToolDock({
       <button
         type="button"
         className={`dock-btn ${activeTool === 'scrape' ? 'dock-btn-active' : ''}`}
+        aria-pressed={activeTool === 'scrape'}
         onClick={() => onSelectTool('scrape')}
       >
         Algae Scraper

@@ -71,17 +71,22 @@ export function MarketModal({
   }
 
   return (
-    <Modal title={`Breeder Market — Selling from ${tank.name}`} onClose={onClose} size="xl">
-        {market.canTriggerRescue && (
-          <div className="alert-warning">
-            <strong>Low Cash &amp; Empty Colonies!</strong> Trigger your free LFS Starter Rescue
-            for emergency shrimp and test drops.{' '}
-            <button
-              type="button"
-              className="btn-small btn-accent"
-              disabled={busy}
-              onClick={onTriggerRescue}
-            >
+    <Modal
+      title={`Breeder Market — Selling from ${tank.name}`}
+      onClose={onClose}
+      closeOnBackdrop={false}
+      size="xl"
+    >
+      {market.canTriggerRescue && (
+        <div className="alert-warning">
+          <strong>Low Cash &amp; Empty Colonies!</strong> Trigger your free LFS Starter Rescue for
+          emergency shrimp and test drops.{' '}
+          <button
+            type="button"
+            className="btn-small btn-accent"
+            disabled={busy}
+            onClick={onTriggerRescue}
+          >
             Claim Free LFS Rescue
           </button>
         </div>

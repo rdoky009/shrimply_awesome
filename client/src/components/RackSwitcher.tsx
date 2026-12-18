@@ -38,11 +38,12 @@ export function RackSwitcher({
             key={t.id}
             type="button"
             className={`rack-tab ${active ? 'rack-tab-active' : ''}`}
+            aria-current={active ? 'page' : undefined}
             onClick={() => onSelectTank(t.id)}
           >
             <span className="rack-tab-title">
               <span className="vessel-icon" title={vessel?.displayName ?? t.vesselId}>
-                ▭ {vesselBadge}
+                <span aria-hidden="true">▭</span> {vesselBadge}
               </span>{' '}
               #{t.rackSlot} {t.name}
             </span>
@@ -50,14 +51,19 @@ export function RackSwitcher({
               <span className={`cycle-pill ${t.isCycled ? 'cycle-ok' : 'cycle-pending'}`}>
                 {t.isCycled ? 'Cycled' : 'Cycling...'}
               </span>
-              <span>{t.livingCount} 🦐</span>
+              <span>
+                {t.livingCount} <span aria-hidden="true">🦐</span>
+                <span className="sr-only"> shrimp</span>
+              </span>
               {t.liveTemp !== null && <span>{t.liveTemp.toFixed(1)}°C</span>}
               {t.hasWarning && (
                 <span
                   className={`warn-dot ${t.warningSeverity === 'amber' ? 'warn-dot-amber' : 'warn-dot-red'}`}
+                  role="img"
+                  aria-label={t.warningReason ?? 'Attention needed'}
                   title={t.warningReason ?? 'Attention needed'}
                 >
-                  !
+                  <span aria-hidden="true">!</span>
                 </span>
               )}
             </span>
@@ -80,7 +86,11 @@ export function RackSwitcher({
       )}
 
       {showAdd && (
-        <Modal title="Commission New Tank (Uncycled)" onClose={() => setShowAdd(false)}>
+        <Modal
+          title="Commission New Tank (Uncycled)"
+          onClose={() => setShowAdd(false)}
+          closeOnBackdrop={false}
+        >
           <CommissionTankForm
             key={tanks.length}
             user={user}

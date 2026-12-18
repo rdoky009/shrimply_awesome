@@ -34,8 +34,9 @@ export function JournalModal({ journal, onClose }: JournalModalProps) {
               <div className="shop-card-top">
                 <span
                   className="color-swatch"
+                  aria-hidden="true"
                   style={{
-                    background: entry ? getPlaceholderColor(sp.assetKey) : '#A5A5A5',
+                    background: entry ? getPlaceholderColor(sp.assetKey) : 'var(--swatch-locked)',
                   }}
                 />
                 <strong>{entry ? sp.displayName : '???'}</strong>

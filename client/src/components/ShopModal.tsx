@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   CONSUMABLE_CATALOG,
   DECOR_CATALOG,
@@ -19,7 +19,16 @@ import { formatCash } from '../utils/format';
 import { CommissionTankForm } from './CommissionTankForm';
 import { Modal } from './Modal';
 
-type ShopTab = 'broodstock' | 'hardware' | 'substrates' | 'chem' | 'food' | 'vessels' | 'decor';
+const SHOP_TABS = [
+  ['broodstock', 'Broodstock'],
+  ['hardware', 'Hardware'],
+  ['substrates', 'Substrates'],
+  ['chem', 'Test & Water Chem'],
+  ['food', 'Food, Botanicals & Ship'],
+  ['vessels', 'Vessels'],
+  ['decor', 'Plants, Decor & Hats'],
+] as const;
+type ShopTab = (typeof SHOP_TABS)[number][0];
 
 interface ShopModalProps {
   user: UserProfile;
@@ -49,7 +58,7 @@ function ShopItemCard({
     <div className="shop-card">
       <div className="shop-card-top">
         {swatchColor !== undefined && (
-          <span className="color-swatch" style={{ background: swatchColor }} />
+          <span className="color-swatch" aria-hidden="true" style={{ background: swatchColor }} />
         )}
         <strong>{title}</strong>
         <span>{formatCash(priceCents)}</span>
@@ -97,6 +106,34 @@ export function ShopModal({
   const [tab, setTab] = useState<ShopTab>('broodstock');
   const [busyId, setBusyId] = useState<string | null>(null);
   const busy = busyId !== null;
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    let nextIndex: number;
+    switch (event.key) {
+      case 'ArrowRight':
+      case 'ArrowDown':
+        nextIndex = (index + 1) % SHOP_TABS.length;
+        break;
+      case 'ArrowLeft':
+      case 'ArrowUp':
+        nextIndex = (index - 1 + SHOP_TABS.length) % SHOP_TABS.length;
+        break;
+      case 'Home':
+        nextIndex = 0;
+        break;
+      case 'End':
+        nextIndex = SHOP_TABS.length - 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    const nextTab = SHOP_TABS[nextIndex];
+    if (!nextTab) return;
+    setTab(nextTab[0]);
+    tabRefs.current[nextIndex]?.focus();
+  }
 
   async function handleBuy(
     itemType: ShopItemType,
@@ -115,32 +152,38 @@ export function ShopModal({
     <Modal
       title={`Breeder Supply Shop — Cash: ${formatCash(user.cashCents)}`}
       onClose={onClose}
+      closeOnBackdrop={false}
       size="xl"
     >
-      <div className="tab-strip">
-        {(
-          [
-            ['broodstock', 'Broodstock'],
-            ['hardware', 'Hardware'],
-            ['substrates', 'Substrates'],
-            ['chem', 'Test & Water Chem'],
-            ['food', 'Food, Botanicals & Ship'],
-            ['vessels', 'Vessels'],
-            ['decor', 'Plants, Decor & Hats'],
-          ] as const
-        ).map(([key, label]) => (
+      <div className="tab-strip" role="tablist" aria-label="Shop categories">
+        {SHOP_TABS.map(([key, label], index) => (
           <button
             key={key}
+            ref={(el) => {
+              tabRefs.current[index] = el;
+            }}
             type="button"
+            role="tab"
+            id={`shop-tab-${key}`}
             className={`btn-small ${tab === key ? 'btn-accent' : ''}`}
+            aria-selected={tab === key}
+            aria-controls="shop-panel"
+            tabIndex={tab === key ? 0 : -1}
             onClick={() => setTab(key)}
+            onKeyDown={(event) => handleTabKeyDown(event, index)}
           >
             {label}
           </button>
         ))}
       </div>
 
-      <div className="shop-grid">
+      <div
+        className="shop-grid"
+        id="shop-panel"
+        role="tabpanel"
+        aria-labelledby={`shop-tab-${tab}`}
+        tabIndex={0}
+      >
         {tab === 'broodstock' &&
           SPECIES_CATALOG.filter((s) => s.shopPriceCents !== null).map((sp) => {
             const price = sp.shopPriceCents!;
@@ -308,7 +351,7 @@ export function ShopModal({
             {HAT_CATALOG.map((h) => (
               <ShopItemCard
                 key={h.hatId}
-                title={`🎩 ${h.displayName}`}
+                title={h.displayName}
                 priceCents={h.priceCents}
                 swatchColor={getPlaceholderColor(h.assetKey)}
                 description={h.description}

@@ -36,6 +36,7 @@ export function HardwareModal({ user, tank, onAction, onClose }: HardwareModalPr
     <Modal
       title={`Hardware, Botanicals & Aquascape — ${tank.name}`}
       onClose={onClose}
+      closeOnBackdrop={false}
       size="wide"
     >
       <section className="panel-section">
@@ -43,6 +44,7 @@ export function HardwareModal({ user, tank, onAction, onClose }: HardwareModalPr
         <div className="inline-row">
           <input
             type="text"
+            aria-label="Tank name"
             value={tankName}
             maxLength={40}
             onChange={(e) => setTankName(e.target.value)}
@@ -142,6 +144,7 @@ export function HardwareModal({ user, tank, onAction, onClose }: HardwareModalPr
                 <button
                   type="button"
                   className="btn-small"
+                  aria-label="Move Left"
                   title="Move Left"
                   onClick={() =>
                     onAction({
@@ -152,11 +155,12 @@ export function HardwareModal({ user, tank, onAction, onClose }: HardwareModalPr
                     })
                   }
                 >
-                  ←
+                  <span aria-hidden="true">←</span>
                 </button>
                 <button
                   type="button"
                   className="btn-small"
+                  aria-label="Move Right"
                   title="Move Right"
                   onClick={() =>
                     onAction({
@@ -167,23 +171,25 @@ export function HardwareModal({ user, tank, onAction, onClose }: HardwareModalPr
                     })
                   }
                 >
-                  →
+                  <span aria-hidden="true">→</span>
                 </button>
                 <button
                   type="button"
                   className="btn-small"
+                  aria-label="Flip horizontally"
                   title="Flip horizontally"
                   onClick={() => onAction({ type: 'FLIP_DECOR', placedDecorId: d.id })}
                 >
-                  ⇄
+                  <span aria-hidden="true">⇄</span>
                 </button>
                 <button
                   type="button"
                   className="btn-small"
-                  onClick={() => onAction({ type: 'REMOVE_DECOR', placedDecorId: d.id })}
+                  aria-label="Remove back to inventory"
                   title="Remove back to inventory"
+                  onClick={() => onAction({ type: 'REMOVE_DECOR', placedDecorId: d.id })}
                 >
-                  ✕
+                  <span aria-hidden="true">✕</span>
                 </button>
               </div>
             );

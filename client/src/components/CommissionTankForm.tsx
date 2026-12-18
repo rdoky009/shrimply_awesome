@@ -33,6 +33,7 @@ export function CommissionTankForm({
   const totalCost = getTankCommissionCostCents(vesselId, substrateId);
 
   async function handleCreate() {
+    if (busy) return;
     setBusy(true);
     try {
       await onCommissionTank({
@@ -41,6 +42,8 @@ export function CommissionTankForm({
         substrateId,
       });
       onSuccess?.();
+    } catch {
+      // App.handleCommissionTank already shows an error toast on failure.
     } finally {
       setBusy(false);
     }

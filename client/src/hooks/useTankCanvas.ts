@@ -49,6 +49,8 @@ export function useTankCanvas({
   const scrapedCellsRef = useRef<Set<number>>(new Set());
   const eatCooldownRef = useRef<Map<string, number>>(new Map());
   const onEatPelletRef = useRef(onEatPellet);
+  const scrapeVersionRef = useRef(0);
+  const reducedMotionRef = useRef(false);
 
   tankRef.current = tank;
   selectedRef.current = selectedShrimpId;
@@ -58,42 +60,124 @@ export function useTankCanvas({
   // Reset locally scrubbed algae cells when switching tanks or when algae clears
   useEffect(() => {
     scrapedCellsRef.current.clear();
+    scrapeVersionRef.current += 1;
   }, [tank?.id]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const syncReducedMotion = (matches: boolean) => {
+      reducedMotionRef.current = matches;
+    };
+    syncReducedMotion(mediaQuery.matches);
+    const onChange = (event: MediaQueryListEvent) => {
+      syncReducedMotion(event.matches);
+    };
+    mediaQuery.addEventListener('change', onChange);
+    return () => {
+      mediaQuery.removeEventListener('change', onChange);
+    };
+  }, []);
 
   useEffect(() => {
     let rafId = 0;
     let lastTime = performance.now();
+    let lastRenderedTank: TankSnapshot | null = null;
+    let lastRenderedCanvas: HTMLCanvasElement | null = null;
+    let lastRenderedSelected: string | null = null;
+    let lastRenderedHovered: string | null = null;
+    let lastRenderedTool: ActiveTool | null = null;
+    let lastRenderedScrapeVersion = -1;
+    let wasReducedMotion = false;
 
     const loop = (now: number) => {
-      const dt = Math.min(0.05, (now - lastTime) / 1000);
-      lastTime = now;
+      rafId = requestAnimationFrame(loop);
+
+      if (typeof document !== 'undefined' && document.hidden) {
+        lastTime = now;
+        return;
+      }
 
       const currentTank = tankRef.current;
       const canvas = canvasRef.current;
-      if (currentTank && canvas) {
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          updateVisualPoses(
-            currentTank,
-            posesRef.current,
-            bubblesRef.current,
-            dt,
-            eatCooldownRef.current,
-            (pelletId, shrimpId) => onEatPelletRef.current(pelletId, shrimpId),
-          );
-          renderTankCanvas(ctx, {
-            tank: currentTank,
-            poses: posesRef.current,
-            bubbles: bubblesRef.current,
-            selectedShrimpId: selectedRef.current,
-            hoveredShrimpId: hoveredShrimpIdRef.current,
-            scrapedAlgaeCells: scrapedCellsRef.current,
-            timeSec: now / 1000,
-          });
-        }
+      if (!currentTank || !canvas) {
+        lastTime = now;
+        return;
       }
 
-      rafId = requestAnimationFrame(loop);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        lastTime = now;
+        return;
+      }
+
+      if (reducedMotionRef.current) {
+        lastTime = now;
+        const selectedId = selectedRef.current;
+        const hoveredId = hoveredShrimpIdRef.current;
+        const tool = toolRef.current;
+        const scrapeVersion = scrapeVersionRef.current;
+        const dirty =
+          !wasReducedMotion ||
+          currentTank !== lastRenderedTank ||
+          canvas !== lastRenderedCanvas ||
+          selectedId !== lastRenderedSelected ||
+          hoveredId !== lastRenderedHovered ||
+          tool !== lastRenderedTool ||
+          scrapeVersion !== lastRenderedScrapeVersion;
+
+        if (!dirty) return;
+
+        wasReducedMotion = true;
+        lastRenderedTank = currentTank;
+        lastRenderedCanvas = canvas;
+        lastRenderedSelected = selectedId;
+        lastRenderedHovered = hoveredId;
+        lastRenderedTool = tool;
+        lastRenderedScrapeVersion = scrapeVersion;
+        bubblesRef.current.length = 0;
+
+        updateVisualPoses(
+          currentTank,
+          posesRef.current,
+          bubblesRef.current,
+          0,
+          eatCooldownRef.current,
+          (pelletId, shrimpId) => onEatPelletRef.current(pelletId, shrimpId),
+        );
+        renderTankCanvas(ctx, {
+          tank: currentTank,
+          poses: posesRef.current,
+          bubbles: bubblesRef.current,
+          selectedShrimpId: selectedId,
+          hoveredShrimpId: hoveredId,
+          scrapedAlgaeCells: scrapedCellsRef.current,
+          timeSec: 0,
+        });
+        return;
+      }
+
+      wasReducedMotion = false;
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      updateVisualPoses(
+        currentTank,
+        posesRef.current,
+        bubblesRef.current,
+        dt,
+        eatCooldownRef.current,
+        (pelletId, shrimpId) => onEatPelletRef.current(pelletId, shrimpId),
+      );
+      renderTankCanvas(ctx, {
+        tank: currentTank,
+        poses: posesRef.current,
+        bubbles: bubblesRef.current,
+        selectedShrimpId: selectedRef.current,
+        hoveredShrimpId: hoveredShrimpIdRef.current,
+        scrapedAlgaeCells: scrapedCellsRef.current,
+        timeSec: now / 1000,
+      });
     };
 
     rafId = requestAnimationFrame(loop);
@@ -131,6 +215,7 @@ export function useTankCanvas({
     const { key: cellKey } = pointToAlgaeCell(x, y, b, waterY);
     const newlyScrubbed = !scrapedCellsRef.current.has(cellKey);
     scrapedCellsRef.current.add(cellKey);
+    if (newlyScrubbed) scrapeVersionRef.current += 1;
 
     const now = Date.now();
     if (newlyScrubbed && now - lastScrapeMsRef.current > 350) {
@@ -232,6 +317,9 @@ function updateVisualPoses(
       continue;
     }
 
+    // Static frame (e.g. reduced motion): poses exist for hit-testing, but nothing drifts.
+    if (dt <= 0) continue;
+
     // Planktonic zoea larvae (Opae Ula) drift suspended in the water column!
     const sp = getSpeciesDef(s.speciesId);
     const isPlanktonicLarva =
@@ -290,6 +378,8 @@ function updateVisualPoses(
       }
     }
   }
+
+  if (dt <= 0) return;
 
   // Update rising air-driven filter bubbles (Sponge & UGF filters; HOB has no air uplift)
   const filterEq = tank.equipment.find((e) => e.slot === 'filter');

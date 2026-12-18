@@ -70,6 +70,15 @@ export function WaterPrepModal({
     (selectedMix.requiresSulawesi85Prep
       ? hasSulawesi85Ready
       : !selectedMix.requiredItemId || (user.inventory[selectedMix.requiredItemId] ?? 0) > 0);
+  const mixDisabledReason = canUseMix
+    ? null
+    : selectedMix.requiresRodi && !user.hasRodiUnit
+      ? 'Needs an Under-Sink RO/DI Unit — buy one in the Shop.'
+      : selectedMix.requiresSulawesi85Prep
+        ? 'Needs prepped Sulawesi 8.5 batches — start CO₂ prep in the panel below.'
+        : selectedMix.requiredItemId && (user.inventory[selectedMix.requiredItemId] ?? 0) <= 0
+          ? 'Missing the required water-treatment item in inventory — buy more in the Shop.'
+          : 'This water mix is unavailable.';
 
   const shockPreview = previewWaterChangeFromReadings(
     {
@@ -96,7 +105,12 @@ export function WaterPrepModal({
   const mixIsBrackish = isBrackishTds(selectedMix.tds);
 
   return (
-    <Modal title={`Water Prep & Cycling — ${tank.name}`} onClose={onClose} size="wide">
+    <Modal
+      title={`Water Prep & Cycling — ${tank.name}`}
+      onClose={onClose}
+      closeOnBackdrop={false}
+      size="wide"
+    >
       <section className="panel-section">
         <h3>Partial Water Change</h3>
         <div className="inline-row">
@@ -185,6 +199,9 @@ export function WaterPrepModal({
         >
           Perform {percent}% Water Change
         </button>
+        {!canUseMix && mixDisabledReason && (
+          <p className="muted-note">{mixDisabledReason}</p>
+        )}
       </section>
 
       <section className="panel-section">
@@ -273,7 +290,11 @@ export function WaterPrepModal({
 
         {matureDonorTanks.length > 0 && (
           <div className="inline-row" style={{ marginTop: 8 }}>
-            <select value={seedSourceId} onChange={(e) => setSeedSourceId(e.target.value)}>
+            <select
+              aria-label="Mature donor tank"
+              value={seedSourceId}
+              onChange={(e) => setSeedSourceId(e.target.value)}
+            >
               {matureDonorTanks.map((t) => (
                 <option key={t.id} value={t.id}>
                   Squeeze mature sponge from #{t.rackSlot} {t.name}
@@ -298,6 +319,7 @@ export function WaterPrepModal({
           <div className="inline-row">
             <input
               type="number"
+              aria-label="Target temperature in Celsius"
               min={19}
               max={29.5}
               step={0.5}
@@ -324,7 +346,11 @@ export function WaterPrepModal({
           </p>
         )}
         <div className="inline-row">
-          <select value={resetSubId} onChange={(e) => setResetSubId(e.target.value)}>
+          <select
+            aria-label="Substrate for reset"
+            value={resetSubId}
+            onChange={(e) => setResetSubId(e.target.value)}
+          >
             {SUBSTRATE_CATALOG.map((s) => (
               <option key={s.substrateId} value={s.substrateId}>
                 {s.displayName} (Owned: {user.inventory[s.substrateId] ?? 0})

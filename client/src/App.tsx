@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   VIRTUAL_HEIGHT,
   VIRTUAL_WIDTH,
+  getConsumableDef,
   tickTankSnapshotTimers,
   type BuyItemRequest,
   type CommissionTankRequest,
@@ -24,6 +25,7 @@ import { MarketModal } from './components/MarketModal';
 import { OfflineGraceBanner } from './components/OfflineGraceBanner';
 import { RackSwitcher } from './components/RackSwitcher';
 import { ShopModal } from './components/ShopModal';
+import { TankRosterPanel } from './components/TankRosterPanel';
 import { TestKitModal } from './components/TestKitModal';
 import { TopBar } from './components/TopBar';
 import { ToolDock } from './components/ToolDock';
@@ -33,12 +35,21 @@ import { useTankCanvas, type ActiveTool } from './hooks/useTankCanvas';
 import { formatCash } from './utils/format';
 import './styles.css';
 
+type ToastKind = 'info' | 'error';
+
+interface ToastNotification {
+  id: number;
+  message: string;
+  kind: ToastKind;
+}
+
 export function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [tanks, setTanks] = useState<TankSummary[]>([]);
   const [activeTank, setActiveTank] = useState<TankSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastNotification | null>(null);
+  const toastIdRef = useRef(0);
 
   const [activeTool, setActiveTool] = useState<ActiveTool>('net');
   const [selectedFoodId, setSelectedFoodId] = useState('food_basic_pellet');
@@ -56,8 +67,9 @@ export function App() {
   const [queuedSaleIds, setQueuedSaleIds] = useState<string[]>([]);
   const [journalData, setJournalData] = useState<JournalResponse | null>(null);
 
-  const notify = useCallback((msg: string) => {
-    setToast(msg);
+  const notify = useCallback((msg: string, kind: ToastKind = 'info') => {
+    toastIdRef.current += 1;
+    setToast({ id: toastIdRef.current, message: msg, kind });
   }, []);
 
   const notifyLastEvent = useCallback(
@@ -99,8 +111,11 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!toast) return;
-    const t = window.setTimeout(() => setToast(null), 5000);
+    if (!toast || toast.kind !== 'info') return;
+    const toastId = toast.id;
+    const t = window.setTimeout(() => {
+      setToast((current) => (current && current.id === toastId ? null : current));
+    }, 5000);
     return () => window.clearTimeout(t);
   }, [toast]);
 
@@ -183,7 +198,7 @@ export function App() {
         setSelectedShrimpId(null);
         notifyLastEvent(detail.events);
       } catch (err) {
-        notify(err instanceof Error ? err.message : 'Failed to load tank');
+        notify(err instanceof Error ? err.message : 'Failed to load tank', 'error');
       }
     },
     [notify, notifyLastEvent],
@@ -201,7 +216,7 @@ export function App() {
         notifyLastEvent(detail.events);
         return true;
       } catch (err) {
-        notify(err instanceof Error ? err.message : 'Action failed');
+        notify(err instanceof Error ? err.message : 'Action failed', 'error');
         return false;
       }
     },
@@ -218,7 +233,9 @@ export function App() {
         setTanks(rack.tanks);
         notify(`Commissioned ${detail.tank.name} (Uncycled)!`);
       } catch (err) {
-        notify(err instanceof Error ? err.message : 'Failed to commission tank');
+        const message = err instanceof Error ? err.message : 'Failed to commission tank';
+        notify(message, 'error');
+        throw err instanceof Error ? err : new Error(message);
       }
     },
     [notify],
@@ -234,7 +251,7 @@ export function App() {
         setTanks(rack.tanks);
         notify(res.message);
       } catch (err) {
-        notify(err instanceof Error ? err.message : 'Purchase failed');
+        notify(err instanceof Error ? err.message : 'Purchase failed', 'error');
       }
     },
     [notify],
@@ -247,7 +264,7 @@ export function App() {
       setMarketData(m);
       notifyLastEvent(m.events);
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Failed to load market');
+      notify(err instanceof Error ? err.message : 'Failed to load market', 'error');
     }
   }, [notify, notifyLastEvent]);
 
@@ -267,7 +284,7 @@ export function App() {
         );
         return true;
       } catch (err) {
-        notify(err instanceof Error ? err.message : 'Sale failed');
+        notify(err instanceof Error ? err.message : 'Sale failed', 'error');
         return false;
       }
     },
@@ -284,7 +301,7 @@ export function App() {
       setMarketData(m);
       notifyLastEvent(res.events);
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Rescue failed');
+      notify(err instanceof Error ? err.message : 'Rescue failed', 'error');
     }
   }, [notify, notifyLastEvent]);
 
@@ -293,7 +310,7 @@ export function App() {
       const j = await api.getJournal();
       setJournalData(j);
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Failed to load journal');
+      notify(err instanceof Error ? err.message : 'Failed to load journal', 'error');
     }
   }, [notify]);
 
@@ -306,12 +323,17 @@ export function App() {
   }, []);
 
   const handleLogout = useCallback(async () => {
-    await api.logout();
+    try {
+      await api.logout();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to log out', 'error');
+      return;
+    }
     setUser(null);
     setTanks([]);
     setActiveTank(null);
     setSelectedShrimpId(null);
-  }, []);
+  }, [notify]);
 
   const {
     canvasRef,
@@ -337,9 +359,13 @@ export function App() {
 
   const selectedShrimp =
     activeTank?.shrimp.find((s) => s.id === selectedShrimpId) ?? null;
+  const livingCount = activeTank
+    ? activeTank.shrimp.filter((s) => s.status !== 'dead').length
+    : 0;
 
   return (
     <div className="app-shell">
+      <a className="skip-link" href="#main-content">Skip to main content</a>
       <TopBar
         user={user}
         soundEnabled={soundEnabled}
@@ -351,92 +377,129 @@ export function App() {
         onLogout={handleLogout}
       />
 
-      {toast && <div className="toast-banner">{toast}</div>}
-
-      {loading ? (
-        <div className="empty-card">Loading Shrimp Room...</div>
-      ) : !user ? (
-        <div className="empty-card">
-          <h2>Welcome to Shrimply Awesome (Hardcore Breeder Edition)</h2>
-          <p>
-            Build an 8-tank pixel-art shrimp rack, cycle fresh tanks, balance real water chemistry
-            (NH3, NO2, NO3, pH, GH, KH, TDS), selectively breed Neocaridina &amp; Caridina lines,
-            and sell graded colonies on the breeder market.
-          </p>
-          <button
-            type="button"
-            className="btn-small btn-accent"
-            onClick={() => setShowAuth(true)}
+      <main id="main-content" tabIndex={-1}>
+        {toast && (
+          <div
+            className={`toast-banner${toast.kind === 'error' ? ' toast-error' : ''}`}
+            role={toast.kind === 'error' ? 'alert' : 'status'}
+            aria-live={toast.kind === 'error' ? 'assertive' : 'polite'}
+            aria-atomic="true"
           >
-            Create Breeder Account / Sign In
-          </button>
-        </div>
-      ) : (
-        <>
-          <RackSwitcher
-            user={user}
-            tanks={tanks}
-            activeTankId={activeTank?.id ?? null}
-            onSelectTank={handleSelectTank}
-            onCommissionTank={handleCommissionTank}
-          />
+            <span>{toast.message}</span>
+            <button
+              type="button"
+              className="btn-small"
+              onClick={() => setToast(null)}
+              aria-label="Dismiss notification"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
-          {activeTank && (
-            <>
-              <OfflineGraceBanner loginGraceUntil={activeTank.loginGraceUntil} />
-              <div className="workbench-layout">
-                <div className="stage-wrap">
-                  <div className="canvas-frame">
-                    <canvas
-                      ref={canvasRef}
-                      width={VIRTUAL_WIDTH}
-                      height={VIRTUAL_HEIGHT}
-                      className="pixel-canvas"
-                      onPointerDown={handlePointerDown}
-                      onPointerMove={handlePointerMove}
-                      onPointerUp={handlePointerUp}
-                      onPointerLeave={handlePointerLeave}
+        {loading ? (
+          <div className="empty-card">Loading Shrimp Room...</div>
+        ) : !user ? (
+          <div className="empty-card">
+            <h2>Welcome to Shrimply Awesome (Hardcore Breeder Edition)</h2>
+            <p>
+              Build an 8-tank pixel-art shrimp rack, cycle fresh tanks, balance real water chemistry
+              (NH3, NO2, NO3, pH, GH, KH, TDS), selectively breed Neocaridina &amp; Caridina lines,
+              and sell graded colonies on the breeder market.
+            </p>
+            <button
+              type="button"
+              className="btn-small btn-accent"
+              onClick={() => setShowAuth(true)}
+            >
+              Create Breeder Account / Sign In
+            </button>
+          </div>
+        ) : (
+          <>
+            <RackSwitcher
+              user={user}
+              tanks={tanks}
+              activeTankId={activeTank?.id ?? null}
+              onSelectTank={handleSelectTank}
+              onCommissionTank={handleCommissionTank}
+            />
+
+            {activeTank && (
+              <>
+                <OfflineGraceBanner loginGraceUntil={activeTank.loginGraceUntil} />
+                <div className="workbench-layout">
+                  <div className="stage-wrap">
+                    <div className="canvas-frame">
+                      <canvas
+                        ref={canvasRef}
+                        width={VIRTUAL_WIDTH}
+                        height={VIRTUAL_HEIGHT}
+                        className="pixel-canvas"
+                        data-tool={activeTool}
+                        role="img"
+                        aria-label={`${activeTank.name} aquarium view with ${livingCount} living shrimp. Use the tank roster below to inspect shrimp, feed, or scrape algae.`}
+                        onPointerDown={handlePointerDown}
+                        onPointerMove={handlePointerMove}
+                        onPointerUp={handlePointerUp}
+                        onPointerLeave={handlePointerLeave}
+                      />
+                    </div>
+                    <div className="stage-caption">
+                      <span>
+                        <strong>{activeTank.name}</strong> · {livingCount} living shrimp
+                        {activeTank.hasActiveZoomies ? ' · Breeding Zoomies!' : ''}
+                      </span>
+                      <span className="muted-note">
+                        Active Tool: <strong>{activeTool.toUpperCase()}</strong>
+                      </span>
+                    </div>
+                    <TankRosterPanel
+                      shrimp={activeTank.shrimp}
+                      selectedShrimpId={selectedShrimpId}
+                      onInspect={setSelectedShrimpId}
+                      onFeed={() => {
+                        void handleAction({ type: 'FEED', foodItemId: selectedFoodId });
+                      }}
+                      onScrape={() => {
+                        void handleAction({ type: 'SCRAPE_ALGAE', amount: 12 });
+                      }}
+                      foodLabel={getConsumableDef(selectedFoodId)?.displayName}
                     />
                   </div>
-                  <div className="stage-caption">
-                    <span>
-                      <strong>{activeTank.name}</strong> ·{' '}
-                      {activeTank.shrimp.filter((s) => s.status !== 'dead').length} living shrimp
-                      {activeTank.hasActiveZoomies ? ' · Breeding Zoomies!' : ''}
-                    </span>
-                    <span className="muted-note">
-                      Active Tool: <strong>{activeTool.toUpperCase()}</strong>
-                    </span>
-                  </div>
+
+                  <WaterLogClipboard
+                    tank={activeTank}
+                    onOpenTestKit={() => setShowTestKit(true)}
+                  />
                 </div>
 
-                <WaterLogClipboard
-                  tank={activeTank}
+                <ToolDock
+                  user={user}
+                  activeTool={activeTool}
+                  selectedFoodId={selectedFoodId}
+                  onSelectTool={setActiveTool}
+                  onSelectFood={setSelectedFoodId}
                   onOpenTestKit={() => setShowTestKit(true)}
+                  onOpenWaterPrep={() => setShowWaterPrep(true)}
+                  onOpenHardware={() => setShowHardware(true)}
                 />
-              </div>
-
-              <ToolDock
-                user={user}
-                activeTool={activeTool}
-                selectedFoodId={selectedFoodId}
-                onSelectTool={setActiveTool}
-                onSelectFood={setSelectedFoodId}
-                onOpenTestKit={() => setShowTestKit(true)}
-                onOpenWaterPrep={() => setShowWaterPrep(true)}
-                onOpenHardware={() => setShowHardware(true)}
-              />
-            </>
-          )}
-        </>
-      )}
+              </>
+            )}
+          </>
+        )}
+      </main>
 
       {showAuth && (
         <AuthModal
           onSuccess={async (u) => {
             setUser(u);
             setShowAuth(false);
-            await loadRackAndSelect();
+            try {
+              await loadRackAndSelect();
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Failed to load your shrimp rack', 'error');
+            }
           }}
           onClose={() => setShowAuth(false)}
         />

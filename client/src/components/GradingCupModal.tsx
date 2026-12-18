@@ -74,6 +74,7 @@ export function GradingCupModal({
         </>
       }
       onClose={onClose}
+      closeOnBackdrop={false}
     >
       {shrimp.status === 'wrod_warning' && (
         <div className="alert-danger">
@@ -137,10 +138,18 @@ export function GradingCupModal({
               <span>{bar.label}</span>
               <strong>{bar.value}%</strong>
             </div>
-            <div className="stat-bar-track">
+            <div
+              className="stat-bar-track"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.max(0, Math.min(100, bar.value))}
+              aria-label={`${bar.label} ${bar.value}%`}
+            >
               <div
                 className={`stat-bar-fill ${bar.cls}`}
                 style={{ width: `${Math.max(0, Math.min(100, bar.value))}%` }}
+                aria-hidden="true"
               />
             </div>
           </div>
@@ -164,6 +173,7 @@ export function GradingCupModal({
           <div className="panel-section">
             <div className="inline-row">
               <input
+                aria-label="Shrimp nickname"
                 placeholder="Give nickname..."
                 value={nickname}
                 maxLength={24}
@@ -183,7 +193,11 @@ export function GradingCupModal({
             <div className="panel-section">
               <h3>Transfer / Cull to Another Tank</h3>
               <div className="inline-row">
-                <select value={targetTankId} onChange={(e) => setTargetTankId(e.target.value)}>
+                <select
+                  aria-label="Destination tank"
+                  value={targetTankId}
+                  onChange={(e) => setTargetTankId(e.target.value)}
+                >
                   {otherTanks.map((t) => (
                     <option key={t.id} value={t.id}>
                       #{t.rackSlot} {t.name} ({t.isCycled ? 'Cycled' : 'Uncycled'})
