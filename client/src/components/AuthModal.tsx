@@ -103,7 +103,7 @@ export function AuthModal({ onSuccess, onClose }: AuthModalProps) {
             {showPassword ? 'Hide' : 'Show'}
           </button>
         </div>
-        <div className="modal-footer-row">
+        <div className="modal-footer-row auth-footer">
           <button type="button" className="btn-small" onClick={toggleMode}>
             {mode === 'register' ? 'Have an account? Sign In' : 'Need an account? Register'}
           </button>

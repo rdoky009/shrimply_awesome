@@ -6,6 +6,7 @@ import {
 } from '@shrimply/shared';
 import { computeTestedNh3, formatTdsReading } from '../utils/format';
 import { formatElapsedAgo, isTestReadingStale } from '../utils/time';
+import { TestIcon } from './icons';
 
 interface WaterLogClipboardProps {
   tank: TankSnapshot;
@@ -13,15 +14,15 @@ interface WaterLogClipboardProps {
   onOpenTestKit: () => void;
 }
 
-const ROWS: Array<{ key: TestableParam; label: string; unit: string }> = [
-  { key: 'ammonia', label: 'TAN (NH3/NH4+)', unit: 'ppm' },
-  { key: 'nitrite', label: 'NO2 (Nitrite)', unit: 'ppm' },
-  { key: 'nitrate', label: 'NO3 (Nitrate)', unit: 'ppm' },
-  { key: 'ph', label: 'pH', unit: '' },
-  { key: 'gh', label: 'GH', unit: 'dGH' },
-  { key: 'kh', label: 'KH', unit: 'dKH' },
-  { key: 'tds', label: 'TDS', unit: 'ppm' },
-  { key: 'salinity', label: 'Salinity', unit: 'SG' },
+const ROWS: Array<{ key: TestableParam; shortLabel: string; detail: string; unit: string }> = [
+  { key: 'ammonia', shortLabel: 'TAN', detail: 'NH3/NH4+', unit: 'ppm' },
+  { key: 'nitrite', shortLabel: 'NO2', detail: 'Nitrite', unit: 'ppm' },
+  { key: 'nitrate', shortLabel: 'NO3', detail: 'Nitrate', unit: 'ppm' },
+  { key: 'ph', shortLabel: 'pH', detail: 'Acidity', unit: '' },
+  { key: 'gh', shortLabel: 'GH', detail: 'General Hardness', unit: 'dGH' },
+  { key: 'kh', shortLabel: 'KH', detail: 'Carbonate Hardness', unit: 'dKH' },
+  { key: 'tds', shortLabel: 'TDS', detail: 'Total Dissolved', unit: 'ppm' },
+  { key: 'salinity', shortLabel: 'Salinity', detail: 'Brackish SG', unit: 'SG' },
 ];
 
 export function WaterLogClipboard({ tank, nowMs, onOpenTestKit }: WaterLogClipboardProps) {
@@ -29,17 +30,21 @@ export function WaterLogClipboard({ tank, nowMs, onOpenTestKit }: WaterLogClipbo
 
   // Derive un-ionized toxic NH3 (Emerson 1975) when both TAN and pH have been tested
   const derivedNh3 = computeTestedNh3(tank);
+  const nh3IsToxic = derivedNh3 !== null && derivedNh3 >= NH3_ACUTE_THRESHOLD;
 
   return (
-    <aside className="clipboard-panel">
+    <aside className="clipboard-panel" aria-label="Water log">
       <div className="clipboard-header">
-        <strong>WATER LOG</strong>
+        <div className="clipboard-title">
+          <TestIcon size={16} />
+          <strong>WATER LOG</strong>
+        </div>
         <span className={`cycle-pill ${tank.isCycled ? 'cycle-ok' : 'cycle-pending'}`}>
           {tank.isCycled ? 'CYCLED' : 'UNCYCLED'}
         </span>
       </div>
 
-      <div className="clipboard-list">
+      <div className="water-log-grid">
         {ROWS.map((row) => {
           const reading = tank.lastTestedReadings[row.key];
           const agoText = reading ? formatElapsedAgo(reading.testedAt, nowMs) : null;
@@ -54,59 +59,51 @@ export function WaterLogClipboard({ tank, nowMs, onOpenTestKit }: WaterLogClipbo
           return (
             <div
               key={row.key}
-              className={`log-row ${isStale ? 'log-row-stale' : ''}`}
+              className={`log-tile ${isStale ? 'log-row-stale' : ''}`}
             >
-              <span>{row.label}</span>
-              <span className="log-val">
-                {reading ? (
-                  <>
-                    <strong>{formattedVal}</strong>
-                    <small>{agoText}</small>
-                  </>
-                ) : (
-                  <em>Untested</em>
-                )}
+              <span className="log-tile-label">
+                {row.shortLabel}
+                <small>{row.detail}</small>
               </span>
+              <span className="log-val">
+                {reading ? <strong>{formattedVal}</strong> : <em>Untested</em>}
+              </span>
+              {reading && <small className="log-tile-time">{agoText}</small>}
             </div>
           );
         })}
+      </div>
 
-        {derivedNh3 !== null && (
-          <div className="log-row">
-            <span>Free NH3 (Toxic)</span>
-            <strong className={derivedNh3 >= NH3_ACUTE_THRESHOLD ? 'text-danger' : ''}>
-              {derivedNh3.toFixed(4)} mg/L
-            </strong>
-          </div>
-        )}
-
-        <div className="log-row">
-          <span>Temp</span>
-          <span className="log-val">
-            {tank.liveTemp !== null ? (
-              <strong>{tank.liveTemp.toFixed(1)}°C (Live)</strong>
-            ) : (
-              <em>No Thermometer</em>
-            )}
-          </span>
+      {derivedNh3 !== null && (
+        <div className={`nh3-row ${nh3IsToxic ? 'nh3-row-danger' : ''}`}>
+          <span>Free NH3 (Toxic)</span>
+          <strong className={nh3IsToxic ? 'text-danger' : ''}>
+            {derivedNh3.toFixed(4)} mg/L
+          </strong>
         </div>
+      )}
 
-        <hr className="clipboard-divider" />
-
-        <div className="log-row">
-          <span>Water Level</span>
+      <div className="water-log-status">
+        <div className="status-chip status-chip-wide">
+          <span>Temp</span>
+          <strong>
+            {tank.liveTemp !== null ? `${tank.liveTemp.toFixed(1)}°C (Live)` : 'No Thermometer'}
+          </strong>
+        </div>
+        <div className="status-chip">
+          <span>Water</span>
           <strong>{Math.round(tank.waterVolumePct)}%</strong>
         </div>
-        <div className="log-row">
+        <div className="status-chip">
           <span>Biofilm</span>
           <strong>{Math.round(tank.biofilm)} / 100</strong>
         </div>
-        <div className="log-row">
+        <div className="status-chip">
           <span>Algae</span>
           <strong>{Math.round(tank.algaeLevel)}%</strong>
         </div>
         {sub?.type === 'active' && (
-          <div className="log-row">
+          <div className="status-chip">
             <span>Soil Buffer</span>
             <strong className={tank.soilBuffering <= 15 ? 'text-warning' : ''}>
               {Math.round(tank.soilBuffering)}%

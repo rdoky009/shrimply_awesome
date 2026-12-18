@@ -48,19 +48,19 @@ export function DayBook({
             <ol className="day-book-list">
               {steps.map((step) => (
                 <li key={step.id} className={`day-book-step tone-${step.tone}`}>
-                  <strong>{step.title}</strong>
-                  <p className="muted-note">{step.detail}</p>
-                  <div>
-                    <button
-                      type="button"
-                      className={`btn-small ${
-                        step.tone === 'danger' ? 'btn-warning' : 'btn-accent'
-                      }`}
-                      onClick={() => onRunStep(step)}
-                    >
-                      {step.actionLabel}
-                    </button>
+                  <div className="day-book-step-copy">
+                    <strong>{step.title}</strong>
+                    <p className="muted-note">{step.detail}</p>
                   </div>
+                  <button
+                    type="button"
+                    className={`btn-small ${
+                      step.tone === 'danger' ? 'btn-warning' : 'btn-accent'
+                    }`}
+                    onClick={() => onRunStep(step)}
+                  >
+                    {step.actionLabel}
+                  </button>
                 </li>
               ))}
             </ol>

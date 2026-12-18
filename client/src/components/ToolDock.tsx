@@ -1,5 +1,16 @@
+import { useState } from 'react';
 import { CONSUMABLE_CATALOG, type UserProfile } from '@shrimply/shared';
 import type { ActiveTool } from '../hooks/useTankCanvas';
+import { Modal } from './Modal';
+import {
+  FeedIcon,
+  HardwareIcon,
+  NetIcon,
+  ScrapeIcon,
+  TestIcon,
+  ToolsIcon,
+  WaterIcon,
+} from './icons';
 
 interface ToolDockProps {
   user: UserProfile;
@@ -24,60 +35,206 @@ export function ToolDock({
   onOpenWaterPrep,
   onOpenHardware,
 }: ToolDockProps) {
+  const [showTools, setShowTools] = useState(false);
+
   return (
-    <div className="tool-dock">
-      <button
-        type="button"
-        className={`dock-btn ${activeTool === 'net' ? 'dock-btn-active' : ''}`}
-        aria-pressed={activeTool === 'net'}
-        onClick={() => onSelectTool('net')}
-      >
-        Net / Grading Cup
-      </button>
-
-      <button type="button" className="dock-btn" onClick={onOpenTestKit}>
-        Water Test Kit
-      </button>
-
-      <button type="button" className="dock-btn" onClick={onOpenWaterPrep}>
-        Water Prep &amp; Cycle
-      </button>
-
-      <div className="dock-feed-group">
+    <>
+      <nav className="tool-dock tool-dock-desktop" aria-label="Tank tools">
         <button
           type="button"
-          className={`dock-btn ${activeTool === 'feed' ? 'dock-btn-active' : ''}`}
-          aria-pressed={activeTool === 'feed'}
-          onClick={() => onSelectTool('feed')}
+          className={`dock-btn ${activeTool === 'net' ? 'dock-btn-active' : ''}`}
+          aria-pressed={activeTool === 'net'}
+          onClick={() => onSelectTool('net')}
         >
-          Feed (Click Tank)
+          <NetIcon size={17} />
+          <span>Net / Grading Cup</span>
         </button>
-        <select
-          aria-label="Food type"
-          value={selectedFoodId}
-          onChange={(e) => onSelectFood(e.target.value)}
-          className="dock-select"
+
+        <button type="button" className="dock-btn" onClick={onOpenTestKit}>
+          <TestIcon size={17} />
+          <span>Water Test Kit</span>
+        </button>
+
+        <button type="button" className="dock-btn" onClick={onOpenWaterPrep}>
+          <WaterIcon size={17} />
+          <span>Water Prep &amp; Cycle</span>
+        </button>
+
+        <div className="dock-feed-group">
+          <button
+            type="button"
+            className={`dock-btn ${activeTool === 'feed' ? 'dock-btn-active' : ''}`}
+            aria-pressed={activeTool === 'feed'}
+            onClick={() => onSelectTool('feed')}
+          >
+            <FeedIcon size={17} />
+            <span>Feed (Click Tank)</span>
+          </button>
+          <select
+            aria-label="Food type"
+            value={selectedFoodId}
+            onChange={(e) => onSelectFood(e.target.value)}
+            className="dock-select"
+          >
+            {FOODS.map((f) => (
+              <option key={f.itemId} value={f.itemId}>
+                {f.displayName} ({user.inventory[f.itemId] ?? 0})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <button
+          type="button"
+          className={`dock-btn ${activeTool === 'scrape' ? 'dock-btn-active' : ''}`}
+          aria-pressed={activeTool === 'scrape'}
+          onClick={() => onSelectTool('scrape')}
         >
-          {FOODS.map((f) => (
-            <option key={f.itemId} value={f.itemId}>
-              {f.displayName} ({user.inventory[f.itemId] ?? 0})
-            </option>
-          ))}
-        </select>
+          <ScrapeIcon size={17} />
+          <span>Algae Scraper</span>
+        </button>
+
+        <button type="button" className="dock-btn" onClick={onOpenHardware}>
+          <HardwareIcon size={17} />
+          <span>Hardware &amp; Scape</span>
+        </button>
+      </nav>
+
+      <div className="mobile-dock">
+        {activeTool === 'feed' && (
+          <div className="mobile-feed-bar">
+            <span className="mobile-feed-bar-label">
+              <FeedIcon size={16} />
+              Food
+            </span>
+            <select
+              aria-label="Food type"
+              value={selectedFoodId}
+              onChange={(e) => onSelectFood(e.target.value)}
+            >
+              {FOODS.map((f) => (
+                <option key={f.itemId} value={f.itemId}>
+                  {f.displayName} ({user.inventory[f.itemId] ?? 0})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {activeTool === 'scrape' && (
+          <div className="mobile-mode-bar" role="status">
+            <ScrapeIcon size={16} />
+            <span>Algae Scraper active — drag across the tank glass.</span>
+          </div>
+        )}
+
+        <nav className="mobile-tool-dock" aria-label="Tank tools">
+          <button
+            type="button"
+            className={`mobile-dock-btn ${activeTool === 'net' ? 'mobile-dock-btn-active' : ''}`}
+            aria-pressed={activeTool === 'net'}
+            onClick={() => onSelectTool('net')}
+          >
+            <NetIcon size={22} />
+            <span>Net</span>
+          </button>
+          <button
+            type="button"
+            className={`mobile-dock-btn ${activeTool === 'feed' ? 'mobile-dock-btn-active' : ''}`}
+            aria-pressed={activeTool === 'feed'}
+            onClick={() => onSelectTool('feed')}
+          >
+            <FeedIcon size={22} />
+            <span>Feed</span>
+          </button>
+          <button
+            type="button"
+            className="mobile-dock-btn"
+            aria-haspopup="dialog"
+            onClick={onOpenTestKit}
+          >
+            <TestIcon size={22} />
+            <span>Test</span>
+          </button>
+          <button
+            type="button"
+            className="mobile-dock-btn"
+            aria-haspopup="dialog"
+            onClick={onOpenWaterPrep}
+          >
+            <WaterIcon size={22} />
+            <span>Water</span>
+          </button>
+          <button
+            type="button"
+            className={`mobile-dock-btn ${activeTool === 'scrape' ? 'mobile-dock-btn-active' : ''}`}
+            aria-haspopup="dialog"
+            aria-label={
+              activeTool === 'scrape' ? 'Tools, Algae Scraper active' : 'Tools'
+            }
+            onClick={() => setShowTools(true)}
+          >
+            <ToolsIcon size={22} />
+            <span>Tools</span>
+          </button>
+        </nav>
       </div>
 
-      <button
-        type="button"
-        className={`dock-btn ${activeTool === 'scrape' ? 'dock-btn-active' : ''}`}
-        aria-pressed={activeTool === 'scrape'}
-        onClick={() => onSelectTool('scrape')}
-      >
-        Algae Scraper
-      </button>
+      {showTools && (
+        <Modal title="Tank Tools" onClose={() => setShowTools(false)} closeOnBackdrop={false}>
+          <div className="tool-sheet">
+            <label className="tool-sheet-label">
+              Food type
+              <select
+                aria-label="Food type"
+                value={selectedFoodId}
+                onChange={(e) => onSelectFood(e.target.value)}
+              >
+                {FOODS.map((f) => (
+                  <option key={f.itemId} value={f.itemId}>
+                    {f.displayName} ({user.inventory[f.itemId] ?? 0})
+                  </option>
+                ))}
+              </select>
+            </label>
 
-      <button type="button" className="dock-btn" onClick={onOpenHardware}>
-        Hardware &amp; Scape
-      </button>
-    </div>
+            <div className="tool-sheet-actions">
+              <button
+                type="button"
+                className="tool-sheet-action"
+                onClick={() => {
+                  onSelectTool('scrape');
+                  setShowTools(false);
+                }}
+              >
+                <span className="tool-sheet-icon">
+                  <ScrapeIcon size={20} />
+                </span>
+                <span className="tool-sheet-copy">
+                  <strong>Algae Scraper</strong>
+                  <small>Drag across the viewing glass to scrub algae cells away.</small>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="tool-sheet-action"
+                onClick={() => {
+                  setShowTools(false);
+                  onOpenHardware();
+                }}
+              >
+                <span className="tool-sheet-icon">
+                  <HardwareIcon size={20} />
+                </span>
+                <span className="tool-sheet-copy">
+                  <strong>Hardware &amp; Scape</strong>
+                  <small>Install equipment, place plants, decor, and botanicals.</small>
+                </span>
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </>
   );
 }

@@ -19,6 +19,15 @@ import { computeWaterlineY, pointToAlgaeCell } from '../game/tankGeometry';
 
 export type ActiveTool = 'net' | 'feed' | 'scrape';
 
+interface PendingTap {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  virtualX: number;
+  virtualY: number;
+  moved: boolean;
+}
+
 interface UseTankCanvasOptions {
   tank: TankSnapshot | null;
   activeTool: ActiveTool;
@@ -47,6 +56,7 @@ export function useTankCanvas({
   const toolRef = useRef<ActiveTool>(activeTool);
   const lastScrapeMsRef = useRef(0);
   const draggingRef = useRef(false);
+  const pendingTapRef = useRef<PendingTap | null>(null);
   const scrapedCellsRef = useRef<Set<number>>(new Set());
   const pulsesRef = useRef<ClickPulse[]>([]);
   const eatCooldownRef = useRef<Map<string, number>>(new Map());
@@ -205,9 +215,9 @@ export function useTankCanvas({
     return { x, y };
   }
 
-  function findShrimpAt(x: number, y: number): string | null {
+  function findShrimpAt(x: number, y: number, radius = 14): string | null {
     let closestId: string | null = null;
-    let closestDist = 14;
+    let closestDist = radius;
     for (const [id, pose] of posesRef.current.entries()) {
       const dist = Math.hypot(pose.x - x, pose.y - y);
       if (dist < closestDist) {
@@ -242,6 +252,20 @@ export function useTankCanvas({
     }
   }
 
+  function performTapAction(x: number, y: number, radius = 14): void {
+    if (toolRef.current === 'feed') {
+      if (!reducedMotionRef.current) {
+        pulsesRef.current.push({ x, y, kind: 'feed', ageSec: 0 });
+        if (pulsesRef.current.length > 8) pulsesRef.current.shift();
+      }
+      onFeedAt(Math.round(x), Math.round(y));
+      return;
+    }
+
+    // Net / Inspect mode: hit-test nearest shrimp
+    onSelectShrimp(findShrimpAt(x, y, radius));
+  }
+
   function handlePointerDown(e: React.PointerEvent<HTMLCanvasElement>): void {
     const pt = toVirtualCoords(e.clientX, e.clientY);
     const currentTank = tankRef.current;
@@ -253,34 +277,56 @@ export function useTankCanvas({
       return;
     }
 
-    if (toolRef.current === 'feed') {
-      if (!reducedMotionRef.current) {
-        pulsesRef.current.push({ x: pt.x, y: pt.y, kind: 'feed', ageSec: 0 });
-        if (pulsesRef.current.length > 8) pulsesRef.current.shift();
-      }
-      onFeedAt(Math.round(pt.x), Math.round(pt.y));
+    // Mouse clicks act immediately. Touch/pen waits for pointerup so a scroll gesture
+    // that starts on the canvas doesn't accidentally feed or net a shrimp.
+    if (e.pointerType === 'mouse') {
+      performTapAction(pt.x, pt.y);
       return;
     }
 
-    // Net / Inspect mode: hit-test nearest shrimp
-    onSelectShrimp(findShrimpAt(pt.x, pt.y));
+    pendingTapRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      virtualX: pt.x,
+      virtualY: pt.y,
+      moved: false,
+    };
   }
 
   function handlePointerMove(e: React.PointerEvent<HTMLCanvasElement>): void {
     const pt = toVirtualCoords(e.clientX, e.clientY);
     const currentTank = tankRef.current;
-    hoveredShrimpIdRef.current = pt && currentTank ? findShrimpAt(pt.x, pt.y) : null;
+
+    const pending = pendingTapRef.current;
+    if (pending && pending.pointerId === e.pointerId) {
+      if (Math.hypot(e.clientX - pending.startX, e.clientY - pending.startY) > 10) {
+        pending.moved = true;
+      }
+    }
+
+    hoveredShrimpIdRef.current =
+      e.pointerType === 'mouse' && pt && currentTank ? findShrimpAt(pt.x, pt.y) : null;
 
     if (!draggingRef.current || toolRef.current !== 'scrape' || !pt || !currentTank) return;
     scrubAlgaeAt(currentTank, pt.x, pt.y);
   }
 
-  function handlePointerUp(): void {
+  function handlePointerUp(e: React.PointerEvent<HTMLCanvasElement>): void {
+    const pending = pendingTapRef.current;
+    if (pending && pending.pointerId === e.pointerId) {
+      pendingTapRef.current = null;
+      if (!pending.moved) {
+        // Larger touch hit radius so a shrimp on a scaled-down phone canvas is easy to tap.
+        performTapAction(pending.virtualX, pending.virtualY, 24);
+      }
+    }
     draggingRef.current = false;
   }
 
   function handlePointerLeave(): void {
     draggingRef.current = false;
+    pendingTapRef.current = null;
     hoveredShrimpIdRef.current = null;
   }
 
