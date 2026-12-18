@@ -14,12 +14,16 @@ import {
   type UserProfile,
   type WaterMixType,
 } from '@shrimply/shared';
+import type { ShopTab } from '../utils/shopTabs';
+import { Modal } from './Modal';
 
 interface WaterPrepModalProps {
   user: UserProfile;
   tank: TankSnapshot;
   allTanks: TankSummary[];
+  actionPending: boolean;
   onAction: (action: TankAction) => Promise<boolean>;
+  onOpenShop: (tab?: ShopTab) => void;
   onClose: () => void;
 }
 
@@ -39,7 +43,9 @@ export function WaterPrepModal({
   user,
   tank,
   allTanks,
+  actionPending,
   onAction,
+  onOpenShop,
   onClose,
 }: WaterPrepModalProps) {
   const [percent, setPercent] = useState(20);
@@ -69,6 +75,15 @@ export function WaterPrepModal({
     (selectedMix.requiresSulawesi85Prep
       ? hasSulawesi85Ready
       : !selectedMix.requiredItemId || (user.inventory[selectedMix.requiredItemId] ?? 0) > 0);
+  const mixDisabledReason = canUseMix
+    ? null
+    : selectedMix.requiresRodi && !user.hasRodiUnit
+      ? 'Needs an Under-Sink RO/DI Unit — buy one in the Shop.'
+      : selectedMix.requiresSulawesi85Prep
+        ? 'Needs prepped Sulawesi 8.5 batches — start CO₂ prep in the panel below.'
+        : selectedMix.requiredItemId && (user.inventory[selectedMix.requiredItemId] ?? 0) <= 0
+          ? 'Missing the required water-treatment item in inventory — buy more in the Shop.'
+          : 'This water mix is unavailable.';
 
   const shockPreview = previewWaterChangeFromReadings(
     {
@@ -95,92 +110,90 @@ export function WaterPrepModal({
   const mixIsBrackish = isBrackishTds(selectedMix.tds);
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <h2>Water Prep &amp; Cycling — {tank.name}</h2>
-          <button type="button" className="btn-small" onClick={onClose}>
-            Close
-          </button>
+    <Modal
+      title={`Water Prep & Cycling — ${tank.name}`}
+      onClose={onClose}
+      closeOnBackdrop={false}
+      size="wide"
+    >
+      <section className="panel-section">
+        <h3>Partial Water Change</h3>
+        <div className="inline-row">
+          <label>
+            Volume: <strong>{percent}%</strong>
+            <input
+              type="range"
+              min={10}
+              max={80}
+              step={5}
+              value={percent}
+              onChange={(e) => setPercent(Number(e.target.value))}
+            />
+          </label>
+          <label>
+            Water Mix
+            <select
+              value={waterMix}
+              onChange={(e) => setWaterMix(e.target.value as WaterMixType)}
+            >
+              {MIX_KEYS.map((k) => {
+                const p = WATER_MIX_PROFILES[k];
+                const qty = p.requiresSulawesi85Prep
+                  ? ` (${user.sulawesi85BatchesReady} prepped)`
+                  : p.requiredItemId
+                    ? ` (${user.inventory[p.requiredItemId] ?? 0})`
+                    : '';
+                return (
+                  <option key={k} value={k}>
+                    {p.displayName}
+                    {qty}
+                  </option>
+                );
+              })}
+            </select>
+          </label>
         </div>
-
-        <section className="panel-section">
-          <h3>Partial Water Change</h3>
-          <div className="inline-row">
-            <label>
-              Volume: <strong>{percent}%</strong>
-              <input
-                type="range"
-                min={10}
-                max={80}
-                step={5}
-                value={percent}
-                onChange={(e) => setPercent(Number(e.target.value))}
-              />
-            </label>
-            <label>
-              Water Mix
-              <select
-                value={waterMix}
-                onChange={(e) => setWaterMix(e.target.value as WaterMixType)}
-              >
-                {MIX_KEYS.map((k) => {
-                  const p = WATER_MIX_PROFILES[k];
-                  const qty = p.requiresSulawesi85Prep
-                    ? ` (${user.sulawesi85BatchesReady} prepped)`
-                    : p.requiredItemId
-                      ? ` (${user.inventory[p.requiredItemId] ?? 0})`
-                      : '';
-                  return (
-                    <option key={k} value={k}>
-                      {p.displayName}
-                      {qty}
-                    </option>
-                  );
-                })}
-              </select>
-            </label>
-          </div>
-          <p className="muted-note">
-            Mix profile: pH {selectedMix.ph} · GH {selectedMix.gh} · KH {selectedMix.kh} ·{' '}
-            {mixIsBrackish
-              ? `${computeSpecificGravity(selectedMix.tds).toFixed(3)} SG`
-              : `TDS ${selectedMix.tds}`}{' '}
-            · {selectedMix.temperature}°C
+        <p className="muted-note">
+          Mix profile: pH {selectedMix.ph} · GH {selectedMix.gh} · KH {selectedMix.kh} ·{' '}
+          {mixIsBrackish
+            ? `${computeSpecificGravity(selectedMix.tds).toFixed(3)} SG`
+            : `TDS ${selectedMix.tds}`}{' '}
+          · {selectedMix.temperature}°C
+        </p>
+        <p className="muted-note">
+          Est. shift vs tested:{' '}
+          {shockPreview.deltaPh !== null ? `ΔpH ${shockPreview.deltaPh.toFixed(2)}` : 'ΔpH (test pH)'}
+          {' · '}
+          {shockPreview.brackishContext
+            ? shockPreview.deltaSg !== null
+              ? `ΔSG ${shockPreview.deltaSg.toFixed(4)}`
+              : 'ΔSG (read refractometer)'
+            : shockPreview.deltaTds !== null
+              ? `ΔTDS ${Math.round(shockPreview.deltaTds)} ppm`
+              : 'ΔTDS (check TDS)'}
+          {shockPreview.deltaTemp !== null ? ` · ΔTemp ${shockPreview.deltaTemp.toFixed(1)}°C` : ''}
+        </p>
+        {shockPreview.isShock && (
+          <p className="text-warning">
+            <strong>Osmotic Shock Warning:</strong> {shockPreview.reasons.join(' · ')}
           </p>
-          <p className="muted-note">
-            Est. shift vs tested:{' '}
-            {shockPreview.deltaPh !== null ? `ΔpH ${shockPreview.deltaPh.toFixed(2)}` : 'ΔpH (test pH)'}
-            {' · '}
-            {shockPreview.brackishContext
-              ? shockPreview.deltaSg !== null
-                ? `ΔSG ${shockPreview.deltaSg.toFixed(4)}`
-                : 'ΔSG (read refractometer)'
-              : shockPreview.deltaTds !== null
-                ? `ΔTDS ${Math.round(shockPreview.deltaTds)} ppm`
-                : 'ΔTDS (check TDS)'}
-            {shockPreview.deltaTemp !== null ? ` · ΔTemp ${shockPreview.deltaTemp.toFixed(1)}°C` : ''}
-          </p>
-          {shockPreview.isShock && (
-            <p className="text-warning">
-              <strong>Osmotic Shock Warning:</strong> {shockPreview.reasons.join(' · ')}
-            </p>
-          )}
-          {waterMix === 'TAP_DECHLORINATED' && (
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={useConditioner}
-                onChange={(e) => setUseConditioner(e.target.checked)}
-              />
-              Add Water Conditioner (-8 stress, 1 use; current:{' '}
-              {user.inventory['chem_dechlorinator'] ?? 0}) — otherwise tap change is $0
-            </label>
-          )}
+        )}
+        {waterMix === 'TAP_DECHLORINATED' && (
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={useConditioner}
+              onChange={(e) => setUseConditioner(e.target.checked)}
+            />
+            Add Water Conditioner (-8 stress, 1 use; current:{' '}
+            {user.inventory['chem_dechlorinator'] ?? 0}) — otherwise tap change is $0
+          </label>
+        )}
+        <div className="inline-row">
           <button
             type="button"
             className="btn-small btn-accent"
-            disabled={!canUseMix}
+            disabled={!canUseMix || actionPending}
             onClick={() =>
               onAction({
                 type: 'WATER_CHANGE',
@@ -192,173 +205,229 @@ export function WaterPrepModal({
           >
             Perform {percent}% Water Change
           </button>
-        </section>
-
-        <section className="panel-section">
-          <h3>Sulawesi 8.5 External CO₂ &amp; Aeration Prep Bucket</h3>
-          <p className="muted-note">
-            Sulawesi 7.5 dissolves instantly for Cardinals. Sulawesi 8.5 (for Lake Towuti Harlequins)
-            requires {SULAWESI_85_PREP_HOURS}h pressurized CO₂ injection + aeration, yielding{' '}
-            {SULAWESI_85_BATCHES_PER_PREP} ready batches.
-          </p>
-          <div className="inline-row">
-            <span>
-              Prepped 8.5 Batches: <strong>{user.sulawesi85BatchesReady}</strong>
-              {prepInProgress && user.sulawesi85PrepReadyAt
-                ? ` · Bubbling CO₂ (${formatCountdown(user.sulawesi85PrepReadyAt, nowMs)} left)`
-                : ''}
-            </span>
+          {!canUseMix && mixDisabledReason && (
             <button
               type="button"
               className="btn-small"
-              disabled={
-                !user.hasRodiUnit ||
-                prepInProgress ||
-                (user.inventory['min_sulawesi_85'] ?? 0) <= 0
-              }
-              onClick={() => onAction({ type: 'PREP_SULAWESI_85' })}
+              onClick={() => onOpenShop('chem')}
             >
-              Start 8.5 CO₂ Prep ({user.inventory['min_sulawesi_85'] ?? 0} salt)
+              Open Shop
             </button>
-          </div>
-        </section>
+          )}
+        </div>
+        {!canUseMix && mixDisabledReason && (
+          <p className="muted-note">{mixDisabledReason}</p>
+        )}
+      </section>
 
-        <section className="panel-section">
-          <h3>Evaporation Top-Off (Current: {Math.round(tank.waterVolumePct)}%)</h3>
-          <div className="inline-row">
+      <section className="panel-section">
+        <h3>Sulawesi 8.5 External CO₂ &amp; Aeration Prep Bucket</h3>
+        <p className="muted-note">
+          Sulawesi 7.5 dissolves instantly for Cardinals. Sulawesi 8.5 (for Lake Towuti Harlequins)
+          requires {SULAWESI_85_PREP_HOURS}h pressurized CO₂ injection + aeration, yielding{' '}
+          {SULAWESI_85_BATCHES_PER_PREP} ready batches.
+        </p>
+        <div className="inline-row">
+          <span>
+            Prepped 8.5 Batches: <strong>{user.sulawesi85BatchesReady}</strong>
+            {prepInProgress && user.sulawesi85PrepReadyAt
+              ? ` · Bubbling CO₂ (${formatCountdown(user.sulawesi85PrepReadyAt, nowMs)} left)`
+              : ''}
+          </span>
+          <button
+            type="button"
+            className="btn-small"
+            disabled={
+              !user.hasRodiUnit ||
+              prepInProgress ||
+              (user.inventory['min_sulawesi_85'] ?? 0) <= 0 ||
+              actionPending
+            }
+            onClick={() => onAction({ type: 'PREP_SULAWESI_85' })}
+          >
+            Start 8.5 CO₂ Prep ({user.inventory['min_sulawesi_85'] ?? 0} salt)
+          </button>
+          {(!user.hasRodiUnit || (user.inventory['min_sulawesi_85'] ?? 0) <= 0) && (
+            <button
+              type="button"
+              className="btn-small"
+              onClick={() => onOpenShop('chem')}
+            >
+              Open Shop
+            </button>
+          )}
+        </div>
+      </section>
+
+      <section className="panel-section">
+        <h3>Evaporation Top-Off (Current: {Math.round(tank.waterVolumePct)}%)</h3>
+        <div className="inline-row">
+          <button
+            type="button"
+            className="btn-small btn-accent"
+            disabled={!user.hasRodiUnit || actionPending}
+            onClick={() => onAction({ type: 'TOP_OFF', waterMix: 'RO_PURE' })}
+          >
+            Top Off with Pure RO (No TDS Creep)
+          </button>
+          <button
+            type="button"
+            className="btn-small"
+            disabled={actionPending}
+            onClick={() => onAction({ type: 'TOP_OFF', waterMix: 'TAP_DECHLORINATED' })}
+          >
+            Top Off with Tap ($0, raises TDS)
+          </button>
+          {!user.hasRodiUnit && (
             <button
               type="button"
               className="btn-small btn-accent"
-              disabled={!user.hasRodiUnit}
-              onClick={() => onAction({ type: 'TOP_OFF', waterMix: 'RO_PURE' })}
+              onClick={() => onOpenShop('chem')}
             >
-              Top Off with Pure RO (No TDS Creep)
+              Get RO/DI Unit in Shop
             </button>
-            <button
-              type="button"
-              className="btn-small"
-              onClick={() => onAction({ type: 'TOP_OFF', waterMix: 'TAP_DECHLORINATED' })}
-            >
-              Top Off with Tap ($0, raises TDS)
-            </button>
-          </div>
-        </section>
-
-        <section className="panel-section">
-          <h3>Fishless Cycling &amp; Sponge Seeding</h3>
+          )}
+        </div>
+        {!user.hasRodiUnit && (
           <p className="muted-note">
-            Tip: Do not dose liquid ammonia onto fresh Amazonia (&gt;5 ppm TAN stalls nitrifiers!).
-            Cross-pH sponge seeding loses efficiency while acid-adapted AOA establish.
+            Pure RO top-offs require an Under-Sink RO/DI Unit.
           </p>
-          <div className="inline-row">
-            <button
-              type="button"
-              className="btn-small"
-              disabled={(user.inventory['chem_ammonia_bottle'] ?? 0) <= 0}
-              onClick={() => onAction({ type: 'DOSE_AMMONIA' })}
-            >
-              Dose Liquid Ammonia ({user.inventory['chem_ammonia_bottle'] ?? 0})
-            </button>
-            <button
-              type="button"
-              className="btn-small"
-              disabled={(user.inventory['chem_quick_start'] ?? 0) <= 0}
-              onClick={() => onAction({ type: 'DOSE_BACTERIA' })}
-            >
-              Dose Bottled Bacteria ({user.inventory['chem_quick_start'] ?? 0})
-            </button>
-            <button
-              type="button"
-              className="btn-small"
-              disabled={!hasSponge}
-              onClick={() => onAction({ type: 'RINSE_SPONGE' })}
-              title="Gently squeeze sponge in old tank water to restore clarity without hurting nitrifiers"
-            >
-              Rinse Sponge ($0)
-            </button>
-          </div>
-
-          {matureDonorTanks.length > 0 && (
-            <div className="inline-row" style={{ marginTop: 8 }}>
-              <select value={seedSourceId} onChange={(e) => setSeedSourceId(e.target.value)}>
-                {matureDonorTanks.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    Squeeze mature sponge from #{t.rackSlot} {t.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="btn-small btn-accent"
-                disabled={!seedSourceId}
-                onClick={() => onAction({ type: 'SEED_SPONGE', sourceTankId: seedSourceId })}
-              >
-                Seed Sponge (pH-Affinity Aware)
-              </button>
-            </div>
-          )}
-        </section>
-
-        {hasTempControl && (
-          <section className="panel-section">
-            <h3>Thermostat Control</h3>
-            <div className="inline-row">
-              <input
-                type="number"
-                min={19}
-                max={29.5}
-                step={0.5}
-                value={targetTemp}
-                onChange={(e) => setTargetTemp(Number(e.target.value))}
-              />
-              <button
-                type="button"
-                className="btn-small"
-                onClick={() => onAction({ type: 'SET_TEMP', targetTemp })}
-              >
-                Set Target Temp ({targetTemp}°C)
-              </button>
-            </div>
-          </section>
         )}
+      </section>
 
-        <section className="panel-section">
-          <h3>{hasUgfBox ? 'UGF Modular Hot-Swap & Substrate Reset' : 'Substrate Reset'}</h3>
-          {hasUgfBox && (
-            <p className="muted-note">
-              UGF Box installed! Hot-swapping loads a pre-cycled active soil box with{' '}
-              <strong>zero ammonia leach, zero cycle drop, and zero stress</strong>.
-            </p>
-          )}
-          <div className="inline-row">
-            <select value={resetSubId} onChange={(e) => setResetSubId(e.target.value)}>
-              {SUBSTRATE_CATALOG.map((s) => (
-                <option key={s.substrateId} value={s.substrateId}>
-                  {s.displayName} (Owned: {user.inventory[s.substrateId] ?? 0})
+      <section className="panel-section">
+        <h3>Fishless Cycling &amp; Sponge Seeding</h3>
+        <p className="muted-note">
+          Tip: Do not dose liquid ammonia onto fresh Amazonia (&gt;5 ppm TAN stalls nitrifiers!).
+          Cross-pH sponge seeding loses efficiency while acid-adapted AOA establish.
+        </p>
+        <div className="inline-row">
+          <button
+            type="button"
+            className="btn-small"
+            disabled={(user.inventory['chem_ammonia_bottle'] ?? 0) <= 0 || actionPending}
+            onClick={() => onAction({ type: 'DOSE_AMMONIA' })}
+          >
+            Dose Liquid Ammonia ({user.inventory['chem_ammonia_bottle'] ?? 0})
+          </button>
+          <button
+            type="button"
+            className="btn-small"
+            disabled={(user.inventory['chem_quick_start'] ?? 0) <= 0 || actionPending}
+            onClick={() => onAction({ type: 'DOSE_BACTERIA' })}
+          >
+            Dose Bottled Bacteria ({user.inventory['chem_quick_start'] ?? 0})
+          </button>
+          <button
+            type="button"
+            className="btn-small"
+            disabled={!hasSponge || actionPending}
+            onClick={() => onAction({ type: 'RINSE_SPONGE' })}
+            title="Gently squeeze sponge in old tank water to restore clarity without hurting nitrifiers"
+          >
+            Rinse Sponge ($0)
+          </button>
+        </div>
+
+        {matureDonorTanks.length > 0 && (
+          <div className="inline-row" style={{ marginTop: 8 }}>
+            <select
+              aria-label="Mature donor tank"
+              value={seedSourceId}
+              onChange={(e) => setSeedSourceId(e.target.value)}
+            >
+              {matureDonorTanks.map((t) => (
+                <option key={t.id} value={t.id}>
+                  Squeeze mature sponge from #{t.rackSlot} {t.name}
                 </option>
               ))}
             </select>
-            {hasUgfBox && ACTIVE_SUBSTRATES.some((s) => s.substrateId === resetSubId) && (
-              <button
-                type="button"
-                className="btn-small btn-accent"
-                disabled={(user.inventory[resetSubId] ?? 0) <= 0}
-                onClick={() => onAction({ type: 'HOT_SWAP_UGF', substrateId: resetSubId })}
-              >
-                Hot-Swap UGF Soil (Zero Shock)
-              </button>
-            )}
+            <button
+              type="button"
+              className="btn-small btn-accent"
+              disabled={!seedSourceId || actionPending}
+              onClick={() => onAction({ type: 'SEED_SPONGE', sourceTankId: seedSourceId })}
+            >
+              Seed Sponge (pH-Affinity Aware)
+            </button>
+          </div>
+        )}
+      </section>
+
+      {hasTempControl && (
+        <section className="panel-section">
+          <h3>Thermostat Control</h3>
+          <div className="inline-row">
+            <input
+              type="number"
+              aria-label="Target temperature in Celsius"
+              min={19}
+              max={29.5}
+              step={0.5}
+              value={targetTemp}
+              onChange={(e) => setTargetTemp(Number(e.target.value))}
+            />
             <button
               type="button"
               className="btn-small"
-              disabled={(user.inventory[resetSubId] ?? 0) <= 0}
-              onClick={() => onAction({ type: 'RESET_SUBSTRATE', substrateId: resetSubId })}
+              disabled={actionPending}
+              onClick={() => onAction({ type: 'SET_TEMP', targetTemp })}
             >
-              Full Reset (-35% Biofilter)
+              Set Target Temp ({targetTemp}°C)
             </button>
           </div>
         </section>
-      </div>
-    </div>
+      )}
+
+      <section className="panel-section">
+        <h3>{hasUgfBox ? 'UGF Modular Hot-Swap & Substrate Reset' : 'Substrate Reset'}</h3>
+        {hasUgfBox && (
+          <p className="muted-note">
+            UGF Box installed! Hot-swapping loads a pre-cycled active soil box with{' '}
+            <strong>zero ammonia leach, zero cycle drop, and zero stress</strong>.
+          </p>
+        )}
+        <div className="inline-row">
+          <select
+            aria-label="Substrate for reset"
+            value={resetSubId}
+            onChange={(e) => setResetSubId(e.target.value)}
+          >
+            {SUBSTRATE_CATALOG.map((s) => (
+              <option key={s.substrateId} value={s.substrateId}>
+                {s.displayName} (Owned: {user.inventory[s.substrateId] ?? 0})
+              </option>
+            ))}
+          </select>
+          {hasUgfBox && ACTIVE_SUBSTRATES.some((s) => s.substrateId === resetSubId) && (
+            <button
+              type="button"
+              className="btn-small btn-accent"
+              disabled={(user.inventory[resetSubId] ?? 0) <= 0 || actionPending}
+              onClick={() => onAction({ type: 'HOT_SWAP_UGF', substrateId: resetSubId })}
+            >
+              Hot-Swap UGF Soil (Zero Shock)
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn-small"
+            disabled={(user.inventory[resetSubId] ?? 0) <= 0 || actionPending}
+            onClick={() => onAction({ type: 'RESET_SUBSTRATE', substrateId: resetSubId })}
+          >
+            Full Reset (-35% Biofilter)
+          </button>
+          {(user.inventory[resetSubId] ?? 0) <= 0 && (
+            <button
+              type="button"
+              className="btn-small"
+              onClick={() => onOpenShop('substrates')}
+            >
+              Open Substrate Shop
+            </button>
+          )}
+        </div>
+      </section>
+    </Modal>
   );
 }

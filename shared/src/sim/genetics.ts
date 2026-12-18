@@ -2,6 +2,7 @@ import { getDecorItem, getSpeciesDef } from '../catalog/index.js';
 import type {
   BeeAllele,
   EyeAllele,
+  LifeStage,
   NeoColorLine,
   PatternGene,
   ShrimpEntity,
@@ -126,31 +127,29 @@ function sortPair<T extends string>(a: T, b: T, order: readonly T[]): readonly [
   return order.indexOf(a) <= order.indexOf(b) ? [a, b] : [b, a];
 }
 
+const NEO_SPECIES_BY_LINE: Readonly<Record<NeoColorLine, string>> = {
+  red: 'neo_red_cherry',
+  yellow: 'neo_yellow_neon',
+  orange: 'neo_orange_sunkist',
+  blue: 'neo_blue_dream',
+  green: 'neo_green_jade',
+  black: 'neo_black_rose',
+  wild: 'neo_wild',
+};
+
+const NEO_OE_SPECIES_BY_LINE: Partial<Record<NeoColorLine, string>> = {
+  red: 'neo_oe_red_demon',
+  blue: 'neo_oe_blue_dream',
+  green: 'neo_oe_green_jade',
+  yellow: 'neo_oe_yellow_neon',
+  black: 'neo_oe_black_rose',
+};
+
 function neoSpeciesForLine(line: NeoColorLine, isOe: boolean): string {
-  if (isOe) {
-    if (line === 'red') return 'neo_oe_red_demon';
-    if (line === 'blue') return 'neo_oe_blue_dream';
-    if (line === 'green') return 'neo_oe_green_jade';
-    if (line === 'yellow') return 'neo_oe_yellow_neon';
-    if (line === 'black') return 'neo_oe_black_rose';
+  if (isOe && NEO_OE_SPECIES_BY_LINE[line]) {
+    return NEO_OE_SPECIES_BY_LINE[line]!;
   }
-  switch (line) {
-    case 'red':
-      return 'neo_red_cherry';
-    case 'yellow':
-      return 'neo_yellow_neon';
-    case 'orange':
-      return 'neo_orange_sunkist';
-    case 'blue':
-      return 'neo_blue_dream';
-    case 'green':
-      return 'neo_green_jade';
-    case 'black':
-      return 'neo_black_rose';
-    case 'wild':
-    default:
-      return 'neo_wild';
-  }
+  return NEO_SPECIES_BY_LINE[line];
 }
 
 export function areCompatibleMates(a: ShrimpEntity, b: ShrimpEntity): boolean {
@@ -179,6 +178,24 @@ export function areCompatibleMates(a: ShrimpEntity, b: ShrimpEntity): boolean {
   return spA.speciesId === spB.speciesId;
 }
 
+export function isThrivingWhimsicalTank(tank: TankState): boolean {
+  const living = tank.shrimp.filter((s) => s.status !== 'dead');
+  const colonyStress =
+    living.length > 0
+      ? living.reduce((sum, s) => sum + s.stress, 0) / living.length
+      : 100;
+  return colonyStress < 15 && tank.chemistry.biofilm >= 60;
+}
+
+export function isWellFedColony(tank: TankState): boolean {
+  const living = tank.shrimp.filter((s) => s.status !== 'dead');
+  const colonyFoodLevel =
+    living.length > 0
+      ? living.reduce((sum, s) => sum + s.foodLevel, 0) / living.length
+      : 0;
+  return colonyFoodLevel >= 70;
+}
+
 /** Roll for a whimsical morph assuming the caller already verified Neo/whimsical parents. */
 function rollWhimsicalSpecies(
   tank: TankState,
@@ -186,7 +203,7 @@ function rollWhimsicalSpecies(
   father: ShrimpEntity,
   rng: SeededRng,
 ): string | null {
-  if (mother.stress >= 15 || tank.chemistry.biofilm < 60) return null;
+  if (!isThrivingWhimsicalTank(tank)) return null;
   if (rng.next() >= 0.02) return null; // 2% rare mutation roll per hatched clutch
 
   const decorTags = tank.decor
@@ -201,7 +218,7 @@ function rollWhimsicalSpecies(
   if (hasMoonPebble && (mother.colorLine === 'blue' || father.colorLine === 'blue')) {
     candidates.push('whim_starlight');
   }
-  if (hasTeacup && mother.foodLevel >= 70) candidates.push('whim_boba');
+  if (hasTeacup && isWellFedColony(tank)) candidates.push('whim_boba');
 
   return rng.pick(candidates) ?? null;
 }
@@ -223,39 +240,47 @@ export function rollClutchWhimsicalMutation(
   return rollWhimsicalSpecies(tank, mother, father, rng);
 }
 
-interface ShrimpletInit {
+interface ShrimpEntityInit {
   id: string;
   speciesId: string;
   sex: ShrimpSex;
   colorLine: NeoColorLine;
   gradeScore: number;
-  motherId: string;
-  fatherId: string;
   nowIso: string;
+  lifeStage: LifeStage;
+  stress: number;
+  foodLevel: number;
+  nickname?: string | null;
+  motherId?: string | null;
+  fatherId?: string | null;
   beeAlleles?: readonly [BeeAllele, BeeAllele] | null;
   tigerAlleles?: readonly [TigerAllele, TigerAllele] | null;
   eyeAlleles?: readonly [EyeAllele, EyeAllele] | null;
   patternGene?: PatternGene;
 }
 
-function createShrimplet(init: ShrimpletInit): ShrimpEntity {
+function clonePair<T>(pair: readonly [T, T] | null | undefined): readonly [T, T] | null {
+  return pair ? [pair[0], pair[1]] : null;
+}
+
+function createShrimpEntity(init: ShrimpEntityInit): ShrimpEntity {
   return {
     id: init.id,
     speciesId: init.speciesId,
-    nickname: null,
+    nickname: init.nickname ?? null,
     sex: init.sex,
     colorLine: init.colorLine,
     gradeScore: init.gradeScore,
-    beeAlleles: init.beeAlleles ?? null,
-    tigerAlleles: init.tigerAlleles ?? null,
-    eyeAlleles: init.eyeAlleles ?? null,
+    beeAlleles: clonePair(init.beeAlleles),
+    tigerAlleles: clonePair(init.tigerAlleles),
+    eyeAlleles: clonePair(init.eyeAlleles),
     patternGene: init.patternGene ?? 'solid',
-    motherId: init.motherId,
-    fatherId: init.fatherId,
-    lifeStage: 'shrimplet',
+    motherId: init.motherId ?? null,
+    fatherId: init.fatherId ?? null,
+    lifeStage: init.lifeStage,
     health: 100,
-    stress: 5,
-    foodLevel: 70,
+    stress: init.stress,
+    foodLevel: init.foodLevel,
     status: 'thriving',
     wrodWarningUntil: null,
     isSaddled: false,
@@ -266,6 +291,20 @@ function createShrimplet(init: ShrimpletInit): ShrimpEntity {
     hatId: null,
     bornAt: init.nowIso,
   };
+}
+
+function createShrimplet(
+  init: Omit<ShrimpEntityInit, 'lifeStage' | 'stress' | 'foodLevel'> & {
+    motherId: string;
+    fatherId: string;
+  },
+): ShrimpEntity {
+  return createShrimpEntity({
+    ...init,
+    lifeStage: 'shrimplet',
+    stress: 5,
+    foodLevel: 70,
+  });
 }
 
 export function breedOffspring(
@@ -354,43 +393,39 @@ export function breedOffspring(
 
     if (isTB && hasTiger) {
       // Taitibee / Pinto / Galaxy Fishbone / Metallic Boa line!
-      const parentIsGalaxyOrBoa =
-        mother.speciesId === 'car_galaxy_pinto' ||
-        mother.speciesId === 'car_metallic_boa' ||
-        father.speciesId === 'car_galaxy_pinto' ||
-        father.speciesId === 'car_metallic_boa';
-      const parentIsPinto =
-        parentIsGalaxyOrBoa ||
-        mother.speciesId === 'car_pinto_zebra' ||
-        father.speciesId === 'car_pinto_zebra';
+      // Spec: Galaxy requires 72+ parent stock; Metallic Boa requires 85+ Galaxy/Pinto stock.
+      const parentGradeAvg = (mother.gradeScore + father.gradeScore) / 2;
+      const pintoRank = (sp?: typeof spM): number =>
+        sp?.pintoLineTier === 'boa' ? 3 : sp?.pintoLineTier === 'galaxy' ? 2 : sp?.pintoLineTier === 'zebra' ? 1 : 0;
+      const parentPintoRank = Math.max(pintoRank(spM), pintoRank(spF));
+      const galaxyDef = getSpeciesDef('car_galaxy_pinto');
+      const boaDef = getSpeciesDef('car_metallic_boa');
+      const zebraDef = getSpeciesDef('car_pinto_zebra');
 
-      if (parentIsGalaxyOrBoa && gradeScore >= 85 && rng.next() < 0.35) {
+      if (parentPintoRank >= 2 && parentGradeAvg >= 85 && rng.next() < 0.35) {
         speciesId = 'car_metallic_boa';
-        patternGene = 'metallic_boa';
-        colorLine = 'blue';
-      } else if (parentIsPinto && gradeScore >= 72 && rng.next() < 0.45) {
+        patternGene = boaDef?.defaultPatternGene ?? 'metallic_boa';
+        colorLine = boaDef?.colorLine ?? 'blue';
+      } else if (parentPintoRank >= 1 && parentGradeAvg >= 72 && rng.next() < 0.45) {
         speciesId = 'car_galaxy_pinto';
-        patternGene = 'galaxy_fishbone';
-        colorLine = 'black';
+        patternGene = galaxyDef?.defaultPatternGene ?? 'galaxy_fishbone';
+        colorLine = galaxyDef?.colorLine ?? 'black';
       } else {
         speciesId = 'car_pinto_zebra';
         patternGene = gradeScore >= 70 ? 'spotted_head' : 'zebra_pinto';
-        colorLine = 'black';
+        colorLine = zebraDef?.colorLine ?? 'black';
       }
     } else if (isTB) {
       // Taiwan Bee (TB/TB)
-      if (mother.speciesId === 'car_blue_bolt' && father.speciesId === 'car_blue_bolt') {
-        speciesId = 'car_blue_bolt';
-        colorLine = 'blue';
-        patternGene = 'mosura';
-      } else if (mother.speciesId === 'car_red_panda' && father.speciesId === 'car_red_panda') {
-        speciesId = 'car_red_panda';
-        colorLine = 'red';
-        patternGene = 'striped';
-      } else if (mother.speciesId === 'car_king_kong' && father.speciesId === 'car_king_kong') {
-        speciesId = 'car_king_kong';
-        colorLine = 'black';
-        patternGene = 'striped';
+      const pureTbSameSpecies =
+        mother.speciesId === father.speciesId &&
+        spM?.gradingSystem === 'caridina_bee_k' &&
+        spM.defaultBeeAlleles?.[0] === 'TB' &&
+        spM.defaultBeeAlleles?.[1] === 'TB';
+      if (pureTbSameSpecies && spM) {
+        speciesId = mother.speciesId;
+        colorLine = spM.colorLine;
+        patternGene = spM.defaultPatternGene ?? 'striped';
       } else {
         const tbRoll = rng.next();
         if (tbRoll < 0.34) {
@@ -524,31 +559,20 @@ export function createBroodstockShrimp(params: {
   nickname?: string | null;
 }): ShrimpEntity {
   const sp = getSpeciesDef(params.speciesId);
-  return {
+  return createShrimpEntity({
     id: params.id,
     speciesId: params.speciesId,
-    nickname: params.nickname ?? null,
+    nickname: params.nickname,
     sex: params.sex,
     colorLine: sp?.colorLine ?? 'red',
     gradeScore: roundTo(clamp(params.gradeScore, 0, 100), 1),
-    beeAlleles: sp?.defaultBeeAlleles ? [...sp.defaultBeeAlleles] : null,
-    tigerAlleles: sp?.defaultTigerAlleles ? [...sp.defaultTigerAlleles] : null,
-    eyeAlleles: sp?.defaultEyeAlleles ? [...sp.defaultEyeAlleles] : null,
+    beeAlleles: sp?.defaultBeeAlleles,
+    tigerAlleles: sp?.defaultTigerAlleles,
+    eyeAlleles: sp?.defaultEyeAlleles,
     patternGene: sp?.defaultPatternGene ?? 'solid',
-    motherId: null,
-    fatherId: null,
     lifeStage: 'adult',
-    health: 100,
     stress: 8,
     foodLevel: 68,
-    status: 'thriving',
-    wrodWarningUntil: null,
-    isSaddled: false,
-    isBerried: false,
-    berriedUntil: null,
-    berriedFatherId: null,
-    acclimatingUntil: null,
-    hatId: null,
-    bornAt: params.nowIso,
-  };
+    nowIso: params.nowIso,
+  });
 }

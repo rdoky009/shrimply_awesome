@@ -4,6 +4,7 @@ import {
   type ShrimpEntity,
   type UserProfile,
 } from '@shrimply/shared';
+import { ServiceError } from '../errors.js';
 
 interface UserRow {
   id: string;
@@ -74,7 +75,7 @@ export async function getUserProfile(
   );
   const row = userRes.rows[0];
   if (!row) {
-    throw new Error('USER_NOT_FOUND');
+    throw new ServiceError(401, 'User not found');
   }
 
   // Pure projection of a completed Sulawesi 8.5 prep timer (no DB write on read paths).

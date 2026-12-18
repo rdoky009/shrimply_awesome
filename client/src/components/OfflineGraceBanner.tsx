@@ -29,7 +29,11 @@ export function OfflineGraceBanner({ loginGraceUntil }: OfflineGraceBannerProps)
   const secs = totalSec % 60;
 
   return (
-    <div className="alert-warning" role="status">
+    <div className="alert-warning">
+      <span className="sr-only" role="status">
+        Offline Safety Cap active. Lethal conditions are paused for a short grace window. Test water
+        and stabilize the tank before it ends.
+      </span>
       <strong>Offline Safety Cap active:</strong> lethal conditions are paused for{' '}
       <strong>
         {mins}m {secs.toString().padStart(2, '0')}s

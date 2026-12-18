@@ -59,7 +59,7 @@ const GLYPHS: Readonly<Record<string, readonly string[]>> = {
   '%': ['#.#', '..#', '.#.', '#..', '#.#'],
 };
 
-export function measurePixelText(text: string): number {
+function measurePixelText(text: string): number {
   const upper = text.toUpperCase();
   let width = 0;
   for (let i = 0; i < upper.length; i++) {
@@ -77,7 +77,7 @@ export function measurePixelText(text: string): number {
   return width;
 }
 
-export function drawPixelText(
+function drawPixelText(
   ctx: CanvasRenderingContext2D,
   text: string,
   x: number,

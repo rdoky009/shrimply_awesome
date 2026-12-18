@@ -10,6 +10,7 @@ import { type AuthenticatedRequest, requireAuth } from '../auth/middleware.js';
 import { withClient, withTransaction } from '../db/pool.js';
 import { provisionStarterTank } from '../services/starterService.js';
 import { getUserProfile } from '../services/userService.js';
+import { handleRouteError } from './errorHandler.js';
 
 export const authRouter = Router();
 
@@ -109,11 +110,6 @@ authRouter.get('/me', requireAuth, async (req: AuthenticatedRequest, res) => {
     const profile = await withClient((client) => getUserProfile(client, req.userId!));
     res.json({ user: profile });
   } catch (err) {
-    if (err instanceof Error && err.message === 'USER_NOT_FOUND') {
-      res.status(401).json({ error: 'User not found' });
-      return;
-    }
-    console.error('[auth/me]', err);
-    res.status(500).json({ error: 'Failed to fetch user' });
+    handleRouteError(res, err, '[auth/me]', 'Failed to fetch user');
   }
 });

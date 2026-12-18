@@ -85,7 +85,7 @@ CREATE TABLE users (
   has_refractometer         BOOLEAN NOT NULL DEFAULT FALSE,
   sulawesi_85_prep_ready_at TIMESTAMPTZ,
   sulawesi_85_batches_ready INTEGER NOT NULL DEFAULT 0 CHECK (sulawesi_85_batches_ready >= 0),
-  max_rack_slots  INTEGER NOT NULL DEFAULT 2 CHECK (max_rack_slots BETWEEN 1 AND 8),
+  max_rack_slots  INTEGER NOT NULL DEFAULT 8 CHECK (max_rack_slots BETWEEN 1 AND 8),
   last_rescue_at  TIMESTAMPTZ,
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -133,6 +133,7 @@ CREATE TABLE tanks (
   share_slug        TEXT UNIQUE,
 
   is_cull_tank      BOOLEAN NOT NULL DEFAULT FALSE,
+  login_grace_until TIMESTAMPTZ,
   last_simulated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (user_id, rack_slot)
@@ -183,6 +184,7 @@ CREATE TABLE shrimp (
   is_saddled          BOOLEAN NOT NULL DEFAULT FALSE,
   is_berried          BOOLEAN NOT NULL DEFAULT FALSE,
   berried_until       TIMESTAMPTZ,
+  berried_father_id   UUID,
   acclimating_until   TIMESTAMPTZ,
   hat_id              TEXT,                              -- optional cosmetic Shrimp Hat
   born_at             TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -199,6 +201,15 @@ CREATE TABLE tank_pellets (
   bites_remaining         INTEGER NOT NULL DEFAULT 3 CHECK (bites_remaining > 0),
   spawned_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
   last_eaten_by_shrimp_id UUID REFERENCES shrimp(id) ON DELETE SET NULL
+);
+
+-- Healthy Shed Exuviae (remain on substrate for calcium recycling before dissolving)
+CREATE TABLE tank_exuviae (
+  id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tank_id    UUID NOT NULL REFERENCES tanks(id) ON DELETE CASCADE,
+  x          REAL NOT NULL,
+  y          REAL NOT NULL,
+  spawned_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- Placed Plants, Hardscape & Whimsical Decor
@@ -251,7 +262,7 @@ CREATE TABLE journal_entries (
 
 | Method & Path | Purpose |
 | :--- | :--- |
-| `POST /api/auth/register` | Create user (`$35` starter cash), pre-cycled Tank #1 (5-gal, inert gravel, sponge filter, 4 low-grade Red Cherries), starter net & test kit. |
+| `POST /api/auth/register` | Create user (`$35` starter cash), pre-cycled Tank #1 (5-gal, inert gravel, sponge filter, 4 low-grade Red Cherries), starter net, test-kit reagents, and starter food. |
 | `POST /api/auth/login` / `logout` / `GET /api/auth/me` | Session auth, cash balance, reputation, room upgrades (RO/DI, TDS pen, drip kit), inventory. |
 | `GET /api/tanks` | List all tanks on the user's Shrimp Rack with summary status badges. |
 | `POST /api/tanks` | Buy and commission a new **uncycled** tank on the next rack slot (selecting vessel + substrate). |

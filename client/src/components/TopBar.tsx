@@ -63,7 +63,7 @@ export function TopBar({
             <button type="button" className="btn-small" onClick={onOpenJournal}>
               Journal
             </button>
-            <button type="button" className="btn-small" onClick={onLogout}>
+            <button type="button" className="btn-small btn-signout" onClick={onLogout}>
               {user.username} (Sign Out)
             </button>
           </>

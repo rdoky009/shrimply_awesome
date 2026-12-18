@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { getSpeciesDef } from '../catalog/index.js';
 import type { TankState } from '../types/index.js';
 import {
   OFFLINE_HEALTH_FLOOR,
@@ -13,6 +14,7 @@ import {
   areCompatibleMates,
   breedOffspring,
   calculateChannelPayoutCents,
+  calculateMarketPriceCents,
   calculateShrimpMarketPriceCents,
   canListMarketplacePack,
   computeDerivedTds,
@@ -24,13 +26,20 @@ import {
   generateRotatingBreederOrders,
   getGradeBadge,
   getMarketplacePackIssue,
+  getRackSlotLimit,
   hasOrangeEyes,
   isMarketplaceBrackish,
   isTankCycled,
+  isThrivingWhimsicalTank,
+  isWellFedColony,
   previewWaterChangeFromReadings,
   simulateElapsedTime,
+  stepChemistryAndClimate,
+  stepNitrogenAndBiology,
+  stepShrimpHealthAndMortality,
   toTankSummary,
 } from './index.js';
+import { getRequiredTestParams } from './eligibility.js';
 
 function makeBaseTank(overrides?: Partial<TankState>): TankState {
   const now = '2026-01-01T00:00:00.000Z';
@@ -75,6 +84,7 @@ function makeBaseTank(overrides?: Partial<TankState>): TankState {
     botanicals: [],
     shrimp: [],
     pellets: [],
+    exuviae: [],
     decor: [],
     lastTestedReadings: {},
     isPublic: false,
@@ -1311,6 +1321,9 @@ describe('Review regression fixes', () => {
       }),
     );
     const freshReadings = {
+      ammonia: { value: 0, testedAt },
+      nitrite: { value: 0, testedAt },
+      nitrate: { value: 5, testedAt },
       ph: { value: 7.2, testedAt },
       gh: { value: 7, testedAt },
       kh: { value: 4, testedAt },
@@ -1339,5 +1352,393 @@ describe('Review regression fixes', () => {
         nowMs,
       ),
     ).toBe(false);
+  });
+});
+
+describe('Post-review resolutions', () => {
+  it('keeps exported simulation step helpers pure (never mutates caller state)', () => {
+    const shrimp = createBroodstockShrimp({
+      id: 's-pure',
+      speciesId: 'neo_red_cherry',
+      sex: 'female',
+      gradeScore: 60,
+      nowIso: '2026-01-01T00:00:00.000Z',
+    });
+    const tank = makeBaseTank({
+      chemistry: { ...makeBaseTank().chemistry, ammonia: 1.2, biofilm: 70 },
+      shrimp: [shrimp],
+    });
+    const snapshot = structuredClone(tank);
+    const nowMs = Date.parse('2026-01-01T01:00:00.000Z');
+
+    const nitrogenNext = stepNitrogenAndBiology(tank, 1, nowMs);
+    expect(tank).toEqual(snapshot);
+    expect(nitrogenNext).not.toBe(tank);
+
+    const chemistryRes = stepChemistryAndClimate(tank, 1, nowMs);
+    expect(tank).toEqual(snapshot);
+    expect(chemistryRes.tank).not.toBe(tank);
+
+    const healthRes = stepShrimpHealthAndMortality(
+      tank,
+      1,
+      nowMs,
+      true,
+      createRng(99),
+    );
+    expect(tank).toEqual(snapshot);
+    expect(healthRes.tank).not.toBe(tank);
+  });
+
+  it('grants a post-login grace window for offline heat hazards and keeps it until hazards clear', () => {
+    const hotNeo = makeBaseTank({
+      chemistry: { ...makeBaseTank().chemistry, temperature: 29.5 },
+      equipment: [
+        { id: 'eq-filter', slot: 'filter', itemId: 'filter_sponge_sm', targetTemp: null, installedAt: '2026-01-01T00:00:00.000Z' },
+        { id: 'eq-heater', slot: 'heater', itemId: 'heater_mini', targetTemp: 29.5, installedAt: '2026-01-01T00:00:00.000Z' },
+      ],
+      shrimp: [
+        createBroodstockShrimp({
+          id: 's-hot',
+          speciesId: 'neo_red_cherry',
+          sex: 'female',
+          gradeScore: 55,
+          nowIso: '2026-01-01T00:00:00.000Z',
+        }),
+      ],
+    });
+    const offline = simulateElapsedTime(hotNeo, '2026-01-01T04:00:00.000Z', {
+      isOfflineCatchup: true,
+      seedOverride: 7001,
+    });
+    expect(offline.tank.loginGraceUntil).toBeTruthy();
+
+    const activeDuringGrace = simulateElapsedTime(
+      offline.tank,
+      '2026-01-01T04:01:00.000Z',
+      { isOfflineCatchup: false, seedOverride: 7002 },
+    );
+    // Temperature hazard is still present, so grace must not clear early.
+    expect(activeDuringGrace.tank.loginGraceUntil).toBeTruthy();
+
+    const recovered = {
+      ...activeDuringGrace.tank,
+      equipment: activeDuringGrace.tank.equipment.filter((e) => e.slot !== 'heater'),
+      chemistry: { ...activeDuringGrace.tank.chemistry, temperature: 22 },
+      shrimp: activeDuringGrace.tank.shrimp.map((s) => ({
+        ...s,
+        stress: 10,
+        status: 'normal' as const,
+        wrodWarningUntil: null,
+      })),
+    };
+    const stable = simulateElapsedTime(recovered, '2026-01-01T04:02:00.000Z', {
+      isOfflineCatchup: false,
+      seedOverride: 7003,
+    });
+    expect(stable.tank.loginGraceUntil ?? null).toBeNull();
+  });
+
+  it('grants post-login grace for cold-stressed Sulawesi tanks without an offline health clamp', () => {
+    const coldSulawesi = makeBaseTank({
+      substrateId: 'sub_inert_gravel',
+      chemistry: {
+        ...makeBaseTank().chemistry,
+        ph: 8.0,
+        gh: 6,
+        kh: 4.5,
+        nonHardnessTds: 43,
+        tds: 170,
+        temperature: 22,
+      },
+      shrimp: [
+        createBroodstockShrimp({
+          id: 's-sul-cold',
+          speciesId: 'sulawesi_cardinal',
+          sex: 'female',
+          gradeScore: 60,
+          nowIso: '2026-01-01T00:00:00.000Z',
+        }),
+      ],
+    });
+    const offline = simulateElapsedTime(coldSulawesi, '2026-01-01T06:00:00.000Z', {
+      isOfflineCatchup: true,
+      seedOverride: 7010,
+    });
+    expect(offline.tank.shrimp[0]!.health).toBeGreaterThanOrEqual(OFFLINE_HEALTH_FLOOR);
+    expect(offline.tank.loginGraceUntil).toBeTruthy();
+
+    const duringGrace = simulateElapsedTime(
+      offline.tank,
+      '2026-01-01T06:01:00.000Z',
+      { isOfflineCatchup: false, seedOverride: 7011 },
+    );
+    expect(duringGrace.tank.loginGraceUntil).toBeTruthy();
+  });
+
+  it('pure RO top-off restores ionic baseline without dragging alkaline pH toward the RO 6.6 profile', () => {
+    const sulawesi = makeBaseTank({
+      chemistry: {
+        ...makeBaseTank().chemistry,
+        ph: 8.4,
+        gh: 6.5,
+        kh: 5,
+        nonHardnessTds: 0,
+        tds: 168,
+        temperature: 28.5,
+      },
+      equipment: [
+        { id: 'eq-filter', slot: 'filter', itemId: 'filter_sponge_sm', targetTemp: null, installedAt: '2026-01-01T00:00:00.000Z' },
+        { id: 'eq-heater', slot: 'heater', itemId: 'heater_mini', targetTemp: 28.5, installedAt: '2026-01-01T00:00:00.000Z' },
+      ],
+    });
+    const evaporated = simulateElapsedTime(sulawesi, '2026-01-09T00:00:00.000Z', {
+      isOfflineCatchup: true,
+      seedOverride: 3201,
+    });
+    expect(evaporated.tank.chemistry.waterVolumePct).toBeLessThan(85);
+    const beforePh = evaporated.tank.chemistry.ph;
+    const topped = applyTopOff(evaporated.tank, 'RO_PURE');
+    expect(topped.chemistry.waterVolumePct).toBe(100);
+    expect(topped.chemistry.ph).toBeCloseTo(beforePh, 2);
+    expect(topped.chemistry.ph).toBeGreaterThanOrEqual(8.0);
+    expect(Math.abs(topped.chemistry.tds - 168)).toBeLessThan(6);
+  });
+
+  it('requires the complete 24h tested water log for Marketplace and rack stale-test warnings', () => {
+    const testedAt = '2026-01-01T00:00:00.000Z';
+    const nowMs = Date.parse('2026-01-01T01:00:00.000Z');
+    const pack = Array.from({ length: 5 }, (_, i) =>
+      createBroodstockShrimp({
+        id: `full-pack-${i}`,
+        speciesId: 'neo_red_cherry',
+        sex: i % 2 === 0 ? 'female' : 'male',
+        gradeScore: 55,
+        nowIso: testedAt,
+      }),
+    );
+    const fullReadings = {
+      ammonia: { value: 0, testedAt },
+      nitrite: { value: 0, testedAt },
+      nitrate: { value: 5, testedAt },
+      ph: { value: 7.2, testedAt },
+      gh: { value: 7, testedAt },
+      kh: { value: 4, testedAt },
+      tds: { value: 185, testedAt },
+    };
+    expect(getRequiredTestParams(false)).toEqual([
+      'ammonia',
+      'nitrite',
+      'nitrate',
+      'ph',
+      'gh',
+      'kh',
+      'tds',
+    ]);
+    expect(getRequiredTestParams(true)).toContain('salinity');
+
+    expect(
+      canListMarketplacePack(
+        pack,
+        { lastTestedReadings: fullReadings, isBrackish: false },
+        true,
+        nowMs,
+      ),
+    ).toBe(true);
+    const { nitrate: _nitrate, ...withoutNitrate } = fullReadings;
+    expect(
+      canListMarketplacePack(
+        pack,
+        { lastTestedReadings: withoutNitrate, isBrackish: false },
+        true,
+        nowMs,
+      ),
+    ).toBe(false);
+    expect(
+      canListMarketplacePack(
+        pack,
+        {
+          lastTestedReadings: {
+            ...fullReadings,
+            ammonia: { value: 0, testedAt: '2025-12-30T00:00:00.000Z' },
+          },
+          isBrackish: false,
+        },
+        true,
+        nowMs,
+      ),
+    ).toBe(false);
+
+    expect(toTankSummary(makeBaseTank({ lastTestedReadings: fullReadings }), nowMs).hasStaleTests).toBe(false);
+    const { tds: _tds, ...withoutTds } = fullReadings;
+    expect(toTankSummary(makeBaseTank({ lastTestedReadings: withoutTds }), nowMs).hasStaleTests).toBe(true);
+    expect(
+      toTankSummary(
+        makeBaseTank({
+          lastTestedReadings: {
+            ...fullReadings,
+            gh: { value: 7, testedAt: '2025-12-30T00:00:00.000Z' },
+          },
+        }),
+        nowMs,
+      ).hasStaleTests,
+    ).toBe(true);
+  });
+
+  it('checks colony-level stress and feeding for whimsical mutations', () => {
+    const mother = createBroodstockShrimp({
+      id: 'whim-m',
+      speciesId: 'neo_red_cherry',
+      sex: 'female',
+      gradeScore: 70,
+      nowIso: '2026-01-01T00:00:00.000Z',
+    });
+    mother.stress = 5;
+    mother.foodLevel = 90;
+    const mate = createBroodstockShrimp({
+      id: 'whim-f',
+      speciesId: 'neo_red_cherry',
+      sex: 'male',
+      gradeScore: 70,
+      nowIso: '2026-01-01T00:00:00.000Z',
+    });
+    mate.stress = 80;
+    mate.foodLevel = 80;
+    const tank = makeBaseTank({
+      chemistry: { ...makeBaseTank().chemistry, biofilm: 80 },
+    });
+    expect(isThrivingWhimsicalTank({ ...tank, shrimp: [mother, mate] })).toBe(false);
+    expect(isThrivingWhimsicalTank({ ...tank, shrimp: [mother] })).toBe(true);
+    expect(isWellFedColony({ ...tank, shrimp: [{ ...mother, foodLevel: 40 }, mate] })).toBe(false);
+    expect(isWellFedColony({ ...tank, shrimp: [{ ...mother, foodLevel: 80 }, mate] })).toBe(true);
+  });
+
+  it('gates Galaxy Fishbone and Metallic Boa on parent stock grade rather than offspring grade', () => {
+    const tank = makeBaseTank();
+    const breedWithGrades = (motherGrade: number, fatherGrade: number) => {
+      const mother = createBroodstockShrimp({
+        id: 'pinto-m',
+        speciesId: 'car_galaxy_pinto',
+        sex: 'female',
+        gradeScore: motherGrade,
+        nowIso: '2026-01-01T00:00:00.000Z',
+      });
+      const father = createBroodstockShrimp({
+        id: 'pinto-f',
+        speciesId: 'car_galaxy_pinto',
+        sex: 'male',
+        gradeScore: fatherGrade,
+        nowIso: '2026-01-01T00:00:00.000Z',
+      });
+      const rng = createRng(5151);
+      const counts: Record<string, number> = {};
+      for (let i = 0; i < 200; i++) {
+        const { offspring } = breedOffspring(
+          tank,
+          mother,
+          father,
+          rng,
+          `pinto-child-${i}`,
+          '2026-01-01T00:00:00.000Z',
+        );
+        counts[offspring.speciesId] = (counts[offspring.speciesId] ?? 0) + 1;
+      }
+      return counts;
+    };
+
+    const lowStock = breedWithGrades(70, 70);
+    expect(lowStock.car_metallic_boa ?? 0).toBe(0);
+    expect(lowStock.car_galaxy_pinto ?? 0).toBe(0);
+
+    const midStock = breedWithGrades(80, 80);
+    expect(midStock.car_metallic_boa ?? 0).toBe(0);
+
+    const eliteStock = breedWithGrades(92, 92);
+    expect(eliteStock.car_metallic_boa ?? 0).toBeGreaterThan(0);
+  });
+
+  it('spawns exuviae on healthy molts/recoveries and lets them dissolve after 48h', () => {
+    const s = createBroodstockShrimp({
+      id: 's-exuvia',
+      speciesId: 'neo_red_cherry',
+      sex: 'female',
+      gradeScore: 55,
+      nowIso: '2026-01-01T00:00:00.000Z',
+    });
+    s.status = 'wrod_warning';
+    s.stress = 25;
+    s.wrodWarningUntil = '2026-01-01T12:00:00.000Z';
+    const tank = makeBaseTank({ shrimp: [s] });
+    const recovered = simulateElapsedTime(tank, '2026-01-01T00:05:00.000Z', {
+      isOfflineCatchup: false,
+      seedOverride: 5551,
+    });
+    expect(recovered.tank.shrimp[0]!.status).not.toBe('wrod_warning');
+    expect(recovered.tank.exuviae.length).toBe(1);
+    expect(tank.exuviae.length).toBe(0);
+
+    const dissolved = simulateElapsedTime(recovered.tank, '2026-01-03T01:00:00.000Z', {
+      isOfflineCatchup: true,
+      seedOverride: 5552,
+    });
+    expect(dissolved.tank.exuviae.length).toBe(0);
+
+    const female = createBroodstockShrimp({
+      id: 'molt-female',
+      speciesId: 'neo_red_cherry',
+      sex: 'female',
+      gradeScore: 70,
+      nowIso: '2026-01-01T00:00:00.000Z',
+    });
+    female.isSaddled = true;
+    female.stress = 5;
+    female.foodLevel = 80;
+    const male = createBroodstockShrimp({
+      id: 'molt-male',
+      speciesId: 'neo_red_cherry',
+      sex: 'male',
+      gradeScore: 70,
+      nowIso: '2026-01-01T00:00:00.000Z',
+    });
+    const breedingTank = makeBaseTank({ shrimp: [female, male] });
+    const bred = simulateElapsedTime(breedingTank, '2026-01-01T12:00:00.000Z', {
+      isOfflineCatchup: true,
+      seedOverride: 4242,
+    });
+    expect(bred.events.some((e) => e.type === 'SHRIMP_BERRIED')).toBe(true);
+    expect(bred.tank.exuviae.length).toBeGreaterThan(0);
+  });
+
+  it('encodes price traits on species definitions and prices orders without synthetic shrimp', () => {
+    expect(getSpeciesDef('neo_wild')?.priceTraits.baseLineMultiplier).toBe(0.8);
+    expect(getSpeciesDef('car_mischling')?.priceTraits.mischlingCarrierMultiplier).toBe(1.15);
+    expect(getSpeciesDef('car_galaxy_pinto')?.priceTraits.orangeEyeBonusMultiplier).toBe(2);
+    expect(getSpeciesDef('car_metallic_boa')?.pintoLineTier).toBe('boa');
+
+    const sample = createBroodstockShrimp({
+      id: 'price-sample',
+      speciesId: 'car_galaxy_pinto',
+      sex: 'female',
+      gradeScore: 82,
+      nowIso: '2026-01-01T00:00:00.000Z',
+    });
+    sample.eyeAlleles = ['OE', 'OE'];
+    expect(
+      calculateMarketPriceCents({
+        speciesId: sample.speciesId,
+        gradeScore: sample.gradeScore,
+        colorLine: sample.colorLine,
+        orangeEyes: hasOrangeEyes(sample),
+        mischlingCarrier: false,
+      }),
+    ).toBe(calculateShrimpMarketPriceCents(sample));
+
+    const orders = generateRotatingBreederOrders(createRng(77), 60, Date.now(), () => 'ord');
+    expect(orders.length).toBe(3);
+    expect(orders.every((o) => o.payoutCents > 0)).toBe(true);
+
+    expect(getRackSlotLimit(4)).toBe(4);
+    expect(getRackSlotLimit(99)).toBe(8);
+    expect(getRackSlotLimit(0)).toBe(1);
   });
 });

@@ -10,6 +10,7 @@ import {
   getSubstrateDef,
   getVesselDef,
   hasOrangeEyes,
+  type EquipmentSlot,
   type HatStyle,
   type ShrimpEntity,
   type TankSnapshot,
@@ -35,6 +36,13 @@ export interface BubbleParticle {
   speed: number;
 }
 
+export interface ClickPulse {
+  x: number;
+  y: number;
+  kind: 'feed' | 'scrape';
+  ageSec: number;
+}
+
 export interface RenderContextState {
   tank: TankSnapshot;
   poses: Map<string, ShrimpVisualPose>;
@@ -42,6 +50,7 @@ export interface RenderContextState {
   selectedShrimpId: string | null;
   hoveredShrimpId: string | null;
   scrapedAlgaeCells?: ReadonlySet<number>;
+  pulses?: readonly ClickPulse[];
   timeSec: number;
 }
 
@@ -136,11 +145,44 @@ function drawSpriteFrame(
   ctx.restore();
 }
 
+function getSlotAsset(tank: TankSnapshot, slot: EquipmentSlot) {
+  const eq = tank.equipment.find((e) => e.slot === slot);
+  if (!eq) return null;
+  const def = getEquipmentDef(eq.itemId);
+  const loaded = spriteLoader.getAsset(def?.assetKey ?? 'fallback');
+  return { def, loaded, w: loaded.spec.width, h: loaded.spec.height };
+}
+
+function drawAssetOrPlaceholder(
+  ctx: CanvasRenderingContext2D,
+  loaded: LoadedAsset,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  drawPlaceholder: () => void,
+): void {
+  if (loaded.image) {
+    ctx.drawImage(loaded.image, x, y, w, h);
+  } else {
+    drawPlaceholder();
+  }
+}
+
 export function renderTankCanvas(
   ctx: CanvasRenderingContext2D,
   state: RenderContextState,
 ): void {
-  const { tank, poses, bubbles, selectedShrimpId, hoveredShrimpId, scrapedAlgaeCells, timeSec } = state;
+  const {
+    tank,
+    poses,
+    bubbles,
+    selectedShrimpId,
+    hoveredShrimpId,
+    scrapedAlgaeCells,
+    pulses,
+    timeSec,
+  } = state;
   const vessel = getVesselDef(tank.vesselId);
   const b = vessel?.bounds ?? DEFAULT_VESSEL_BOUNDS;
 
@@ -150,6 +192,7 @@ export function renderTankCanvas(
   const { waterY, waterH } = drawWaterAndSubstrate(ctx, tank, b);
   drawInstalledHardware(ctx, tank, b, waterY, timeSec);
   drawDecorAndBotanicals(ctx, tank, b);
+  drawExuviae(ctx, tank);
   drawPelletsAndBubbles(ctx, tank, bubbles, waterY);
 
   // Shrimp (Adult, Shrimplet/Zoea, Dead, WROD, Saddled, Berried, Hats)
@@ -171,6 +214,7 @@ export function renderTankCanvas(
   }
 
   drawAlgaeAndGlass(ctx, tank, vessel?.assetKey, b, waterY, waterH, scrapedAlgaeCells);
+  drawClickPulses(ctx, pulses ?? []);
   if (acclimatingShrimp.length > 0) {
     drawDripCup(ctx, acclimatingShrimp[0]!, b, timeSec);
   }
@@ -360,6 +404,24 @@ function drawDecorAndBotanicals(
   });
 }
 
+function drawExuviae(ctx: CanvasRenderingContext2D, tank: TankSnapshot): void {
+  const exuviaAsset = spriteLoader.getAsset('cue_exuvia');
+  const w = exuviaAsset.spec.width;
+  const h = exuviaAsset.spec.height;
+  for (const exuvia of tank.exuviae ?? []) {
+    const x = Math.round(exuvia.x - w / 2);
+    const y = Math.round(exuvia.y - h + 1);
+    if (exuviaAsset.image) {
+      ctx.drawImage(exuviaAsset.image, x, y, w, h);
+    } else {
+      ctx.fillStyle = exuviaAsset.spec.placeholder.color;
+      ctx.fillRect(x + 1, y + 1, w - 2, h - 1);
+      ctx.fillStyle = exuviaAsset.spec.placeholder.accentColor ?? '#C9B79C';
+      ctx.fillRect(x + 2, y + 2, Math.max(1, w - 5), 1);
+    }
+  }
+}
+
 function drawPelletsAndBubbles(
   ctx: CanvasRenderingContext2D,
   tank: TankSnapshot,
@@ -435,6 +497,38 @@ function drawAlgaeAndGlass(
   }
 }
 
+const PULSE_DURATION_SEC = 0.5;
+
+function drawClickPulses(
+  ctx: CanvasRenderingContext2D,
+  pulses: readonly ClickPulse[],
+): void {
+  for (const pulse of pulses) {
+    if (pulse.ageSec >= PULSE_DURATION_SEC) continue;
+    const progress = pulse.ageSec / PULSE_DURATION_SEC;
+    const radius = 2 + Math.floor(progress * 7);
+    const x = Math.round(pulse.x);
+    const y = Math.round(pulse.y);
+    const color =
+      pulse.kind === 'feed'
+        ? `rgba(233, 196, 106, ${1 - progress})`
+        : `rgba(255, 255, 255, ${0.8 * (1 - progress)})`;
+    ctx.fillStyle = color;
+    // Cardinal points of an expanding pixel ring.
+    ctx.fillRect(x - radius, y, 1, 1);
+    ctx.fillRect(x + radius, y, 1, 1);
+    ctx.fillRect(x, y - radius, 1, 1);
+    ctx.fillRect(x, y + radius, 1, 1);
+    if (progress > 0.25) {
+      const diag = Math.max(1, Math.round(radius * 0.7));
+      ctx.fillRect(x - diag, y - diag, 1, 1);
+      ctx.fillRect(x + diag, y - diag, 1, 1);
+      ctx.fillRect(x - diag, y + diag, 1, 1);
+      ctx.fillRect(x + diag, y + diag, 1, 1);
+    }
+  }
+}
+
 function drawDripCup(
   ctx: CanvasRenderingContext2D,
   firstShrimp: ShrimpEntity,
@@ -485,148 +579,117 @@ function drawInstalledHardware(
   waterY: number,
   timeSec: number,
 ): void {
-  const filter = tank.equipment.find((e) => e.slot === 'filter');
-  const prefilter = tank.equipment.find((e) => e.slot === 'prefilter');
-  const heater = tank.equipment.find((e) => e.slot === 'heater');
-  const cooler = tank.equipment.find((e) => e.slot === 'cooler');
-  const thermo = tank.equipment.find((e) => e.slot === 'thermometer');
-  const dish = tank.equipment.find((e) => e.slot === 'feeding_dish');
-
   // Filter (back-left corner — distinct silhouettes for Sponge / Dual Sponge / UGF / HOB)
-  if (filter) {
-    const def = getEquipmentDef(filter.itemId);
-    const loaded = spriteLoader.getAsset(def?.assetKey ?? 'fallback');
-    const fw = loaded.spec.width;
-    const fh = loaded.spec.height;
+  const filterSlot = getSlotAsset(tank, 'filter');
+  if (filterSlot) {
+    const { def, loaded, w: fw, h: fh } = filterSlot;
     const fx = b.x + 10;
     const variant = def?.visualVariant;
     const isHob = variant === 'hob';
     const fy = isHob ? b.y - 4 : b.substrateY - fh;
-    if (loaded.image) {
-      ctx.drawImage(loaded.image, fx, fy, fw, fh);
-    } else if (isHob) {
-      // Hang-On-Back top box + intake pipe (anchored to the top rim like custom PNGs)
-      ctx.fillStyle = loaded.spec.placeholder.color;
-      ctx.fillRect(fx, fy, fw, 12);
-      ctx.fillStyle = loaded.spec.placeholder.accentColor ?? '#8D99AE';
-      ctx.fillRect(fx + 6, b.y + 8, 4, b.substrateY - b.y - 18);
-    } else if (variant === 'sponge_dual') {
-      // Dual-arm twin sponge cylinders + central uplift tube
-      const isMature = tank.isCycled && tank.biofilm >= 45;
-      ctx.fillStyle = isMature ? '#4B5842' : loaded.spec.placeholder.color;
-      ctx.fillRect(fx, fy + 8, 7, 16);
-      ctx.fillRect(fx + 13, fy + 8, 7, 16);
-      ctx.fillStyle = loaded.spec.placeholder.accentColor ?? '#81B29A';
-      ctx.fillRect(fx + 7, fy + 11, 6, 3);
-      ctx.fillRect(fx + 8, fy - 4, 4, 18);
-    } else if (variant === 'ugf') {
-      // Modular clear acrylic UGF soil box with intake slots + corner uplift
-      ctx.fillStyle = loaded.spec.placeholder.color;
-      ctx.fillRect(fx, fy + 8, fw, 18);
-      ctx.fillStyle = loaded.spec.placeholder.accentColor ?? '#E09F3E';
-      ctx.fillRect(fx + 2, fy + 12, fw - 4, 2);
-      ctx.fillRect(fx + 2, fy + 16, fw - 4, 2);
-      ctx.fillRect(fx + fw - 6, fy - 2, 4, 12);
-    } else {
-      // Basic single sponge filter (olive biofilm tint when mature)
-      const isMature = tank.isCycled && tank.biofilm >= 45;
-      ctx.fillStyle = isMature ? '#535D47' : loaded.spec.placeholder.color;
-      ctx.fillRect(fx + 1, fy + 8, 14, 16);
-      ctx.fillStyle = loaded.spec.placeholder.accentColor ?? '#9A8C98';
-      ctx.fillRect(fx + 6, fy - 4, 4, 14);
-    }
-
-    if (prefilter) {
-      const preDef = getEquipmentDef(prefilter.itemId);
-      const preAsset = spriteLoader.getAsset(preDef?.assetKey ?? 'fallback');
-      const pw = preAsset.spec.width;
-      const ph = preAsset.spec.height;
-      const px = fx + 5;
-      const py = b.substrateY - ph - 8;
-      if (preAsset.image) {
-        ctx.drawImage(preAsset.image, px, py, pw, ph);
+    drawAssetOrPlaceholder(ctx, loaded, fx, fy, fw, fh, () => {
+      if (isHob) {
+        // Hang-On-Back top box + intake pipe (anchored to the top rim like custom PNGs)
+        ctx.fillStyle = loaded.spec.placeholder.color;
+        ctx.fillRect(fx, fy, fw, 12);
+        ctx.fillStyle = loaded.spec.placeholder.accentColor ?? '#8D99AE';
+        ctx.fillRect(fx + 6, b.y + 8, 4, b.substrateY - b.y - 18);
+      } else if (variant === 'sponge_dual') {
+        // Dual-arm twin sponge cylinders + central uplift tube
+        const isMature = tank.isCycled && tank.biofilm >= 45;
+        ctx.fillStyle = isMature ? '#4B5842' : loaded.spec.placeholder.color;
+        ctx.fillRect(fx, fy + 8, 7, 16);
+        ctx.fillRect(fx + 13, fy + 8, 7, 16);
+        ctx.fillStyle = loaded.spec.placeholder.accentColor ?? '#81B29A';
+        ctx.fillRect(fx + 7, fy + 11, 6, 3);
+        ctx.fillRect(fx + 8, fy - 4, 4, 18);
+      } else if (variant === 'ugf') {
+        // Modular clear acrylic UGF soil box with intake slots + corner uplift
+        ctx.fillStyle = loaded.spec.placeholder.color;
+        ctx.fillRect(fx, fy + 8, fw, 18);
+        ctx.fillStyle = loaded.spec.placeholder.accentColor ?? '#E09F3E';
+        ctx.fillRect(fx + 2, fy + 12, fw - 4, 2);
+        ctx.fillRect(fx + 2, fy + 16, fw - 4, 2);
+        ctx.fillRect(fx + fw - 6, fy - 2, 4, 12);
       } else {
-        ctx.fillStyle = preAsset.spec.placeholder.color;
-        ctx.fillRect(px, py, pw, ph);
+        // Basic single sponge filter (olive biofilm tint when mature)
+        const isMature = tank.isCycled && tank.biofilm >= 45;
+        ctx.fillStyle = isMature ? '#535D47' : loaded.spec.placeholder.color;
+        ctx.fillRect(fx + 1, fy + 8, 14, 16);
+        ctx.fillStyle = loaded.spec.placeholder.accentColor ?? '#9A8C98';
+        ctx.fillRect(fx + 6, fy - 4, 4, 14);
       }
+    });
+
+    const prefilter = getSlotAsset(tank, 'prefilter');
+    if (prefilter) {
+      const px = fx + 5;
+      const py = b.substrateY - prefilter.h - 8;
+      drawAssetOrPlaceholder(ctx, prefilter.loaded, px, py, prefilter.w, prefilter.h, () => {
+        ctx.fillStyle = prefilter.loaded.spec.placeholder.color;
+        ctx.fillRect(px, py, prefilter.w, prefilter.h);
+      });
     }
   }
 
   // Heater (back-right corner — LED glows amber only when actively heating!)
+  const heater = getSlotAsset(tank, 'heater');
   if (heater) {
-    const def = getEquipmentDef(heater.itemId);
-    const loaded = spriteLoader.getAsset(def?.assetKey ?? 'fallback');
-    const hw = loaded.spec.width;
-    const hh = loaded.spec.height;
-    const hx = b.x + b.width - hw - 12;
+    const hx = b.x + b.width - heater.w - 12;
     const hy = waterY + 12;
-    if (loaded.image) {
-      ctx.drawImage(loaded.image, hx, hy, hw, hh);
-    } else {
-      ctx.fillStyle = loaded.spec.placeholder.color;
-      ctx.fillRect(hx, hy, hw, hh);
-      ctx.fillStyle = tank.isHeaterActive
-        ? '#F77F00'
-        : '#495057';
-      ctx.fillRect(hx + 1, hy + 4, Math.max(2, hw - 2), 2);
-    }
+    drawAssetOrPlaceholder(ctx, heater.loaded, hx, hy, heater.w, heater.h, () => {
+      ctx.fillStyle = heater.loaded.spec.placeholder.color;
+      ctx.fillRect(hx, hy, heater.w, heater.h);
+      ctx.fillStyle = tank.isHeaterActive ? '#F77F00' : '#495057';
+      ctx.fillRect(hx + 1, hy + 4, Math.max(2, heater.w - 2), 2);
+    });
   }
 
   // Cooling Fan / Chiller (top-right rim)
+  const cooler = getSlotAsset(tank, 'cooler');
   if (cooler) {
-    const def = getEquipmentDef(cooler.itemId);
-    const loaded = spriteLoader.getAsset(def?.assetKey ?? 'fallback');
-    const cw = loaded.spec.width;
-    const ch = loaded.spec.height;
-    const cx = b.x + b.width - cw - 12;
-    const cy = b.y - Math.min(8, ch);
-    if (loaded.image) {
-      ctx.drawImage(loaded.image, cx, cy, cw, ch);
-    } else {
-      ctx.fillStyle = loaded.spec.placeholder.color;
-      ctx.fillRect(cx, cy, cw, ch);
+    const cx = b.x + b.width - cooler.w - 12;
+    const cy = b.y - Math.min(8, cooler.h);
+    drawAssetOrPlaceholder(ctx, cooler.loaded, cx, cy, cooler.w, cooler.h, () => {
+      ctx.fillStyle = cooler.loaded.spec.placeholder.color;
+      ctx.fillRect(cx, cy, cooler.w, cooler.h);
       ctx.fillStyle =
         Math.floor(timeSec * 8) % 2 === 0
           ? '#90E0EF'
-          : (loaded.spec.placeholder.accentColor ?? '#48CAE4');
-      ctx.fillRect(cx + 2, cy + 2, Math.max(4, cw - 4), Math.max(2, ch - 4));
-    }
+          : (cooler.loaded.spec.placeholder.accentColor ?? '#48CAE4');
+      ctx.fillRect(cx + 2, cy + 2, Math.max(4, cooler.w - 4), Math.max(2, cooler.h - 4));
+    });
   }
 
   // Glass Thermometer (left wall)
+  const thermo = getSlotAsset(tank, 'thermometer');
   if (thermo) {
-    const def = getEquipmentDef(thermo.itemId);
-    const loaded = spriteLoader.getAsset(def?.assetKey ?? 'fallback');
-    const tw = loaded.spec.width;
-    const th = loaded.spec.height;
     const tx = b.x + 4;
     const ty = waterY + 10;
-    if (loaded.image) {
-      ctx.drawImage(loaded.image, tx, ty, tw, th);
-    } else {
-      ctx.fillStyle = loaded.spec.placeholder.color;
-      ctx.fillRect(tx, ty, tw, th);
-      ctx.fillStyle = loaded.spec.placeholder.accentColor ?? '#EF233C';
-      ctx.fillRect(tx + 1, ty + Math.floor(th * 0.45), Math.max(1, tw - 2), Math.floor(th * 0.5));
-    }
+    drawAssetOrPlaceholder(ctx, thermo.loaded, tx, ty, thermo.w, thermo.h, () => {
+      ctx.fillStyle = thermo.loaded.spec.placeholder.color;
+      ctx.fillRect(tx, ty, thermo.w, thermo.h);
+      ctx.fillStyle = thermo.loaded.spec.placeholder.accentColor ?? '#EF233C';
+      ctx.fillRect(
+        tx + 1,
+        ty + Math.floor(thermo.h * 0.45),
+        Math.max(1, thermo.w - 2),
+        Math.floor(thermo.h * 0.5),
+      );
+    });
   }
 
   // Glass Feeding Dish (center substrate — exact spec width × height = 16×5)
+  const dish = getSlotAsset(tank, 'feeding_dish');
   if (dish) {
-    const def = getEquipmentDef(dish.itemId);
-    const loaded = spriteLoader.getAsset(def?.assetKey ?? 'fallback');
-    const dw = loaded.spec.width;
-    const dh = loaded.spec.height;
-    const dx = Math.round(b.x + b.width * 0.5 - dw / 2);
-    const dy = b.substrateY - dh;
-    if (loaded.image) {
-      ctx.drawImage(loaded.image, dx, dy, dw, dh);
-    } else {
-      ctx.fillStyle = hexToRgba(loaded.spec.placeholder.color, 0.72);
-      ctx.fillRect(dx, dy, dw, dh);
-      ctx.fillStyle = loaded.spec.placeholder.accentColor ?? '#90E0EF';
-      ctx.fillRect(dx, dy + dh - 1, dw, 1);
-    }
+    const dx = Math.round(b.x + b.width * 0.5 - dish.w / 2);
+    const dy = b.substrateY - dish.h;
+    drawAssetOrPlaceholder(ctx, dish.loaded, dx, dy, dish.w, dish.h, () => {
+      ctx.fillStyle = hexToRgba(dish.loaded.spec.placeholder.color, 0.72);
+      ctx.fillRect(dx, dy, dish.w, dish.h);
+      ctx.fillStyle = dish.loaded.spec.placeholder.accentColor ?? '#90E0EF';
+      ctx.fillRect(dx, dy + dish.h - 1, dish.w, 1);
+    });
   }
 }
 
@@ -707,7 +770,9 @@ function getShrimpDrawMetrics(s: ShrimpEntity, pose: ShrimpVisualPose) {
   const drawX = Math.round(pose.x - w / 2);
   const drawY = Math.round(pose.y - h / 2);
   const hat = !isBaby && s.hatId ? getHatItem(s.hatId) : undefined;
-  const hatTopOffset = hat ? Math.max(0, hat.height - 1) : 0;
+  const hatTopOffset = hat
+    ? Math.max(0, spriteLoader.getAsset(hat.assetKey).spec.height - 1)
+    : 0;
   return { sp, isBaby, isZoea, w, h, drawX, drawY, hat, hatTopOffset, loaded };
 }
 

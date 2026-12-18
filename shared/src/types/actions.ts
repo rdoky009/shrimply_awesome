@@ -1,6 +1,7 @@
 import type {
   ActiveBotanical,
   DecorLayer,
+  Exuvia,
   FoodPellet,
   InstalledEquipment,
   JournalEntry,
@@ -96,6 +97,7 @@ export interface TankSnapshot {
   botanicals: ActiveBotanical[];
   shrimp: ShrimpEntity[];
   pellets: FoodPellet[];
+  exuviae: Exuvia[];
   decor: PlacedDecor[];
   isPublic: boolean;
   shareSlug: string | null;
@@ -164,6 +166,13 @@ export interface MarketResponse {
   events?: SimulationEvent[];
 }
 
+export interface JournalHint {
+  speciesId: string;
+  hint: string;
+  isWhimsical: boolean;
+}
+
 export interface JournalResponse {
   entries: JournalEntry[];
+  hints: JournalHint[];
 }

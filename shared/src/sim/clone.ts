@@ -22,6 +22,7 @@ export function cloneTankState(tank: TankState): TankState {
         : null,
     })),
     pellets: tank.pellets.map((p) => ({ ...p })),
+    exuviae: (tank.exuviae ?? []).map((e) => ({ ...e })),
     decor: tank.decor.map((d) => ({ ...d })),
     lastTestedReadings: { ...tank.lastTestedReadings },
   };

@@ -199,10 +199,11 @@ export async function sellShrimp(
     }
 
     let order: MarketOrder | undefined;
+    const needsShipping = req.channel !== 'LFS';
+    const hasShippingPack =
+      needsShipping && (await getInventoryQuantity(client, userId, 'ship_pack')) > 0;
 
     if (req.channel === 'MARKETPLACE') {
-      const hasShippingPack =
-        (await getInventoryQuantity(client, userId, 'ship_pack')) > 0;
       const packIssue = getMarketplacePackIssue(
         selected,
         {
@@ -213,10 +214,6 @@ export async function sellShrimp(
         nowMs,
       );
       if (packIssue) throw new ServiceError(400, packIssue);
-      const hasShip = await consumeInventory(client, userId, 'ship_pack', 1);
-      if (!hasShip) {
-        throw new ServiceError(400, 'Requires 1× Breather Bag & Insulated Box (Shipping Pack) from the Shop.');
-      }
     } else if (req.channel === 'BREEDER_ORDER') {
       if (!req.orderId) {
         throw new ServiceError(400, 'orderId is required for BREEDER_ORDER sales.');
@@ -230,19 +227,26 @@ export async function sellShrimp(
       const row = ordRes.rows[0];
       if (!row) throw new ServiceError(404, 'Breeder order not found or expired.');
       order = mapOrder(row);
-
-      const hasShippingPack =
-        (await getInventoryQuantity(client, userId, 'ship_pack')) > 0;
       const orderIssue = getBreederOrderIssue(selected, order, hasShippingPack);
       if (orderIssue) throw new ServiceError(400, orderIssue);
+    }
+
+    if (needsShipping) {
       const hasShip = await consumeInventory(client, userId, 'ship_pack', 1);
       if (!hasShip) {
-        throw new ServiceError(400, 'Requires 1× Shipping Pack from the Shop to ship Breeder Orders.');
+        throw new ServiceError(
+          400,
+          req.channel === 'MARKETPLACE'
+            ? 'Requires 1× Breather Bag & Insulated Box (Shipping Pack) from the Shop.'
+            : 'Requires 1× Shipping Pack from the Shop to ship Breeder Orders.',
+        );
       }
-      await client.query(
-        `UPDATE market_orders SET completed_at = now() WHERE id = $1`,
-        [order.id],
-      );
+      if (order) {
+        await client.query(
+          `UPDATE market_orders SET completed_at = now() WHERE id = $1`,
+          [order.id],
+        );
+      }
     }
 
     const { payoutCents, reputationGain } = calculateChannelPayoutCents(

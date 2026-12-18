@@ -3,7 +3,8 @@ import {
   getGradeBadge,
   type JournalResponse,
 } from '@shrimply/shared';
-import { getAssetSpec } from '../assets/assetManifest';
+import { getPlaceholderColor } from '../assets/assetManifest';
+import { Modal } from './Modal';
 
 interface JournalModalProps {
   journal: JournalResponse;
@@ -13,48 +14,43 @@ interface JournalModalProps {
 export function JournalModal({ journal, onClose }: JournalModalProps) {
   const entries = journal.entries;
   const byId = new Map(entries.map((e) => [e.speciesId, e]));
+  const hintsById = new Map(journal.hints.map((h) => [h.speciesId, h]));
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card modal-xl" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <h2>
-            Breeder Journal ({entries.length} / {SPECIES_CATALOG.length} Discovered)
-          </h2>
-          <button type="button" className="btn-small" onClick={onClose}>
-            Close
-          </button>
-        </div>
-
-        <div className="shop-grid">
-          {SPECIES_CATALOG.map((sp) => {
-            const entry = byId.get(sp.speciesId);
-            const badge = entry ? getGradeBadge(sp.speciesId, entry.bestGrade) : null;
-            return (
-              <div
-                key={sp.speciesId}
-                className={`shop-card ${entry ? '' : 'journal-locked'}`}
-              >
-                <div className="shop-card-top">
-                  <span
-                    className="color-swatch"
-                    style={{
-                      background: entry ? getAssetSpec(sp.assetKey).placeholder.color : '#A5A5A5',
-                    }}
-                  />
-                  <strong>{entry ? sp.displayName : '???'}</strong>
-                  {badge && <span className="badge">{badge.tier}</span>}
-                </div>
-                <p className="muted-note">
-                  {entry
-                    ? `Best Grade: ${Math.round(entry.bestGrade)}/100 · ${sp.description}`
-                    : `Hint: ${sp.discoveryHint}`}
-                </p>
+    <Modal
+      title={`Breeder Journal (${entries.length} / ${SPECIES_CATALOG.length} Discovered)`}
+      onClose={onClose}
+      size="xl"
+    >
+      <div className="shop-grid">
+        {SPECIES_CATALOG.map((sp) => {
+          const entry = byId.get(sp.speciesId);
+          const badge = entry ? getGradeBadge(sp.speciesId, entry.bestGrade) : null;
+          return (
+            <div
+              key={sp.speciesId}
+              className={`shop-card ${entry ? '' : 'journal-locked'}`}
+            >
+              <div className="shop-card-top">
+                <span
+                  className="color-swatch"
+                  aria-hidden="true"
+                  style={{
+                    background: entry ? getPlaceholderColor(sp.assetKey) : 'var(--swatch-locked)',
+                  }}
+                />
+                <strong>{entry ? sp.displayName : '???'}</strong>
+                {badge && <span className="badge">{badge.tier}</span>}
               </div>
-            );
-          })}
-        </div>
+              <p className="muted-note">
+                {entry
+                  ? `Best Grade: ${Math.round(entry.bestGrade)}/100 · ${sp.description}`
+                  : `Hint: ${hintsById.get(sp.speciesId)?.hint ?? sp.discoveryHint}`}
+              </p>
+            </div>
+          );
+        })}
       </div>
-    </div>
+    </Modal>
   );
 }

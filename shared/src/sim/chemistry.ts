@@ -180,7 +180,38 @@ export function resolveThermostatTarget(eq: InstalledEquipment, overrideTemp?: n
   return clamp(overrideTemp ?? eq.targetTemp ?? defaultTemp, min, max);
 }
 
-function evaluateShockThresholds(
+function blendLinear(current: number, incoming: number, fraction: number): number {
+  return current * (1 - fraction) + incoming * fraction;
+}
+
+export interface ShockInputs {
+  tds: number;
+  ph: number;
+  temperature: number;
+}
+
+function optionalAbsoluteDelta(
+  before: number | null,
+  after: number | null,
+  decimals: number,
+): number | null {
+  if (before == null || after == null) return null;
+  return roundTo(Math.abs(after - before), decimals);
+}
+
+export function computeShockDeltas(before: ShockInputs, after: ShockInputs): ShockDeltas {
+  return {
+    deltaTds: Math.abs(after.tds - before.tds),
+    deltaSg: roundTo(
+      Math.abs(computeSpecificGravity(after.tds) - computeSpecificGravity(before.tds)),
+      4,
+    ),
+    deltaPh: Math.abs(after.ph - before.ph),
+    deltaTemp: Math.abs(after.temperature - before.temperature),
+  };
+}
+
+export function evaluateShockThresholds(
   percent: number,
   deltas: ReadingDeltas,
   brackishContext: boolean,
@@ -247,22 +278,18 @@ export function previewWaterChangeFromReadings(
         : null;
 
   const nextTds =
-    currentTds != null ? roundTo(currentTds * (1 - frac) + mix.tds * frac, 1) : null;
+    currentTds != null ? roundTo(blendLinear(currentTds, mix.tds, frac), 1) : null;
   const nextSg =
-    currentSg != null ? roundTo(currentSg * (1 - frac) + mixSg * frac, 4) : null;
+    currentSg != null ? roundTo(blendLinear(currentSg, mixSg, frac), 4) : null;
   const nextPh =
-    readings.ph != null ? roundTo(readings.ph * (1 - frac) + mix.ph * frac, 2) : null;
+    readings.ph != null ? roundTo(blendLinear(readings.ph, mix.ph, frac), 2) : null;
   const nextTemp =
-    readings.temp != null ? roundTo(readings.temp * (1 - frac) + mix.temperature * frac, 1) : null;
+    readings.temp != null ? roundTo(blendLinear(readings.temp, mix.temperature, frac), 1) : null;
 
-  const deltaTds =
-    currentTds != null && nextTds != null ? roundTo(Math.abs(nextTds - currentTds), 1) : null;
-  const deltaSg =
-    currentSg != null && nextSg != null ? roundTo(Math.abs(nextSg - currentSg), 4) : null;
-  const deltaPh =
-    readings.ph != null && nextPh != null ? roundTo(Math.abs(nextPh - readings.ph), 2) : null;
-  const deltaTemp =
-    readings.temp != null && nextTemp != null ? roundTo(Math.abs(nextTemp - readings.temp), 1) : null;
+  const deltaTds = optionalAbsoluteDelta(currentTds, nextTds, 1);
+  const deltaSg = optionalAbsoluteDelta(currentSg, nextSg, 4);
+  const deltaPh = optionalAbsoluteDelta(readings.ph ?? null, nextPh, 2);
+  const deltaTemp = optionalAbsoluteDelta(readings.temp ?? null, nextTemp, 1);
 
   const brackishContext =
     isBrackishTds(mix.tds) ||
@@ -292,10 +319,11 @@ export function previewWaterChangeFromReadings(
  * in low-KH water), and climate control for a single step of `dtHours`.
  */
 export function stepChemistryAndClimate(
-  tank: TankState,
+  inputTank: TankState,
   dtHours: number,
   nowMs: number,
-): { soilJustExhausted: boolean } {
+): { tank: TankState; soilJustExhausted: boolean } {
+  const tank = cloneTankState(inputTank);
   const c = tank.chemistry;
   const substrate = getSubstrateDef(tank.substrateId);
   const vessel = getVesselDef(tank.vesselId);
@@ -410,7 +438,7 @@ export function stepChemistryAndClimate(
   const tempLerp = Math.min(1, (0.28 / stability) * dtHours);
   c.temperature = clamp(c.temperature + (targetTemp - c.temperature) * tempLerp, 14, 34);
 
-  return { soilJustExhausted };
+  return { tank, soilJustExhausted };
 }
 
 /**
@@ -436,29 +464,23 @@ export function previewWaterChange(
   const mix = WATER_MIX_PROFILES[waterMix];
   const frac = clamp(percent, 5, 80) / 100;
 
-  const nextPh = roundTo(c.ph * (1 - frac) + mix.ph * frac, 2);
-  const nextGh = roundTo(c.gh * (1 - frac) + mix.gh * frac, 2);
-  const nextKh = roundTo(c.kh * (1 - frac) + mix.kh * frac, 2);
-  const nextNonHardnessTds = roundTo(
-    c.nonHardnessTds * (1 - frac) + mix.nonHardnessTds * frac,
-    1,
-  );
-  const nextTemp = roundTo(c.temperature * (1 - frac) + mix.temperature * frac, 2);
-  const nextNitrate = roundTo(c.nitrate * (1 - frac), 2);
-  const nextAmmonia = roundTo(c.ammonia * (1 - frac), 3);
-  const nextNitrite = roundTo(c.nitrite * (1 - frac), 3);
+  const nextPh = roundTo(blendLinear(c.ph, mix.ph, frac), 2);
+  const nextGh = roundTo(blendLinear(c.gh, mix.gh, frac), 2);
+  const nextKh = roundTo(blendLinear(c.kh, mix.kh, frac), 2);
+  const nextNonHardnessTds = roundTo(blendLinear(c.nonHardnessTds, mix.nonHardnessTds, frac), 1);
+  const nextTemp = roundTo(blendLinear(c.temperature, mix.temperature, frac), 2);
+  const nextNitrate = roundTo(blendLinear(c.nitrate, 0, frac), 2);
+  const nextAmmonia = roundTo(blendLinear(c.ammonia, 0, frac), 3);
+  const nextNitrite = roundTo(blendLinear(c.nitrite, 0, frac), 3);
   const nextTds = roundTo(
     computeDerivedTds(nextGh, nextKh, nextNonHardnessTds, nextNitrate),
     1,
   );
 
-  const deltaTds = Math.abs(nextTds - c.tds);
-  const deltaSg = roundTo(
-    Math.abs(computeSpecificGravity(nextTds) - computeSpecificGravity(c.tds)),
-    4,
+  const { deltaTds, deltaSg, deltaPh, deltaTemp } = computeShockDeltas(
+    { tds: c.tds, ph: c.ph, temperature: c.temperature },
+    { tds: nextTds, ph: nextPh, temperature: nextTemp },
   );
-  const deltaPh = Math.abs(nextPh - c.ph);
-  const deltaTemp = Math.abs(nextTemp - c.temperature);
 
   const brackishContext = isBrackishTds(c.tds) || isBrackishTds(mix.tds);
   const evalResult = evaluateShockThresholds(
@@ -540,10 +562,15 @@ export function applyTopOff(
   const keepFrac = currentVol / 100;
   const mix = WATER_MIX_PROFILES[waterMix];
 
-  c.gh = roundTo(c.gh * keepFrac + mix.gh * missingFrac, 2);
-  c.kh = roundTo(c.kh * keepFrac + mix.kh * missingFrac, 2);
-  c.nonHardnessTds = roundTo(c.nonHardnessTds * keepFrac + mix.nonHardnessTds * missingFrac, 1);
-  c.ph = roundTo(c.ph * keepFrac + mix.ph * missingFrac, 2);
+  c.gh = roundTo(blendLinear(c.gh, mix.gh, missingFrac), 2);
+  c.kh = roundTo(blendLinear(c.kh, mix.kh, missingFrac), 2);
+  c.nonHardnessTds = roundTo(blendLinear(c.nonHardnessTds, mix.nonHardnessTds, missingFrac), 1);
+  // Evaporation does not shift pH in this model; a pure RO top-off restores the pre-evaporation
+  // ionic baseline without dragging alkaline/Sulawesi tanks toward the RO profile's 6.6 pH.
+  c.ph =
+    waterMix === 'RO_PURE'
+      ? roundTo(c.ph, 2)
+      : roundTo(blendLinear(c.ph, mix.ph, missingFrac), 2);
   c.tds = roundTo(computeDerivedTds(c.gh, c.kh, c.nonHardnessTds, c.nitrate), 1);
   c.waterVolumePct = 100;
   c.isCycled = isTankCycled(next);

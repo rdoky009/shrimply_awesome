@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   VIRTUAL_HEIGHT,
   VIRTUAL_WIDTH,
+  getConsumableDef,
   tickTankSnapshotTimers,
   type BuyItemRequest,
   type CommissionTankRequest,
@@ -17,6 +18,7 @@ import {
 import { api } from './api/client';
 import { cozyAudio } from './audio/cozyAudio';
 import { AuthModal } from './components/AuthModal';
+import { DayBook } from './components/DayBook';
 import { GradingCupModal } from './components/GradingCupModal';
 import { HardwareModal } from './components/HardwareModal';
 import { JournalModal } from './components/JournalModal';
@@ -24,31 +26,79 @@ import { MarketModal } from './components/MarketModal';
 import { OfflineGraceBanner } from './components/OfflineGraceBanner';
 import { RackSwitcher } from './components/RackSwitcher';
 import { ShopModal } from './components/ShopModal';
+import { TankActivityFeed } from './components/TankActivityFeed';
+import { TankRosterPanel } from './components/TankRosterPanel';
 import { TestKitModal } from './components/TestKitModal';
 import { TopBar } from './components/TopBar';
 import { ToolDock } from './components/ToolDock';
 import { WaterLogClipboard } from './components/WaterLogClipboard';
 import { WaterPrepModal } from './components/WaterPrepModal';
 import { useTankCanvas, type ActiveTool } from './hooks/useTankCanvas';
+import { createActionGate } from './utils/actionGate';
+import {
+  appendClientConfirmation,
+  appendSimulationEventsDetailed,
+  describeActionConfirmation,
+  type ActivityEntry,
+  type ActivityKind,
+} from './utils/activityLog';
+import {
+  loadDayBookCollapsed,
+  loadInspectedTankIds,
+  saveDayBookCollapsed,
+  saveInspectedTankIds,
+} from './utils/dayBookPrefs';
 import { formatCash } from './utils/format';
+import { deriveNextSteps, type NextStep } from './utils/nextSteps';
+import { createRequestEpoch } from './utils/requestEpoch';
+import type { ShopTab } from './utils/shopTabs';
 import './styles.css';
+
+type ToastKind = 'info' | 'error';
+
+const ACTIVE_TANK_POLL_MS = 12_000;
+const IDLE_TANK_POLL_MS = 45_000;
+
+interface ToastNotification {
+  id: number;
+  message: string;
+  kind: ToastKind;
+}
 
 export function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [tanks, setTanks] = useState<TankSummary[]>([]);
   const [activeTank, setActiveTank] = useState<TankSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastNotification | null>(null);
+  const toastIdRef = useRef(0);
 
   const [activeTool, setActiveTool] = useState<ActiveTool>('net');
   const [selectedFoodId, setSelectedFoodId] = useState('food_basic_pellet');
   const [selectedShrimpId, setSelectedShrimpId] = useState<string | null>(null);
   const [soundEnabled, setSoundEnabled] = useState(false);
+  const [dayBookCollapsed, setDayBookCollapsed] = useState<boolean>(() =>
+    loadDayBookCollapsed(),
+  );
+  const [inspectedTankIds, setInspectedTankIds] = useState<Set<string>>(
+    () => new Set(loadInspectedTankIds()),
+  );
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [activityEntries, setActivityEntries] = useState<ActivityEntry[]>([]);
+  const activityEntriesRef = useRef<ActivityEntry[]>([]);
+  const [actionPending, setActionPending] = useState(false);
+  const actionGateRef = useRef(createActionGate());
+  const requestEpochRef = useRef(createRequestEpoch());
+  const lastScrapeConfirmRef = useRef(0);
+  const pollInFlightRef = useRef(false);
   const activeTankRef = useRef<TankSnapshot | null>(null);
   activeTankRef.current = activeTank;
+  const userId = user?.id ?? null;
+  const activeTankId = activeTank?.id ?? null;
 
   const [showAuth, setShowAuth] = useState(false);
   const [showShop, setShowShop] = useState(false);
+  const [shopTab, setShopTab] = useState<ShopTab | undefined>(undefined);
   const [showTestKit, setShowTestKit] = useState(false);
   const [showWaterPrep, setShowWaterPrep] = useState(false);
   const [showHardware, setShowHardware] = useState(false);
@@ -56,48 +106,136 @@ export function App() {
   const [queuedSaleIds, setQueuedSaleIds] = useState<string[]>([]);
   const [journalData, setJournalData] = useState<JournalResponse | null>(null);
 
-  const notify = useCallback((msg: string) => {
-    setToast(msg);
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
   }, []);
 
-  const notifyLastEvent = useCallback(
-    (events?: SimulationEvent[] | null) => {
-      const last = events && events.length > 0 ? events[events.length - 1] : undefined;
-      if (last) notify(last.message);
+  const notify = useCallback((msg: string, kind: ToastKind = 'info') => {
+    toastIdRef.current += 1;
+    setToast({ id: toastIdRef.current, message: msg, kind });
+  }, []);
+
+  const recordEvents = useCallback(
+    (
+      events: readonly SimulationEvent[] | null | undefined,
+      context?: { tankId?: string | null; tankName?: string | null },
+    ): SimulationEvent[] => {
+      if (!events || events.length === 0) return [];
+      const timestamp = new Date().toISOString();
+      const { entries, appended } = appendSimulationEventsDetailed(
+        activityEntriesRef.current,
+        events,
+        { ...context, timestamp },
+      );
+      if (appended.length > 0) {
+        activityEntriesRef.current = entries;
+        setActivityEntries(entries);
+      }
+      return appended;
+    },
+    [],
+  );
+
+  const recordConfirmation = useCallback(
+    (
+      message: string,
+      kind: ActivityKind = 'info',
+      context?: { tankId?: string | null; tankName?: string | null },
+    ) => {
+      const timestamp = new Date().toISOString();
+      const entries = appendClientConfirmation(activityEntriesRef.current, {
+        message,
+        kind,
+        ...context,
+        timestamp,
+      });
+      activityEntriesRef.current = entries;
+      setActivityEntries(entries);
+    },
+    [],
+  );
+
+  const clearActivity = useCallback(() => {
+    activityEntriesRef.current = [];
+    setActivityEntries([]);
+  }, []);
+
+  const notifyEvents = useCallback(
+    (events: readonly SimulationEvent[] | null | undefined) => {
+      if (!events || events.length === 0) return;
+      const last = events[events.length - 1]!;
+      const suffix =
+        events.length > 1 ? ` (+${events.length - 1} more in Tank Activity)` : '';
+      notify(`${last.message}${suffix}`);
     },
     [notify],
   );
 
-  // A visible tab counts as active play; hidden/unattended tabs fall back to the server's
-  // offline safety cap (which also applies automatically after 15 min without polling).
+  // A visible tab counts as active play only while the player has interacted recently.
+  // Idle visible tabs (e.g. left open overnight) and hidden tabs fall back to the server's
+  // offline safety cap, so unattended colonies never run live lethal rolls.
+  const lastActivityRef = useRef<number>(Date.now());
+  useEffect(() => {
+    const markActivity = () => {
+      lastActivityRef.current = Date.now();
+    };
+    const events: Array<keyof WindowEventMap> = [
+      'pointerdown',
+      'pointermove',
+      'keydown',
+      'wheel',
+      'touchstart',
+    ];
+    for (const eventName of events) {
+      window.addEventListener(eventName, markActivity, { passive: true });
+    }
+    return () => {
+      for (const eventName of events) {
+        window.removeEventListener(eventName, markActivity);
+      }
+    };
+  }, []);
+
   const isUserActive = useCallback((): boolean => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
-    return true;
+    return Date.now() - lastActivityRef.current <= 5 * 60_000;
   }, []);
 
   useEffect(() => {
-    if (!toast) return;
-    const t = window.setTimeout(() => setToast(null), 5000);
+    if (!toast || toast.kind !== 'info') return;
+    const toastId = toast.id;
+    const t = window.setTimeout(() => {
+      setToast((current) => (current && current.id === toastId ? null : current));
+    }, 5000);
     return () => window.clearTimeout(t);
   }, [toast]);
 
   const loadRackAndSelect = useCallback(
     async (preferredTankId?: string) => {
       const rack = await api.listTanks();
+      requestEpochRef.current.bump();
       setUser(rack.user);
       setTanks(rack.tanks);
+      const rackEvents = rack.events ?? [];
       const targetId = preferredTankId ?? rack.tanks[0]?.id;
       if (targetId) {
         const detail = await api.getTank(targetId);
+        requestEpochRef.current.bump();
         setUser(detail.user);
         setActiveTank(detail.tank);
-        notifyLastEvent([...(rack.events ?? []), ...detail.events]);
+        const appendedRack = recordEvents(rackEvents);
+        const appendedDetail = recordEvents(detail.events, {
+          tankId: detail.tank.id,
+          tankName: detail.tank.name,
+        });
+        notifyEvents([...appendedRack, ...appendedDetail]);
       } else {
-        notifyLastEvent(rack.events);
+        notifyEvents(recordEvents(rackEvents));
         setActiveTank(null);
       }
     },
-    [notifyLastEvent],
+    [notifyEvents, recordEvents],
   );
 
   // Initial session check
@@ -122,99 +260,220 @@ export function App() {
       if (tick.changed) {
         setActiveTank(tick.snapshot);
       }
-      if (tick.acclimationCompleted || tick.pelletsSpoiled) {
+      if (
+        (tick.acclimationCompleted || tick.pelletsSpoiled) &&
+        !actionGateRef.current.hasActiveRequests()
+      ) {
+        const epochToken = requestEpochRef.current.current();
         api
           .getTank(tankId, { active: isUserActive() })
           .then((detail) => {
+            if (
+              !requestEpochRef.current.isCurrent(epochToken) ||
+              actionGateRef.current.hasActiveRequests()
+            ) {
+              return;
+            }
+            requestEpochRef.current.bump();
             setUser(detail.user);
             setActiveTank(detail.tank);
+            const appended = recordEvents(detail.events, {
+              tankId: detail.tank.id,
+              tankName: detail.tank.name,
+            });
+            notifyEvents(appended);
           })
           .catch(() => {});
       }
     }, 1000);
     return () => window.clearInterval(id);
-  }, [user, activeTank?.id, isUserActive]);
+  }, [user, activeTank?.id, isUserActive, notifyEvents, recordEvents]);
 
-  // Periodic background sync every 45s — active only while the player is present
+  // Background sync: ~12s while actively playing, 45s while idle/hidden (never overlapping).
   useEffect(() => {
-    if (!user || !activeTank) return;
-    const id = window.setInterval(() => {
-      api
-        .getTank(activeTank.id, { active: isUserActive() })
-        .then((detail) => {
-          setUser(detail.user);
-          setActiveTank(detail.tank);
-          notifyLastEvent(detail.events);
-        })
-        .catch(() => {});
-    }, 45_000);
-    return () => window.clearInterval(id);
-  }, [user, activeTank?.id, notifyLastEvent, isUserActive]);
+    if (!userId || !activeTankId) return;
+    let cancelled = false;
+    let timerId = 0;
+
+    function scheduleNext(): void {
+      if (cancelled) return;
+      const delay = isUserActive() ? ACTIVE_TANK_POLL_MS : IDLE_TANK_POLL_MS;
+      timerId = window.setTimeout(() => {
+        void runPoll();
+      }, delay);
+    }
+
+    async function runPoll(): Promise<void> {
+      if (cancelled) return;
+      const active = isUserActive();
+      if (!pollInFlightRef.current && !actionGateRef.current.hasActiveRequests()) {
+        pollInFlightRef.current = true;
+        const epochToken = requestEpochRef.current.current();
+        try {
+          const detail = await api.getTank(activeTankId!, { active });
+          if (
+            !cancelled &&
+            requestEpochRef.current.isCurrent(epochToken) &&
+            !actionGateRef.current.hasActiveRequests()
+          ) {
+            requestEpochRef.current.bump();
+            setUser(detail.user);
+            setActiveTank(detail.tank);
+            const appended = recordEvents(detail.events, {
+              tankId: detail.tank.id,
+              tankName: detail.tank.name,
+            });
+            notifyEvents(appended);
+          }
+        } catch {
+          // Ignore transient poll failures; the next tick will retry.
+        } finally {
+          pollInFlightRef.current = false;
+        }
+      }
+      scheduleNext();
+    }
+
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+    };
+  }, [userId, activeTankId, isUserActive, notifyEvents, recordEvents]);
 
   const handleSelectTank = useCallback(
     async (tankId: string) => {
+      actionGateRef.current.tryBegin(true);
       try {
         const detail = await api.getTank(tankId, { active: true });
+        requestEpochRef.current.bump();
         setUser(detail.user);
         setActiveTank(detail.tank);
         setSelectedShrimpId(null);
-        notifyLastEvent(detail.events);
+        const appended = recordEvents(detail.events, {
+          tankId: detail.tank.id,
+          tankName: detail.tank.name,
+        });
+        notifyEvents(appended);
       } catch (err) {
-        notify(err instanceof Error ? err.message : 'Failed to load tank');
+        notify(err instanceof Error ? err.message : 'Failed to load tank', 'error');
+      } finally {
+        actionGateRef.current.end(true);
       }
     },
-    [notify, notifyLastEvent],
+    [notify, notifyEvents, recordEvents],
   );
 
   const handleAction = useCallback(
-    async (action: TankAction): Promise<boolean> => {
+    async (action: TankAction, options?: { background?: boolean }): Promise<boolean> => {
       if (!activeTank) return false;
+      const background = options?.background === true;
+      if (!actionGateRef.current.tryBegin(background)) return false;
+      if (!background) setActionPending(true);
       try {
         const detail = await api.sendAction(activeTank.id, action);
+        requestEpochRef.current.bump();
         setUser(detail.user);
         setActiveTank(detail.tank);
         const rack = await api.listTanks({ active: true });
         setTanks(rack.tanks);
-        notifyLastEvent(detail.events);
+        const rackEvents = rack.events ?? [];
+        const appendedDetail = recordEvents(detail.events, {
+          tankId: detail.tank.id,
+          tankName: detail.tank.name,
+        });
+        const appendedRack = recordEvents(rackEvents);
+        const appendedEvents = [...appendedDetail, ...appendedRack];
+        notifyEvents(appendedEvents);
+        if (appendedEvents.length === 0) {
+          const confirmation = describeActionConfirmation(action);
+          if (confirmation) {
+            const shouldConfirm =
+              action.type !== 'SCRAPE_ALGAE' ||
+              Date.now() - lastScrapeConfirmRef.current >= 5000;
+            if (shouldConfirm) {
+              if (action.type === 'SCRAPE_ALGAE') {
+                lastScrapeConfirmRef.current = Date.now();
+              }
+              recordConfirmation(confirmation, 'info', {
+                tankId: detail.tank.id,
+                tankName: detail.tank.name,
+              });
+              notify(confirmation);
+            }
+          }
+        }
         return true;
       } catch (err) {
-        notify(err instanceof Error ? err.message : 'Action failed');
+        notify(err instanceof Error ? err.message : 'Action failed', 'error');
         return false;
+      } finally {
+        actionGateRef.current.end(background);
+        if (!background) setActionPending(false);
       }
     },
-    [activeTank, notify, notifyLastEvent],
+    [activeTank, notify, notifyEvents, recordConfirmation, recordEvents],
   );
 
   const handleCommissionTank = useCallback(
     async (payload: CommissionTankRequest) => {
+      actionGateRef.current.tryBegin(true);
       try {
         const detail = await api.commissionTank(payload);
+        requestEpochRef.current.bump();
         setUser(detail.user);
         setActiveTank(detail.tank);
         const rack = await api.listTanks({ active: true });
         setTanks(rack.tanks);
-        notify(`Commissioned ${detail.tank.name} (Uncycled)!`);
+        const appendedRack = recordEvents(rack.events);
+        const appendedDetail = recordEvents(detail.events, {
+          tankId: detail.tank.id,
+          tankName: detail.tank.name,
+        });
+        const appendedEvents = [...appendedRack, ...appendedDetail];
+        if (appendedEvents.length > 0) {
+          notifyEvents(appendedEvents);
+        } else {
+          notify(`Commissioned ${detail.tank.name} (Uncycled)!`);
+        }
       } catch (err) {
-        notify(err instanceof Error ? err.message : 'Failed to commission tank');
+        const message = err instanceof Error ? err.message : 'Failed to commission tank';
+        notify(message, 'error');
+        throw err instanceof Error ? err : new Error(message);
+      } finally {
+        actionGateRef.current.end(true);
       }
     },
-    [notify],
+    [notify, notifyEvents, recordEvents],
   );
 
   const handleBuy = useCallback(
     async (payload: BuyItemRequest) => {
+      actionGateRef.current.tryBegin(true);
       try {
         const res = await api.buyShopItem(payload);
+        requestEpochRef.current.bump();
         setUser(res.user);
         if (res.tank) setActiveTank(res.tank);
         const rack = await api.listTanks({ active: true });
         setTanks(rack.tanks);
+        const appendedRack = recordEvents(rack.events);
+        if (appendedRack.length > 0) notifyEvents(appendedRack);
         notify(res.message);
+        recordConfirmation(
+          res.message,
+          'success',
+          res.tank
+            ? { tankId: res.tank.id, tankName: res.tank.name }
+            : undefined,
+        );
       } catch (err) {
-        notify(err instanceof Error ? err.message : 'Purchase failed');
+        notify(err instanceof Error ? err.message : 'Purchase failed', 'error');
+      } finally {
+        actionGateRef.current.end(true);
       }
     },
-    [notify],
+    [notify, notifyEvents, recordConfirmation, recordEvents],
   );
 
   const handleOpenMarket = useCallback(async (preselectIds?: string[]) => {
@@ -222,57 +481,109 @@ export function App() {
       const m = await api.getMarket();
       setQueuedSaleIds(preselectIds ?? []);
       setMarketData(m);
-      notifyLastEvent(m.events);
+      notifyEvents(recordEvents(m.events));
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Failed to load market');
+      notify(err instanceof Error ? err.message : 'Failed to load market', 'error');
     }
-  }, [notify, notifyLastEvent]);
+  }, [notify, notifyEvents, recordEvents]);
 
   const handleSell = useCallback(
     async (req: SellRequest): Promise<boolean> => {
+      actionGateRef.current.tryBegin(true);
       try {
         const res = await api.sellShrimp(req);
+        requestEpochRef.current.bump();
         setUser(res.user);
         setActiveTank(res.tank);
         const [rack, m] = await Promise.all([api.listTanks({ active: true }), api.getMarket()]);
         setTanks(rack.tanks);
         setMarketData(m);
-        notify(
-          `Sold ${res.soldCount} shrimp for ${formatCash(res.payoutCents)}${
-            res.reputationGain > 0 ? ` (+${res.reputationGain} Rep)` : ''
-          }!`,
-        );
+        const appendedRack = recordEvents(rack.events);
+        const appendedMarket = recordEvents(m.events);
+        const appendedEvents = [...appendedRack, ...appendedMarket];
+        if (appendedEvents.length > 0) notifyEvents(appendedEvents);
+        const saleMessage = `Sold ${res.soldCount} shrimp for ${formatCash(res.payoutCents)}${
+          res.reputationGain > 0 ? ` (+${res.reputationGain} Rep)` : ''
+        }!`;
+        recordConfirmation(saleMessage, 'success', {
+          tankId: res.tank.id,
+          tankName: res.tank.name,
+        });
+        notify(saleMessage);
         return true;
       } catch (err) {
-        notify(err instanceof Error ? err.message : 'Sale failed');
+        notify(err instanceof Error ? err.message : 'Sale failed', 'error');
         return false;
+      } finally {
+        actionGateRef.current.end(true);
       }
     },
-    [notify],
+    [notify, notifyEvents, recordConfirmation, recordEvents],
   );
 
   const handleRescue = useCallback(async () => {
+    actionGateRef.current.tryBegin(true);
     try {
       const res = await api.triggerRescue();
+      requestEpochRef.current.bump();
       setUser(res.user);
       setActiveTank(res.tank);
       const [rack, m] = await Promise.all([api.listTanks({ active: true }), api.getMarket()]);
       setTanks(rack.tanks);
       setMarketData(m);
-      notify('LFS Starter Rescue claimed! +2 Red Cherries & +5 Master Test Drops.');
+      const appendedRack = recordEvents(rack.events);
+      const appendedMarket = recordEvents(m.events);
+      const appendedRescue = recordEvents(res.events, {
+        tankId: res.tank.id,
+        tankName: res.tank.name,
+      });
+      notifyEvents([...appendedRack, ...appendedMarket, ...appendedRescue]);
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Rescue failed');
+      notify(err instanceof Error ? err.message : 'Rescue failed', 'error');
+    } finally {
+      actionGateRef.current.end(true);
     }
-  }, [notify]);
+  }, [notify, notifyEvents, recordEvents]);
 
   const handleOpenJournal = useCallback(async () => {
     try {
       const j = await api.getJournal();
       setJournalData(j);
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Failed to load journal');
+      notify(err instanceof Error ? err.message : 'Failed to load journal', 'error');
     }
   }, [notify]);
+
+  const openShop = useCallback((tab?: ShopTab) => {
+    setShowTestKit(false);
+    setShowWaterPrep(false);
+    setShowHardware(false);
+    setSelectedShrimpId(null);
+    setShopTab(tab);
+    setShowShop(true);
+  }, []);
+
+  const toggleDayBook = useCallback(() => {
+    setDayBookCollapsed((prev) => {
+      const next = !prev;
+      saveDayBookCollapsed(next);
+      return next;
+    });
+  }, []);
+
+  const handleInspectShrimp = useCallback((shrimpId: string | null) => {
+    setSelectedShrimpId(shrimpId);
+    if (!shrimpId) return;
+    const tankId = activeTankRef.current?.id;
+    if (!tankId) return;
+    setInspectedTankIds((prev) => {
+      if (prev.has(tankId)) return prev;
+      const next = new Set(prev);
+      next.add(tankId);
+      saveInspectedTankIds([...next]);
+      return next;
+    });
+  }, []);
 
   const handleToggleSound = useCallback(() => {
     setSoundEnabled((prev) => {
@@ -283,12 +594,48 @@ export function App() {
   }, []);
 
   const handleLogout = useCallback(async () => {
-    await api.logout();
+    try {
+      await api.logout();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to log out', 'error');
+      return;
+    }
     setUser(null);
     setTanks([]);
     setActiveTank(null);
     setSelectedShrimpId(null);
-  }, []);
+    clearActivity();
+    requestEpochRef.current.bump();
+  }, [clearActivity, notify]);
+
+  const handleRunNextStep = useCallback(
+    (step: NextStep) => {
+      switch (step.action.kind) {
+        case 'open_test_kit':
+          setShowTestKit(true);
+          break;
+        case 'open_water_prep':
+          setShowWaterPrep(true);
+          break;
+        case 'open_hardware':
+          setShowHardware(true);
+          break;
+        case 'open_market':
+          void handleOpenMarket();
+          break;
+        case 'open_shop':
+          openShop(step.action.tab);
+          break;
+        case 'select_tool':
+          setActiveTool(step.action.tool);
+          break;
+        case 'inspect_shrimp':
+          handleInspectShrimp(step.action.shrimpId);
+          break;
+      }
+    },
+    [handleInspectShrimp, handleOpenMarket, openShop],
+  );
 
   const {
     canvasRef,
@@ -300,120 +647,199 @@ export function App() {
     tank: activeTank,
     activeTool,
     selectedShrimpId,
-    onSelectShrimp: setSelectedShrimpId,
+    onSelectShrimp: handleInspectShrimp,
     onFeedAt: (x, y) => {
       void handleAction({ type: 'FEED', foodItemId: selectedFoodId, x, y });
     },
     onEatPellet: (pelletId, shrimpId) => {
-      void handleAction({ type: 'EAT_PELLET', pelletId, shrimpId });
+      void handleAction({ type: 'EAT_PELLET', pelletId, shrimpId }, { background: true });
     },
     onScrapeAlgae: () => {
-      void handleAction({ type: 'SCRAPE_ALGAE', amount: 12 });
+      void handleAction({ type: 'SCRAPE_ALGAE', amount: 12 }, { background: true });
     },
   });
 
   const selectedShrimp =
     activeTank?.shrimp.find((s) => s.id === selectedShrimpId) ?? null;
+  const livingCount = activeTank
+    ? activeTank.shrimp.filter((s) => s.status !== 'dead').length
+    : 0;
+  const rackLivingCount = tanks.reduce((sum, t) => sum + t.livingCount, 0);
+  const nextSteps = useMemo(
+    () =>
+      activeTank && user
+        ? deriveNextSteps({
+            tank: activeTank,
+            user,
+            selectedFoodId,
+            nowMs,
+            hasInspectedColony: inspectedTankIds.has(activeTank.id),
+            rackLivingCount,
+          })
+        : [],
+    [
+      activeTank,
+      user,
+      selectedFoodId,
+      nowMs,
+      inspectedTankIds,
+      rackLivingCount,
+    ],
+  );
 
   return (
     <div className="app-shell">
+      <a className="skip-link" href="#main-content">Skip to main content</a>
       <TopBar
         user={user}
         soundEnabled={soundEnabled}
         onToggleSound={handleToggleSound}
-        onOpenShop={() => setShowShop(true)}
+        onOpenShop={() => openShop()}
         onOpenMarket={() => void handleOpenMarket()}
         onOpenJournal={handleOpenJournal}
         onOpenAuth={() => setShowAuth(true)}
         onLogout={handleLogout}
       />
 
-      {toast && <div className="toast-banner">{toast}</div>}
-
-      {loading ? (
-        <div className="empty-card">Loading Shrimp Room...</div>
-      ) : !user ? (
-        <div className="empty-card">
-          <h2>Welcome to Shrimply Awesome (Hardcore Breeder Edition)</h2>
-          <p>
-            Build an 8-tank pixel-art shrimp rack, cycle fresh tanks, balance real water chemistry
-            (NH3, NO2, NO3, pH, GH, KH, TDS), selectively breed Neocaridina &amp; Caridina lines,
-            and sell graded colonies on the breeder market.
-          </p>
-          <button
-            type="button"
-            className="btn-small btn-accent"
-            onClick={() => setShowAuth(true)}
+      <main id="main-content" tabIndex={-1}>
+        {toast && (
+          <div
+            className={`toast-banner${toast.kind === 'error' ? ' toast-error' : ''}`}
+            role={toast.kind === 'error' ? 'alert' : 'status'}
+            aria-live={toast.kind === 'error' ? 'assertive' : 'polite'}
+            aria-atomic="true"
           >
-            Create Breeder Account / Sign In
-          </button>
-        </div>
-      ) : (
-        <>
-          <RackSwitcher
-            user={user}
-            tanks={tanks}
-            activeTankId={activeTank?.id ?? null}
-            onSelectTank={handleSelectTank}
-            onCommissionTank={handleCommissionTank}
-          />
+            <span>{toast.message}</span>
+            <button
+              type="button"
+              className="btn-small"
+              onClick={() => setToast(null)}
+              aria-label="Dismiss notification"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
-          {activeTank && (
-            <>
-              <OfflineGraceBanner loginGraceUntil={activeTank.loginGraceUntil} />
-              <div className="workbench-layout">
-                <div className="stage-wrap">
-                  <div className="canvas-frame">
-                    <canvas
-                      ref={canvasRef}
-                      width={VIRTUAL_WIDTH}
-                      height={VIRTUAL_HEIGHT}
-                      className="pixel-canvas"
-                      onPointerDown={handlePointerDown}
-                      onPointerMove={handlePointerMove}
-                      onPointerUp={handlePointerUp}
-                      onPointerLeave={handlePointerLeave}
+        {loading ? (
+          <div className="empty-card">Loading Shrimp Room...</div>
+        ) : !user ? (
+          <div className="empty-card">
+            <h2>Welcome to Shrimply Awesome (Hardcore Breeder Edition)</h2>
+            <p>
+              Build an 8-tank pixel-art shrimp rack, cycle fresh tanks, balance real water chemistry
+              (NH3, NO2, NO3, pH, GH, KH, TDS), selectively breed Neocaridina &amp; Caridina lines,
+              and sell graded colonies on the breeder market.
+            </p>
+            <button
+              type="button"
+              className="btn-small btn-accent"
+              onClick={() => setShowAuth(true)}
+            >
+              Create Breeder Account / Sign In
+            </button>
+          </div>
+        ) : (
+          <>
+            <RackSwitcher
+              user={user}
+              tanks={tanks}
+              activeTankId={activeTank?.id ?? null}
+              onSelectTank={handleSelectTank}
+              onCommissionTank={handleCommissionTank}
+            />
+
+            {activeTank && (
+              <>
+                <OfflineGraceBanner loginGraceUntil={activeTank.loginGraceUntil} />
+                <DayBook
+                  steps={nextSteps}
+                  collapsed={dayBookCollapsed}
+                  onToggleCollapsed={toggleDayBook}
+                  onRunStep={handleRunNextStep}
+                />
+                <div className="workbench-layout">
+                  <div className="stage-wrap">
+                    <div className="canvas-frame">
+                      <canvas
+                        ref={canvasRef}
+                        width={VIRTUAL_WIDTH}
+                        height={VIRTUAL_HEIGHT}
+                        className="pixel-canvas"
+                        data-tool={activeTool}
+                        role="img"
+                        aria-label={`${activeTank.name} aquarium view with ${livingCount} living shrimp. Use the tank roster below to inspect shrimp, feed, or scrape algae.`}
+                        onPointerDown={handlePointerDown}
+                        onPointerMove={handlePointerMove}
+                        onPointerUp={handlePointerUp}
+                        onPointerLeave={handlePointerLeave}
+                      />
+                    </div>
+                    <div className="stage-caption">
+                      <span>
+                        <strong>{activeTank.name}</strong> · {livingCount} living shrimp
+                        {activeTank.hasActiveZoomies ? ' · Breeding Zoomies!' : ''}
+                        {actionPending ? ' · Syncing…' : ''}
+                      </span>
+                      <span className="muted-note">
+                        Active Tool: <strong>{activeTool.toUpperCase()}</strong>
+                      </span>
+                    </div>
+                    <TankRosterPanel
+                      shrimp={activeTank.shrimp}
+                      selectedShrimpId={selectedShrimpId}
+                      actionPending={actionPending}
+                      onInspect={handleInspectShrimp}
+                      onFeed={() => {
+                        void handleAction({ type: 'FEED', foodItemId: selectedFoodId });
+                      }}
+                      onScrape={() => {
+                        void handleAction({ type: 'SCRAPE_ALGAE', amount: 12 });
+                      }}
+                      foodLabel={getConsumableDef(selectedFoodId)?.displayName}
                     />
                   </div>
-                  <div className="stage-caption">
-                    <span>
-                      <strong>{activeTank.name}</strong> ·{' '}
-                      {activeTank.shrimp.filter((s) => s.status !== 'dead').length} living shrimp
-                      {activeTank.hasActiveZoomies ? ' · Breeding Zoomies!' : ''}
-                    </span>
-                    <span className="muted-note">
-                      Active Tool: <strong>{activeTool.toUpperCase()}</strong>
-                    </span>
+
+                  <div className="workbench-side">
+                    <WaterLogClipboard
+                      tank={activeTank}
+                      nowMs={nowMs}
+                      onOpenTestKit={() => setShowTestKit(true)}
+                    />
+                    <TankActivityFeed
+                      entries={activityEntries}
+                      nowMs={nowMs}
+                      onClear={clearActivity}
+                    />
                   </div>
                 </div>
 
-                <WaterLogClipboard
-                  tank={activeTank}
+                <ToolDock
+                  user={user}
+                  activeTool={activeTool}
+                  selectedFoodId={selectedFoodId}
+                  onSelectTool={setActiveTool}
+                  onSelectFood={setSelectedFoodId}
                   onOpenTestKit={() => setShowTestKit(true)}
+                  onOpenWaterPrep={() => setShowWaterPrep(true)}
+                  onOpenHardware={() => setShowHardware(true)}
                 />
-              </div>
-
-              <ToolDock
-                user={user}
-                activeTool={activeTool}
-                selectedFoodId={selectedFoodId}
-                onSelectTool={setActiveTool}
-                onSelectFood={setSelectedFoodId}
-                onOpenTestKit={() => setShowTestKit(true)}
-                onOpenWaterPrep={() => setShowWaterPrep(true)}
-                onOpenHardware={() => setShowHardware(true)}
-              />
-            </>
-          )}
-        </>
-      )}
+              </>
+            )}
+          </>
+        )}
+      </main>
 
       {showAuth && (
         <AuthModal
           onSuccess={async (u) => {
             setUser(u);
             setShowAuth(false);
-            await loadRackAndSelect();
+            try {
+              await loadRackAndSelect();
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Failed to load your shrimp rack', 'error');
+            }
           }}
           onClose={() => setShowAuth(false)}
         />
@@ -423,7 +849,9 @@ export function App() {
         <TestKitModal
           user={user}
           tank={activeTank}
+          actionPending={actionPending}
           onAction={handleAction}
+          onOpenShop={openShop}
           onClose={() => setShowTestKit(false)}
         />
       )}
@@ -433,7 +861,9 @@ export function App() {
           user={user}
           tank={activeTank}
           allTanks={tanks}
+          actionPending={actionPending}
           onAction={handleAction}
+          onOpenShop={openShop}
           onClose={() => setShowWaterPrep(false)}
         />
       )}
@@ -442,6 +872,7 @@ export function App() {
         <HardwareModal
           user={user}
           tank={activeTank}
+          actionPending={actionPending}
           onAction={handleAction}
           onClose={() => setShowHardware(false)}
         />
@@ -454,7 +885,9 @@ export function App() {
           tankShrimp={activeTank.shrimp}
           currentTankId={activeTank.id}
           allTanks={tanks}
+          actionPending={actionPending}
           onAction={handleAction}
+          onOpenShop={openShop}
           onQueueForSale={(id) => {
             setSelectedShrimpId(null);
             void handleOpenMarket([id]);
@@ -468,9 +901,13 @@ export function App() {
           user={user}
           activeTank={activeTank}
           tankCount={tanks.length}
+          initialTab={shopTab}
           onBuy={handleBuy}
           onCommissionTank={handleCommissionTank}
-          onClose={() => setShowShop(false)}
+          onClose={() => {
+            setShowShop(false);
+            setShopTab(undefined);
+          }}
         />
       )}
 

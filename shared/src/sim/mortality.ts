@@ -1,28 +1,55 @@
-import { getConsumableDef, getDecorItem, getEquipmentDef, getSpeciesDef } from '../catalog/index.js';
+import {
+  DEFAULT_VESSEL_BOUNDS,
+  getConsumableDef,
+  getDecorItem,
+  getEquipmentDef,
+  getSpeciesDef,
+  getVesselDef,
+} from '../catalog/index.js';
 import type { ShrimpEntity, SimulationEvent, TankState } from '../types/index.js';
 import {
+  computeShockDeltas,
   computeSpecificGravity,
   computeUnionizedNh3,
+  evaluateShockThresholds,
   isBrackishTds,
 } from './chemistry.js';
+import { cloneTankState } from './clone.js';
 import {
+  EXUVIA_RECYCLE_HOURS,
   NH3_ACUTE_THRESHOLD,
   NH3_CHRONIC_THRESHOLD,
   NH3_SEVERE_THRESHOLD,
   OFFLINE_HEALTH_FLOOR,
-  SHOCK_PH_DELTA,
-  SHOCK_SG_DELTA,
-  SHOCK_TDS_DELTA,
-  SHOCK_TEMP_DELTA,
   WROD_GRACE_HOURS,
   clamp,
 } from './constants.js';
-import type { SeededRng } from './rng.js';
+import { deterministicUuidFromSeed, type SeededRng } from './rng.js';
 
 function bandDeviation(value: number, min: number, max: number): number {
   if (value < min) return min - value;
   if (value > max) return value - max;
   return 0;
+}
+
+function markShrimpDead(
+  s: ShrimpEntity,
+  events: SimulationEvent[],
+  message: string,
+): void {
+  s.health = 0;
+  s.status = 'dead';
+  s.isBerried = false;
+  s.isSaddled = false;
+  s.berriedUntil = null;
+  s.berriedFatherId = null;
+  s.wrodWarningUntil = null;
+  events.push({
+    type: 'SHRIMP_DIED',
+    shrimpId: s.id,
+    speciesId: s.speciesId,
+    message,
+  });
 }
 
 /**
@@ -33,17 +60,22 @@ function bandDeviation(value: number, min: number, max: number): number {
  * CRITICAL INVARIANT: When `isOfflineCatchup === true`, shrimp `health` is
  * clamped at `OFFLINE_HEALTH_FLOOR (20)` and lethal deaths are suspended so
  * colonies never silently wipe while the player is asleep or away.
+ * Returns a cloned tank state and reports whether any hazard was present so
+ * the caller can grant a post-login intervention grace window.
  */
 export function stepShrimpHealthAndMortality(
-  tank: TankState,
+  inputTank: TankState,
   dtHours: number,
   nowMs: number,
   isOfflineCatchup: boolean,
   rng: SeededRng,
-): { events: SimulationEvent[]; clampedOffline: boolean } {
+): { tank: TankState; events: SimulationEvent[]; clampedOffline: boolean; hazardPresent: boolean } {
+  const tank = cloneTankState(inputTank);
+  tank.exuviae = tank.exuviae ?? [];
   const c = tank.chemistry;
   const events: SimulationEvent[] = [];
   let clampedOffline = false;
+  let lethalHazardPresent = false;
 
   // Post-login grace window suspends lethal rolls during active play right after an offline clamp
   const inLoginGrace =
@@ -72,7 +104,13 @@ export function stepShrimpHealthAndMortality(
     const reduction = getConsumableDef(pellet.foodItemId)?.wrodReduction ?? 0;
     if (reduction > mineralReduction) mineralReduction = reduction;
   }
-  const wrodRiskMult = mineralReduction > 0 ? 1 - Math.min(0.5, mineralReduction) : 1.0;
+  const activeExuviae = (tank.exuviae ?? []).filter(
+    (e) => Date.parse(e.spawnedAt) > nowMs - EXUVIA_RECYCLE_HOURS * 3_600_000,
+  ).length;
+  const exuviaCalciumReduction = Math.min(0.15, activeExuviae * 0.05);
+  const wrodRiskMult =
+    (mineralReduction > 0 ? 1 - Math.min(0.5, mineralReduction) : 1.0) *
+    (1 - exuviaCalciumReduction);
 
   // Check for unguarded HOB filter intake hazard
   const filter = tank.equipment.find((e) => e.slot === 'filter');
@@ -84,7 +122,6 @@ export function stepShrimpHealthAndMortality(
   // Emerson (1975) dynamic un-ionized NH3 (mg/L)
   const unionizedNh3 = computeUnionizedNh3(c.ammonia, c.ph, c.temperature);
   const currentSg = computeSpecificGravity(c.tds);
-  let graceHazardPresent = false;
 
   for (const s of tank.shrimp) {
     if (s.status === 'dead') continue;
@@ -162,8 +199,10 @@ export function stepShrimpHealthAndMortality(
     }
 
     // Brackish Specific Gravity vs Freshwater TDS evaluation
+    let sgDev = 0;
+    let tdsDev = 0;
     if (sp.bands.specificGravity) {
-      const sgDev = bandDeviation(
+      sgDev = bandDeviation(
         currentSg,
         sp.bands.specificGravity.min,
         sp.bands.specificGravity.max,
@@ -177,7 +216,7 @@ export function stepShrimpHealthAndMortality(
         }
       }
     } else {
-      const tdsDev = bandDeviation(c.tds, sp.bands.tds.min, sp.bands.tds.max);
+      tdsDev = bandDeviation(c.tds, sp.bands.tds.min, sp.bands.tds.max);
       if (tdsDev > 0) {
         const mult = inToleratedSoftwater ? 0.2 : 1.0;
         stressDeltaPerHour += (tdsDev / 40) * 5 * mult;
@@ -223,6 +262,23 @@ export function stepShrimpHealthAndMortality(
       healthDeltaPerHour -= 3;
     }
 
+    // Any hazard that can threaten health or indicates a neglected tank counts toward the
+    // post-login grace window (not just NH3/NO2/raw TAN/WROD).
+    const shrimpHazard =
+      unionizedNh3 > NH3_CHRONIC_THRESHOLD ||
+      c.ammonia > 2.0 ||
+      c.nitrite > 0.25 ||
+      c.nitrate > maxNo3 * 2.5 ||
+      (sp.bands.specificGravity
+        ? sgDev > 0 && (currentSg < 1.004 || sgDev > 0.004)
+        : !inToleratedSoftwater && tdsDev > 100) ||
+      (!inToleratedSoftwater && phDev > 0.5) ||
+      tempDev > 0 ||
+      (s.lifeStage === 'shrimplet' && sp.hatchlingType === 'benthic' && c.biofilm < 25) ||
+      s.foodLevel <= 2 ||
+      s.status === 'wrod_warning';
+    if (shrimpHazard) lethalHazardPresent = true;
+
     s.stress = clamp(s.stress + stressDeltaPerHour * dtHours, 0, 100);
     s.health = clamp(s.health + healthDeltaPerHour * dtHours, 0, 100);
 
@@ -249,10 +305,18 @@ export function stepShrimpHealthAndMortality(
 
     if (s.status === 'wrod_warning') {
       if (!mineralOutOfBand && s.stress < 45) {
-        // Player stabilized minerals in time — healthy molt completed (exuvia recycles calcium!)
+        // Player stabilized minerals in time — healthy molt completed; the shed exuvia remains
+        // in-tank for calcium recycling (reducing WROD risk until it dissolves).
         s.wrodWarningUntil = null;
         s.status = s.stress < 35 ? 'normal' : 'stressed';
         s.health = clamp(s.health + 5, 0, 100);
+        const bounds = getVesselDef(tank.vesselId)?.bounds ?? DEFAULT_VESSEL_BOUNDS;
+        tank.exuviae.push({
+          id: deterministicUuidFromSeed(`${tank.id}:exuvia:${s.id}:${nowMs}`),
+          x: Math.round(rng.range(bounds.x + 12, bounds.x + bounds.width - 12)),
+          y: Math.round(bounds.substrateY - 2),
+          spawnedAt: new Date(nowMs).toISOString(),
+        });
       } else if (s.wrodWarningUntil && nowMs >= Date.parse(s.wrodWarningUntil)) {
         if (lethalSuspended) {
           // Offline catch-up (or post-login grace) suppresses the expired WROD death roll.
@@ -262,16 +326,11 @@ export function stepShrimpHealthAndMortality(
           }
         } else {
           // Grace window expired during active play
-          s.health = 0;
-          s.status = 'dead';
-          s.isBerried = false;
-          s.isSaddled = false;
-          events.push({
-            type: 'SHRIMP_DIED',
-            shrimpId: s.id,
-            speciesId: s.speciesId,
-            message: `${s.nickname ?? sp.displayName} died from a failed molt (White Ring of Death).`,
-          });
+          markShrimpDead(
+            s,
+            events,
+            `${s.nickname ?? sp.displayName} died from a failed molt (White Ring of Death).`,
+          );
           continue;
         }
       }
@@ -299,14 +358,11 @@ export function stepShrimpHealthAndMortality(
             clampedOffline = true;
           }
         } else {
-          s.health = 0;
-          s.status = 'dead';
-          events.push({
-            type: 'SHRIMP_DIED',
-            shrimpId: s.id,
-            speciesId: s.speciesId,
-            message: `A ${sp.displayName} ${sp.hatchlingType === 'planktonic_zoea' ? 'larva' : 'shrimplet'} was lost to the unguarded HOB filter intake!`,
-          });
+          markShrimpDead(
+            s,
+            events,
+            `A ${sp.displayName} ${sp.hatchlingType === 'planktonic_zoea' ? 'larva' : 'shrimplet'} was lost to the unguarded HOB filter intake!`,
+          );
           continue;
         }
       }
@@ -321,16 +377,11 @@ export function stepShrimpHealthAndMortality(
         }
       }
     } else if (s.health <= 0) {
-      s.health = 0;
-      s.status = 'dead';
-      s.isBerried = false;
-      s.isSaddled = false;
-      events.push({
-        type: 'SHRIMP_DIED',
-        shrimpId: s.id,
-        speciesId: s.speciesId,
-        message: `${s.nickname ?? sp.displayName} perished from water conditions.`,
-      });
+      markShrimpDead(
+        s,
+        events,
+        `${s.nickname ?? sp.displayName} perished from water conditions.`,
+      );
       continue;
     }
 
@@ -345,22 +396,16 @@ export function stepShrimpHealthAndMortality(
       }
     }
 
-    const envHazard =
-      unionizedNh3 > NH3_CHRONIC_THRESHOLD ||
-      c.nitrite > 0.25 ||
-      c.ammonia > 2.0;
-    if (envHazard || s.status === 'wrod_warning') {
-      graceHazardPresent = true;
-    }
   }
 
-  // Once the player has stabilized the tank (and no WROD warning remains), end the post-login
-  // grace early so the banner/warning do not claim lethal conditions are still paused.
-  if (inLoginGrace && !graceHazardPresent) {
+  // Once the player has stabilized every hazard (including temperature, nitrate, SG,
+  // biofilm starvation, and WROD), end the post-login grace early so the banner/warning
+  // do not claim lethal conditions are still paused.
+  if (inLoginGrace && !lethalHazardPresent) {
     tank.loginGraceUntil = null;
   }
 
-  return { events, clampedOffline };
+  return { tank, events, clampedOffline, hazardPresent: lethalHazardPresent };
 }
 
 /**
@@ -382,21 +427,27 @@ export function evaluateTransferShock(
   deltaPh: number;
   deltaTemp: number;
 } {
-  const deltaTds = Math.abs(targetTank.chemistry.tds - sourceTank.chemistry.tds);
-  const deltaSg = Math.abs(
-    computeSpecificGravity(targetTank.chemistry.tds) -
-      computeSpecificGravity(sourceTank.chemistry.tds),
+  const { deltaTds, deltaSg, deltaPh, deltaTemp } = computeShockDeltas(
+    {
+      tds: sourceTank.chemistry.tds,
+      ph: sourceTank.chemistry.ph,
+      temperature: sourceTank.chemistry.temperature,
+    },
+    {
+      tds: targetTank.chemistry.tds,
+      ph: targetTank.chemistry.ph,
+      temperature: targetTank.chemistry.temperature,
+    },
   );
-  const deltaPh = Math.abs(targetTank.chemistry.ph - sourceTank.chemistry.ph);
-  const deltaTemp = Math.abs(targetTank.chemistry.temperature - sourceTank.chemistry.temperature);
 
   const brackishTransfer =
     isBrackishTds(sourceTank.chemistry.tds) || isBrackishTds(targetTank.chemistry.tds);
 
-  const needsAcclimation =
-    (brackishTransfer ? deltaSg > SHOCK_SG_DELTA : deltaTds > SHOCK_TDS_DELTA) ||
-    deltaPh > SHOCK_PH_DELTA ||
-    deltaTemp > SHOCK_TEMP_DELTA;
+  const needsAcclimation = evaluateShockThresholds(
+    0,
+    { deltaTds, deltaSg, deltaPh, deltaTemp },
+    brackishTransfer,
+  ).isShock;
 
   if (useDripAcclimation) {
     return {
