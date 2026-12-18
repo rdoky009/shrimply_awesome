@@ -6,7 +6,7 @@ import type {
   TankSummary,
   TestableParam,
 } from '../types/index.js';
-import { isBrackishTds, resolveThermostatTarget, stepChemistryAndClimate } from './chemistry.js';
+import { resolveThermostatTarget, stepChemistryAndClimate } from './chemistry.js';
 import { cloneTankState } from './clone.js';
 import {
   MAX_CATCHUP_SECONDS,
@@ -15,7 +15,6 @@ import {
   STALE_TEST_HOURS,
   roundTo,
 } from './constants.js';
-import { isSnapshotTestedRecently } from './eligibility.js';
 import { areCompatibleMates, breedOffspring, rollClutchWhimsicalMutation } from './genetics.js';
 import { stepShrimpHealthAndMortality } from './mortality.js';
 import { hasMatureSpongeFilter, stepNitrogenAndBiology } from './nitrogen.js';
@@ -295,14 +294,6 @@ export function simulateElapsedTime(
     elapsedSeconds,
     offlineClamped,
   };
-}
-
-export function isTankTestedRecently(tank: TankState, nowMs: number): boolean {
-  return isSnapshotTestedRecently(
-    tank.lastTestedReadings,
-    isBrackishTds(tank.chemistry.tds),
-    nowMs,
-  );
 }
 
 export function hasStaleTests(tank: TankState, nowMs: number): boolean {

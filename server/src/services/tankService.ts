@@ -47,6 +47,7 @@ import { withTransaction } from '../db/pool.js';
 import { ServiceError } from '../errors.js';
 import {
   clearOtherCullTanks,
+  insertTankRow,
   loadAndSimulateTank,
   loadTankState,
   persistTankState,
@@ -167,54 +168,17 @@ export async function commissionNewTank(
       throw new ServiceError(400, `Not enough cash ($${(totalCost / 100).toFixed(2)} needed)`);
     }
 
-    const chem = createInitialTankChemistry(substrate.substrateId);
+    const tankId = await insertTankRow(client, {
+      userId,
+      rackSlot: nextSlot,
+      name: params.name.trim() || `Tank #${nextSlot}`,
+      vesselId: vessel.vesselId,
+      substrateId: substrate.substrateId,
+      chemistry: createInitialTankChemistry(substrate.substrateId),
+      lastSimulatedAt: nowIso,
+    });
 
-    const tankRes = await client.query<{ id: string }>(
-      `INSERT INTO tanks (
-         user_id, rack_slot, name, vessel_id, substrate_id,
-         soil_buffering, soil_leach_hours,
-         ammonia, nitrite, nitrate, ph, gh, kh, non_hardness_tds, tds, temperature, water_volume_pct,
-         aob_colony, nob_colony, biofilter_ph_affinity, biofilm, algae_level, water_clarity, is_cycled,
-         last_simulated_at
-       )
-       VALUES (
-         $1, $2, $3, $4, $5,
-         $6, $7,
-         $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-         $18, $19, $20, $21, $22, $23, $24,
-         $25
-       )
-       RETURNING id`,
-      [
-        userId,
-        nextSlot,
-        params.name.trim() || `Tank #${nextSlot}`,
-        vessel.vesselId,
-        substrate.substrateId,
-        chem.soilBuffering,
-        chem.soilLeachHours,
-        chem.ammonia,
-        chem.nitrite,
-        chem.nitrate,
-        chem.ph,
-        chem.gh,
-        chem.kh,
-        chem.nonHardnessTds,
-        chem.tds,
-        chem.temperature,
-        chem.waterVolumePct,
-        chem.aobColony,
-        chem.nobColony,
-        chem.biofilterPhAffinity,
-        chem.biofilm,
-        chem.algaeLevel,
-        chem.waterClarity,
-        chem.isCycled,
-        nowIso,
-      ],
-    );
-
-    const newTank = await loadTankState(client, tankRes.rows[0]!.id, userId);
+    const newTank = await loadTankState(client, tankId, userId);
     const updatedUser = await getUserProfile(client, userId, nowMs);
 
     return {
@@ -240,6 +204,18 @@ interface ActionContext {
   nowMs: number;
 }
 
+async function consumeOrThrow(
+  client: PoolClient,
+  userId: string,
+  itemId: string,
+  message: string,
+  amount = 1,
+): Promise<void> {
+  if (!(await consumeInventory(client, userId, itemId, amount))) {
+    throw new ServiceError(400, message);
+  }
+}
+
 type ActionHandlerMap = {
   [K in TankAction['type']]: (
     ctx: ActionContext,
@@ -252,13 +228,12 @@ const ACTION_HANDLERS: ActionHandlerMap = {
     const { client, userId, nowIso } = ctx;
     const itemId =
       action.kitType === 'master' ? 'tool_liquid_test_kit' : 'tool_gh_kh_kit';
-    const ok = await consumeInventory(client, userId, itemId, 1);
-    if (!ok) {
-      throw new ServiceError(
-        400,
-        `Out of ${action.kitType === 'master' ? 'Master Liquid Test Kit' : 'GH/KH Drop Kit'} reagents! Buy more in the Shop.`,
-      );
-    }
+    await consumeOrThrow(
+      client,
+      userId,
+      itemId,
+      `Out of ${action.kitType === 'master' ? 'Master Liquid Test Kit' : 'GH/KH Drop Kit'} reagents! Buy more in the Shop.`,
+    );
     ctx.tank = applyTestWater(ctx.tank, action.kitType, nowIso);
   },
 
@@ -293,13 +268,12 @@ const ACTION_HANDLERS: ActionHandlerMap = {
         'A Sulawesi Mineral 8.5 CO₂ + aeration mixing batch is already in progress!',
       );
     }
-    const ok = await consumeInventory(client, userId, 'min_sulawesi_85', 1);
-    if (!ok) {
-      throw new ServiceError(
-        400,
-        'No Sulawesi Mineral 8.5 salt in inventory. Buy it in the Shop.',
-      );
-    }
+    await consumeOrThrow(
+      client,
+      userId,
+      'min_sulawesi_85',
+      'No Sulawesi Mineral 8.5 salt in inventory. Buy it in the Shop.',
+    );
     const readyAt = new Date(nowMs + SULAWESI_85_PREP_HOURS * 3_600_000).toISOString();
     await client.query(
       `UPDATE users SET sulawesi_85_prep_ready_at = $2 WHERE id = $1`,
@@ -338,28 +312,21 @@ const ACTION_HANDLERS: ActionHandlerMap = {
         );
       }
     } else if (mix.requiredItemId) {
-      const ok = await consumeInventory(client, userId, mix.requiredItemId, 1);
-      if (!ok) {
-        throw new ServiceError(
-          400,
-          `Missing remineralizer (${mix.displayName}). Buy more in the Shop.`,
-        );
-      }
+      await consumeOrThrow(
+        client,
+        userId,
+        mix.requiredItemId,
+        `Missing remineralizer (${mix.displayName}). Buy more in the Shop.`,
+      );
     }
 
     if (action.waterMix === 'TAP_DECHLORINATED' && action.useConditioner) {
-      const usedConditioner = await consumeInventory(
+      await consumeOrThrow(
         client,
         userId,
         'chem_dechlorinator',
-        1,
+        'No Water Conditioner in inventory for this tap water change.',
       );
-      if (!usedConditioner) {
-        throw new ServiceError(
-          400,
-          'No Water Conditioner in inventory for this tap water change.',
-        );
-      }
     }
 
     const { tank, shock } = applyWaterChange(
@@ -388,13 +355,12 @@ const ACTION_HANDLERS: ActionHandlerMap = {
 
   async DOSE_AMMONIA(ctx) {
     const { client, userId, events } = ctx;
-    const ok = await consumeInventory(client, userId, 'chem_ammonia_bottle', 1);
-    if (!ok) {
-      throw new ServiceError(
-        400,
-        'No Pure Liquid Ammonia in inventory. Buy a bottle in the Shop.',
-      );
-    }
+    await consumeOrThrow(
+      client,
+      userId,
+      'chem_ammonia_bottle',
+      'No Pure Liquid Ammonia in inventory. Buy a bottle in the Shop.',
+    );
     const res = applyDoseAmmonia(ctx.tank);
     ctx.tank = res.tank;
     if (res.stalled) {
@@ -408,10 +374,12 @@ const ACTION_HANDLERS: ActionHandlerMap = {
 
   async DOSE_BACTERIA(ctx) {
     const { client, userId } = ctx;
-    const ok = await consumeInventory(client, userId, 'chem_quick_start', 1);
-    if (!ok) {
-      throw new ServiceError(400, 'No Bottled Nitrifying Bacteria in inventory.');
-    }
+    await consumeOrThrow(
+      client,
+      userId,
+      'chem_quick_start',
+      'No Bottled Nitrifying Bacteria in inventory.',
+    );
     ctx.tank = applyDoseBacteria(ctx.tank).tank;
   },
 
@@ -469,10 +437,12 @@ const ACTION_HANDLERS: ActionHandlerMap = {
     if (!foodDef || foodDef.category !== 'food') {
       throw new ServiceError(400, 'Invalid food item');
     }
-    const ok = await consumeInventory(client, userId, action.foodItemId, 1);
-    if (!ok) {
-      throw new ServiceError(400, `Out of ${foodDef.displayName}. Buy more in the Shop.`);
-    }
+    await consumeOrThrow(
+      client,
+      userId,
+      action.foodItemId,
+      `Out of ${foodDef.displayName}. Buy more in the Shop.`,
+    );
     const res = applyFeedPellet(ctx.tank, {
       foodItemId: foodDef.itemId,
       pelletId: crypto.randomUUID(),
@@ -496,13 +466,12 @@ const ACTION_HANDLERS: ActionHandlerMap = {
     const { client, userId, nowIso } = ctx;
     const eqDef = getEquipmentDef(action.itemId);
     if (!eqDef) throw new ServiceError(400, 'Invalid equipment item');
-    const ok = await consumeInventory(client, userId, eqDef.itemId, 1);
-    if (!ok) {
-      throw new ServiceError(
-        400,
-        `You don't own an unplaced ${eqDef.displayName}. Buy it in the Shop.`,
-      );
-    }
+    await consumeOrThrow(
+      client,
+      userId,
+      eqDef.itemId,
+      `You don't own an unplaced ${eqDef.displayName}. Buy it in the Shop.`,
+    );
     const existing = ctx.tank.equipment.find((e) => e.slot === eqDef.slot);
     if (existing) {
       await addInventory(client, userId, existing.itemId, 1);
@@ -533,10 +502,12 @@ const ACTION_HANDLERS: ActionHandlerMap = {
     if (!botDef || botDef.category !== 'botanical') {
       throw new ServiceError(400, 'Invalid botanical item');
     }
-    const ok = await consumeInventory(client, userId, botDef.itemId, 1);
-    if (!ok) {
-      throw new ServiceError(400, `Out of ${botDef.displayName}. Buy more in the Shop.`);
-    }
+    await consumeOrThrow(
+      client,
+      userId,
+      botDef.itemId,
+      `Out of ${botDef.displayName}. Buy more in the Shop.`,
+    );
     const res = applyAddBotanical(ctx.tank, {
       id: crypto.randomUUID(),
       itemId: botDef.itemId,
@@ -553,13 +524,12 @@ const ACTION_HANDLERS: ActionHandlerMap = {
     const { client, userId } = ctx;
     const sub = getSubstrateDef(action.substrateId);
     if (!sub) throw new ServiceError(400, 'Invalid substrate');
-    const ok = await consumeInventory(client, userId, sub.substrateId, 1);
-    if (!ok) {
-      throw new ServiceError(
-        400,
-        `Buy ${sub.displayName} in the Shop before resetting substrate.`,
-      );
-    }
+    await consumeOrThrow(
+      client,
+      userId,
+      sub.substrateId,
+      `Buy ${sub.displayName} in the Shop before resetting substrate.`,
+    );
     const res = applyResetSubstrate(ctx.tank, sub.substrateId);
     if (!res.ok) throw new ServiceError(400, 'Invalid substrate');
     ctx.tank = res.tank;
@@ -579,13 +549,12 @@ const ACTION_HANDLERS: ActionHandlerMap = {
     if (!sub || sub.type !== 'active') {
       throw new ServiceError(400, 'UGF Hot-Swap requires an active aquasoil bag.');
     }
-    const ok = await consumeInventory(client, userId, sub.substrateId, 1);
-    if (!ok) {
-      throw new ServiceError(
-        400,
-        `Buy ${sub.displayName} in the Shop to hot-swap your UGF Box.`,
-      );
-    }
+    await consumeOrThrow(
+      client,
+      userId,
+      sub.substrateId,
+      `Buy ${sub.displayName} in the Shop to hot-swap your UGF Box.`,
+    );
     const res = applyHotSwapUgf(ctx.tank, sub.substrateId);
     if (!res.ok) throw new ServiceError(400, 'UGF Hot-Swap requires an active aquasoil bag.');
     ctx.tank = res.tank;
@@ -691,8 +660,7 @@ const ACTION_HANDLERS: ActionHandlerMap = {
     if (ctx.tank.decor.length >= (vessel?.maxDecor ?? 6)) {
       throw new ServiceError(400, 'Tank decor slots are full.');
     }
-    const ok = await consumeInventory(client, userId, def.decorId, 1);
-    if (!ok) throw new ServiceError(400, `No ${def.displayName} in inventory.`);
+    await consumeOrThrow(client, userId, def.decorId, `No ${def.displayName} in inventory.`);
     ctx.tank.decor.push({
       id: crypto.randomUUID(),
       itemId: def.decorId,
@@ -739,8 +707,12 @@ const ACTION_HANDLERS: ActionHandlerMap = {
     }
     const hat = getHatItem(action.hatId);
     if (!hat) throw new ServiceError(400, 'Invalid hat');
-    const ok = await consumeInventory(client, userId, hat.hatId, 1);
-    if (!ok) throw new ServiceError(400, `You don't own an unequipped ${hat.displayName}.`);
+    await consumeOrThrow(
+      client,
+      userId,
+      hat.hatId,
+      `You don't own an unequipped ${hat.displayName}.`,
+    );
     if (s.hatId) {
       await addInventory(client, userId, s.hatId, 1);
     }

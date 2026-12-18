@@ -9,6 +9,7 @@ import {
   type UserProfile,
 } from '@shrimply/shared';
 import { formatCash } from '../utils/format';
+import { Modal } from './Modal';
 
 interface RackSwitcherProps {
   user: UserProfile;
@@ -102,57 +103,49 @@ export function RackSwitcher({
       )}
 
       {showAdd && (
-        <div className="modal-backdrop" onClick={() => setShowAdd(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2>Commission New Tank (Uncycled)</h2>
-              <button type="button" className="btn-small" onClick={() => setShowAdd(false)}>
-                Close
+        <Modal title="Commission New Tank (Uncycled)" onClose={() => setShowAdd(false)}>
+          <p className="muted-note">
+            Every new tank starts sterile &amp; uncycled! Install a filter and dose Ammonia or Seed
+            Sponge from a mature tank before stocking shrimp.
+          </p>
+          <div className="form-stack">
+            <label>
+              Tank Name
+              <input value={name} onChange={(e) => setName(e.target.value)} maxLength={32} />
+            </label>
+            <label>
+              Vessel
+              <select value={vesselId} onChange={(e) => setVesselId(e.target.value)}>
+                {VESSEL_CATALOG.map((v) => (
+                  <option key={v.vesselId} value={v.vesselId}>
+                    {v.displayName} ({v.gallons}g, max {v.maxShrimp} shrimp) — {formatCash(v.priceCents)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Substrate
+              <select value={substrateId} onChange={(e) => setSubstrateId(e.target.value)}>
+                {SUBSTRATE_CATALOG.map((s) => (
+                  <option key={s.substrateId} value={s.substrateId}>
+                    {s.displayName} — {formatCash(s.priceCents)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="modal-footer-row">
+              <strong>Total: {formatCash(totalCost)}</strong>
+              <button
+                type="button"
+                className="btn-small btn-accent"
+                disabled={busy || user.cashCents < totalCost}
+                onClick={handleCreate}
+              >
+                {busy ? 'Setting up...' : 'Commission Tank'}
               </button>
             </div>
-            <p className="muted-note">
-              Every new tank starts sterile &amp; uncycled! Install a filter and dose Ammonia or Seed
-              Sponge from a mature tank before stocking shrimp.
-            </p>
-            <div className="form-stack">
-              <label>
-                Tank Name
-                <input value={name} onChange={(e) => setName(e.target.value)} maxLength={32} />
-              </label>
-              <label>
-                Vessel
-                <select value={vesselId} onChange={(e) => setVesselId(e.target.value)}>
-                  {VESSEL_CATALOG.map((v) => (
-                    <option key={v.vesselId} value={v.vesselId}>
-                      {v.displayName} ({v.gallons}g, max {v.maxShrimp} shrimp) — {formatCash(v.priceCents)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Substrate
-                <select value={substrateId} onChange={(e) => setSubstrateId(e.target.value)}>
-                  {SUBSTRATE_CATALOG.map((s) => (
-                    <option key={s.substrateId} value={s.substrateId}>
-                      {s.displayName} — {formatCash(s.priceCents)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div className="modal-footer-row">
-                <strong>Total: {formatCash(totalCost)}</strong>
-                <button
-                  type="button"
-                  className="btn-small btn-accent"
-                  disabled={busy || user.cashCents < totalCost}
-                  onClick={handleCreate}
-                >
-                  {busy ? 'Setting up...' : 'Commission Tank'}
-                </button>
-              </div>
-            </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

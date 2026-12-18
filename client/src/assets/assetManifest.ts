@@ -152,42 +152,20 @@ for (const v of VESSEL_CATALOG) {
 }
 
 // Register biological & tool visual cues (swappable PNGs)
-manifest['cue_saddle'] = withOverride({
-  key: 'cue_saddle',
-  width: 2,
-  height: 1,
-  placeholder: { shape: 'rect', color: '#F4D35E' },
+function registerCue(key: string, width: number, height: number, placeholder: AssetSpec['placeholder']): void {
+  manifest[key] = withOverride({ key, width, height, placeholder });
+}
+
+registerCue('cue_saddle', 2, 1, { shape: 'rect', color: '#F4D35E' });
+registerCue('cue_berried', 5, 2, { shape: 'circle', color: '#F4A261' });
+registerCue('cue_wrod', 1, 6, { shape: 'rect', color: '#FFFFFF' });
+registerCue('cue_dead_shrimp', 12, 8, {
+  shape: 'rect',
+  color: '#D8B4A0',
+  accentColor: '#B89B8C',
 });
-manifest['cue_berried'] = withOverride({
-  key: 'cue_berried',
-  width: 5,
-  height: 2,
-  placeholder: { shape: 'circle', color: '#F4A261' },
-});
-manifest['cue_wrod'] = withOverride({
-  key: 'cue_wrod',
-  width: 1,
-  height: 6,
-  placeholder: { shape: 'rect', color: '#FFFFFF' },
-});
-manifest['cue_dead_shrimp'] = withOverride({
-  key: 'cue_dead_shrimp',
-  width: 12,
-  height: 8,
-  placeholder: { shape: 'rect', color: '#D8B4A0', accentColor: '#B89B8C' },
-});
-manifest['cue_zoea_larva'] = withOverride({
-  key: 'cue_zoea_larva',
-  width: 5,
-  height: 4,
-  placeholder: { shape: 'rounded', color: '#FFD6E0', accentColor: '#FF9EB5' },
-});
-manifest['cue_drip_cup'] = withOverride({
-  key: 'cue_drip_cup',
-  width: 32,
-  height: 24,
-  placeholder: { shape: 'rect', color: '#CAF0F8', accentColor: '#0077B6' },
-});
+registerCue('cue_zoea_larva', 5, 4, { shape: 'rounded', color: '#FFD6E0', accentColor: '#FF9EB5' });
+registerCue('cue_drip_cup', 32, 24, { shape: 'rect', color: '#CAF0F8', accentColor: '#0077B6' });
 
 export const ASSET_MANIFEST: Readonly<Record<string, AssetSpec>> = manifest;
 

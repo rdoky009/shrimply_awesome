@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   CONSUMABLE_CATALOG,
   DECOR_CATALOG,
@@ -18,6 +18,7 @@ import {
 } from '@shrimply/shared';
 import { getAssetSpec } from '../assets/assetManifest';
 import { formatCash } from '../utils/format';
+import { Modal } from './Modal';
 
 type ShopTab = 'broodstock' | 'hardware' | 'substrates' | 'chem' | 'food' | 'vessels' | 'decor';
 
@@ -28,6 +29,62 @@ interface ShopModalProps {
   onBuy: (payload: BuyItemRequest) => Promise<void>;
   onCommissionTank: (payload: CommissionTankRequest) => Promise<void>;
   onClose: () => void;
+}
+
+function ShopItemCard({
+  title,
+  priceCents,
+  swatchColor,
+  description,
+  meta,
+  action,
+}: {
+  title: ReactNode;
+  priceCents: number;
+  swatchColor?: string;
+  description: ReactNode;
+  meta?: ReactNode;
+  action: ReactNode;
+}) {
+  return (
+    <div className="shop-card">
+      <div className="shop-card-top">
+        {swatchColor !== undefined && (
+          <span className="color-swatch" style={{ background: swatchColor }} />
+        )}
+        <strong>{title}</strong>
+        <span>{formatCash(priceCents)}</span>
+      </div>
+      <p className="muted-note">{description}</p>
+      <div className="inline-row">
+        {meta !== undefined && <small>{meta}</small>}
+        {action}
+      </div>
+    </div>
+  );
+}
+
+function BuyButton({
+  label,
+  disabled,
+  onClick,
+  accent = true,
+}: {
+  label: ReactNode;
+  disabled: boolean;
+  onClick: () => void;
+  accent?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      className={`btn-small${accent ? ' btn-accent' : ''}`}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {label}
+    </button>
+  );
 }
 
 export function ShopModal({
@@ -42,6 +99,7 @@ export function ShopModal({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [vesselSubId, setVesselSubId] = useState('sub_inert_gravel');
   const maxSlots = Math.min(user.maxRackSlots, MAX_RACK_SLOTS);
+  const busy = busyId !== null;
 
   async function handleBuy(
     itemType: ShopItemType,
@@ -71,303 +129,247 @@ export function ShopModal({
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card modal-xl" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <h2>Breeder Supply Shop — Cash: {formatCash(user.cashCents)}</h2>
-          <button type="button" className="btn-small" onClick={onClose}>
-            Close
+    <Modal
+      title={`Breeder Supply Shop — Cash: ${formatCash(user.cashCents)}`}
+      onClose={onClose}
+      size="xl"
+    >
+      <div className="tab-strip">
+        {(
+          [
+            ['broodstock', 'Broodstock'],
+            ['hardware', 'Hardware'],
+            ['substrates', 'Substrates'],
+            ['chem', 'Test & Water Chem'],
+            ['food', 'Food, Botanicals & Ship'],
+            ['vessels', 'Vessels'],
+            ['decor', 'Plants, Decor & Hats'],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            className={`btn-small ${tab === key ? 'btn-accent' : ''}`}
+            onClick={() => setTab(key)}
+          >
+            {label}
           </button>
-        </div>
+        ))}
+      </div>
 
-        <div className="tab-strip">
-          {(
-            [
-              ['broodstock', 'Broodstock'],
-              ['hardware', 'Hardware'],
-              ['substrates', 'Substrates'],
-              ['chem', 'Test & Water Chem'],
-              ['food', 'Food, Botanicals & Ship'],
-              ['vessels', 'Vessels'],
-              ['decor', 'Plants, Decor & Hats'],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              className={`btn-small ${tab === key ? 'btn-accent' : ''}`}
-              onClick={() => setTab(key)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        <div className="shop-grid">
-          {tab === 'broodstock' &&
-            SPECIES_CATALOG.filter((s) => s.shopPriceCents !== null).map((sp) => {
-              const rodiLocked = isSpeciesRodiLocked(sp, user);
-              return (
-                <div key={sp.speciesId} className="shop-card">
-                  <div className="shop-card-top">
-                    <span
-                      className="color-swatch"
-                      style={{ background: getAssetSpec(sp.assetKey).placeholder.color }}
-                    />
-                    <strong>{sp.displayName}</strong>
-                    <span>{formatCash(sp.shopPriceCents!)}</span>
-                  </div>
-                  <p className="muted-note">
+      <div className="shop-grid">
+        {tab === 'broodstock' &&
+          SPECIES_CATALOG.filter((s) => s.shopPriceCents !== null).map((sp) => {
+            const price = sp.shopPriceCents!;
+            const rodiLocked = isSpeciesRodiLocked(sp, user);
+            const disabled = rodiLocked || !activeTank || user.cashCents < price || busy;
+            return (
+              <ShopItemCard
+                key={sp.speciesId}
+                title={sp.displayName}
+                priceCents={price}
+                swatchColor={getAssetSpec(sp.assetKey).placeholder.color}
+                description={
+                  <>
                     <em>{sp.scientificName}</em> —{' '}
                     {rodiLocked
                       ? 'Locked: Requires Under-Sink RO/DI Unit or 100+ Reputation.'
                       : sp.description}
-                  </p>
-                  <div className="inline-row">
-                    <button
-                      type="button"
-                      className="btn-small btn-accent"
-                      disabled={
-                        rodiLocked ||
-                        !activeTank ||
-                        user.cashCents < sp.shopPriceCents! ||
-                        busyId !== null
-                      }
+                  </>
+                }
+                action={
+                  <>
+                    <BuyButton
+                      label={`Buy ♀ to ${activeTank?.name ?? 'Tank'}`}
+                      disabled={disabled}
                       onClick={() => handleBuy('species', sp.speciesId, 'female')}
-                    >
-                      Buy ♀ to {activeTank?.name ?? 'Tank'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-small"
-                      disabled={
-                        rodiLocked ||
-                        !activeTank ||
-                        user.cashCents < sp.shopPriceCents! ||
-                        busyId !== null
-                      }
+                    />
+                    <BuyButton
+                      label="Buy ♂"
+                      disabled={disabled}
+                      accent={false}
                       onClick={() => handleBuy('species', sp.speciesId, 'male')}
-                    >
-                      Buy ♂
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+                    />
+                  </>
+                }
+              />
+            );
+          })}
 
-          {tab === 'hardware' &&
-            EQUIPMENT_CATALOG.map((eq) => (
-              <div key={eq.itemId} className="shop-card">
-                <div className="shop-card-top">
-                  <strong>{eq.displayName}</strong>
-                  <span>{formatCash(eq.priceCents)}</span>
-                </div>
-                <p className="muted-note">{eq.description}</p>
-                <div className="inline-row">
-                  <small>In bag: {user.inventory[eq.itemId] ?? 0}</small>
-                  <button
-                    type="button"
-                    className="btn-small btn-accent"
-                    disabled={user.cashCents < eq.priceCents || busyId !== null}
-                    onClick={() => handleBuy('equipment', eq.itemId)}
-                  >
-                    Buy
-                  </button>
-                </div>
-              </div>
-            ))}
+        {tab === 'hardware' &&
+          EQUIPMENT_CATALOG.map((eq) => (
+            <ShopItemCard
+              key={eq.itemId}
+              title={eq.displayName}
+              priceCents={eq.priceCents}
+              description={eq.description}
+              meta={`In bag: ${user.inventory[eq.itemId] ?? 0}`}
+              action={
+                <BuyButton
+                  label="Buy"
+                  disabled={user.cashCents < eq.priceCents || busy}
+                  onClick={() => handleBuy('equipment', eq.itemId)}
+                />
+              }
+            />
+          ))}
 
-          {tab === 'substrates' &&
-            SUBSTRATE_CATALOG.map((sub) => (
-              <div key={sub.substrateId} className="shop-card">
-                <div className="shop-card-top">
-                  <span
-                    className="color-swatch"
-                    style={{ background: getAssetSpec(sub.assetKey).placeholder.color }}
-                  />
-                  <strong>{sub.displayName}</strong>
-                  <span>{formatCash(sub.priceCents)}</span>
-                </div>
-                <p className="muted-note">{sub.description}</p>
-                <div className="inline-row">
-                  <small>Bags owned: {user.inventory[sub.substrateId] ?? 0}</small>
-                  <button
-                    type="button"
-                    className="btn-small btn-accent"
-                    disabled={user.cashCents < sub.priceCents || busyId !== null}
-                    onClick={() => handleBuy('substrate', sub.substrateId)}
-                  >
-                    Buy Bag
-                  </button>
-                </div>
-              </div>
-            ))}
+        {tab === 'substrates' &&
+          SUBSTRATE_CATALOG.map((sub) => (
+            <ShopItemCard
+              key={sub.substrateId}
+              title={sub.displayName}
+              priceCents={sub.priceCents}
+              swatchColor={getAssetSpec(sub.assetKey).placeholder.color}
+              description={sub.description}
+              meta={`Bags owned: ${user.inventory[sub.substrateId] ?? 0}`}
+              action={
+                <BuyButton
+                  label="Buy Bag"
+                  disabled={user.cashCents < sub.priceCents || busy}
+                  onClick={() => handleBuy('substrate', sub.substrateId)}
+                />
+              }
+            />
+          ))}
 
-          {tab === 'chem' &&
-            CONSUMABLE_CATALOG.filter(
-              (c) =>
-                c.priceCents > 0 &&
-                (c.category === 'testing' ||
-                  c.category === 'room_upgrade' ||
-                  c.category === 'water_chem' ||
-                  c.category === 'remineralizer'),
-            ).map((c) => {
-              const alreadyOwned = isRoomUpgradeOwned(user, c.itemId);
-              return (
-                <div key={c.itemId} className="shop-card">
-                  <div className="shop-card-top">
-                    <strong>{c.displayName}</strong>
-                    <span>{formatCash(c.priceCents)}</span>
-                  </div>
-                  <p className="muted-note">{c.description}</p>
-                  <div className="inline-row">
-                    <small>
-                      {c.isPermanent
-                        ? alreadyOwned
-                          ? 'Installed'
-                          : 'Room Upgrade'
-                        : `Uses left: ${user.inventory[c.itemId] ?? 0}`}
-                    </small>
-                    <button
-                      type="button"
-                      className="btn-small btn-accent"
-                      disabled={alreadyOwned || user.cashCents < c.priceCents || busyId !== null}
-                      onClick={() => handleBuy('consumable', c.itemId)}
-                    >
-                      {alreadyOwned ? 'Owned' : `Buy${c.usesPerPurchase > 1 ? ` (+${c.usesPerPurchase})` : ''}`}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-
-          {tab === 'food' &&
-            CONSUMABLE_CATALOG.filter(
-              (c) =>
-                c.category === 'food' || c.category === 'botanical' || c.category === 'shipping',
-            ).map((c) => (
-              <div key={c.itemId} className="shop-card">
-                <div className="shop-card-top">
-                  <strong>{c.displayName}</strong>
-                  <span>{formatCash(c.priceCents)}</span>
-                </div>
-                <p className="muted-note">{c.description}</p>
-                <div className="inline-row">
-                  <small>Owned: {user.inventory[c.itemId] ?? 0}</small>
-                  <button
-                    type="button"
-                    className="btn-small btn-accent"
-                    disabled={user.cashCents < c.priceCents || busyId !== null}
+        {tab === 'chem' &&
+          CONSUMABLE_CATALOG.filter(
+            (c) =>
+              c.priceCents > 0 &&
+              (c.category === 'testing' ||
+                c.category === 'room_upgrade' ||
+                c.category === 'water_chem' ||
+                c.category === 'remineralizer'),
+          ).map((c) => {
+            const alreadyOwned = isRoomUpgradeOwned(user, c.itemId);
+            const meta = c.isPermanent
+              ? alreadyOwned
+                ? 'Installed'
+                : 'Room Upgrade'
+              : `Uses left: ${user.inventory[c.itemId] ?? 0}`;
+            return (
+              <ShopItemCard
+                key={c.itemId}
+                title={c.displayName}
+                priceCents={c.priceCents}
+                description={c.description}
+                meta={meta}
+                action={
+                  <BuyButton
+                    label={
+                      alreadyOwned
+                        ? 'Owned'
+                        : `Buy${c.usesPerPurchase > 1 ? ` (+${c.usesPerPurchase})` : ''}`
+                    }
+                    disabled={alreadyOwned || user.cashCents < c.priceCents || busy}
                     onClick={() => handleBuy('consumable', c.itemId)}
-                  >
-                    Buy (+{c.usesPerPurchase})
-                  </button>
-                </div>
+                  />
+                }
+              />
+            );
+          })}
+
+        {tab === 'food' &&
+          CONSUMABLE_CATALOG.filter(
+            (c) =>
+              c.category === 'food' || c.category === 'botanical' || c.category === 'shipping',
+          ).map((c) => (
+            <ShopItemCard
+              key={c.itemId}
+              title={c.displayName}
+              priceCents={c.priceCents}
+              description={c.description}
+              meta={`Owned: ${user.inventory[c.itemId] ?? 0}`}
+              action={
+                <BuyButton
+                  label={`Buy (+${c.usesPerPurchase})`}
+                  disabled={user.cashCents < c.priceCents || busy}
+                  onClick={() => handleBuy('consumable', c.itemId)}
+                />
+              }
+            />
+          ))}
+
+        {tab === 'vessels' && (
+          <>
+            <div className="shop-card" style={{ gridColumn: '1 / -1' }}>
+              <div className="inline-row">
+                <label>
+                  Starting Substrate for New Tank ({tankCount}/{maxSlots} Rack Slots Used):
+                  <select value={vesselSubId} onChange={(e) => setVesselSubId(e.target.value)}>
+                    {SUBSTRATE_CATALOG.map((s) => (
+                      <option key={s.substrateId} value={s.substrateId}>
+                        {s.displayName} (+{formatCash(s.priceCents)})
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </div>
+            </div>
+            {VESSEL_CATALOG.map((v) => {
+              const sub = SUBSTRATE_CATALOG.find((s) => s.substrateId === vesselSubId);
+              const total = v.priceCents + (sub?.priceCents ?? 0);
+              const rackFull = tankCount >= maxSlots;
+              return (
+                <ShopItemCard
+                  key={v.vesselId}
+                  title={`${v.displayName} (${v.gallons}g)`}
+                  priceCents={v.priceCents}
+                  description={`Max ${v.maxShrimp} shrimp · Max ${v.maxDecor} decor · ${v.description}`}
+                  meta={`With substrate: ${formatCash(total)}`}
+                  action={
+                    <BuyButton
+                      label={rackFull ? 'Rack Full' : 'Commission Tank'}
+                      disabled={rackFull || user.cashCents < total || busy}
+                      onClick={() => handleBuyVessel(v.vesselId)}
+                    />
+                  }
+                />
+              );
+            })}
+          </>
+        )}
+
+        {tab === 'decor' && (
+          <>
+            {DECOR_CATALOG.map((d) => (
+              <ShopItemCard
+                key={d.decorId}
+                title={d.displayName}
+                priceCents={d.priceCents}
+                swatchColor={getAssetSpec(d.assetKey).placeholder.color}
+                description={d.description}
+                meta={`In bag: ${user.inventory[d.decorId] ?? 0}`}
+                action={
+                  <BuyButton
+                    label="Buy"
+                    disabled={user.cashCents < d.priceCents || busy}
+                    onClick={() => handleBuy('decor', d.decorId)}
+                  />
+                }
+              />
             ))}
-
-          {tab === 'vessels' && (
-            <>
-              <div className="shop-card" style={{ gridColumn: '1 / -1' }}>
-                <div className="inline-row">
-                  <label>
-                    Starting Substrate for New Tank ({tankCount}/{maxSlots} Rack Slots Used):
-                    <select value={vesselSubId} onChange={(e) => setVesselSubId(e.target.value)}>
-                      {SUBSTRATE_CATALOG.map((s) => (
-                        <option key={s.substrateId} value={s.substrateId}>
-                          {s.displayName} (+{formatCash(s.priceCents)})
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-              </div>
-              {VESSEL_CATALOG.map((v) => {
-                const sub = SUBSTRATE_CATALOG.find((s) => s.substrateId === vesselSubId);
-                const total = v.priceCents + (sub?.priceCents ?? 0);
-                const rackFull = tankCount >= maxSlots;
-                return (
-                  <div key={v.vesselId} className="shop-card">
-                    <div className="shop-card-top">
-                      <strong>
-                        {v.displayName} ({v.gallons}g)
-                      </strong>
-                      <span>{formatCash(v.priceCents)}</span>
-                    </div>
-                    <p className="muted-note">
-                      Max {v.maxShrimp} shrimp · Max {v.maxDecor} decor · {v.description}
-                    </p>
-                    <div className="inline-row">
-                      <small>With substrate: {formatCash(total)}</small>
-                      <button
-                        type="button"
-                        className="btn-small btn-accent"
-                        disabled={rackFull || user.cashCents < total || busyId !== null}
-                        onClick={() => handleBuyVessel(v.vesselId)}
-                      >
-                        {rackFull ? 'Rack Full' : 'Commission Tank'}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </>
-          )}
-
-          {tab === 'decor' && (
-            <>
-              {DECOR_CATALOG.map((d) => (
-                <div key={d.decorId} className="shop-card">
-                  <div className="shop-card-top">
-                    <span
-                      className="color-swatch"
-                      style={{ background: getAssetSpec(d.assetKey).placeholder.color }}
-                    />
-                    <strong>{d.displayName}</strong>
-                    <span>{formatCash(d.priceCents)}</span>
-                  </div>
-                  <p className="muted-note">{d.description}</p>
-                  <div className="inline-row">
-                    <small>In bag: {user.inventory[d.decorId] ?? 0}</small>
-                    <button
-                      type="button"
-                      className="btn-small btn-accent"
-                      disabled={user.cashCents < d.priceCents || busyId !== null}
-                      onClick={() => handleBuy('decor', d.decorId)}
-                    >
-                      Buy
-                    </button>
-                  </div>
-                </div>
-              ))}
-              {HAT_CATALOG.map((h) => (
-                <div key={h.hatId} className="shop-card">
-                  <div className="shop-card-top">
-                    <span
-                      className="color-swatch"
-                      style={{ background: getAssetSpec(h.assetKey).placeholder.color }}
-                    />
-                    <strong>🎩 {h.displayName}</strong>
-                    <span>{formatCash(h.priceCents)}</span>
-                  </div>
-                  <p className="muted-note">{h.description}</p>
-                  <div className="inline-row">
-                    <small>In bag: {user.inventory[h.hatId] ?? 0}</small>
-                    <button
-                      type="button"
-                      className="btn-small btn-accent"
-                      disabled={user.cashCents < h.priceCents || busyId !== null}
-                      onClick={() => handleBuy('hat', h.hatId)}
-                    >
-                      Buy Hat
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </>
-          )}
-        </div>
+            {HAT_CATALOG.map((h) => (
+              <ShopItemCard
+                key={h.hatId}
+                title={`🎩 ${h.displayName}`}
+                priceCents={h.priceCents}
+                swatchColor={getAssetSpec(h.assetKey).placeholder.color}
+                description={h.description}
+                meta={`In bag: ${user.inventory[h.hatId] ?? 0}`}
+                action={
+                  <BuyButton
+                    label="Buy Hat"
+                    disabled={user.cashCents < h.priceCents || busy}
+                    onClick={() => handleBuy('hat', h.hatId)}
+                  />
+                }
+              />
+            ))}
+          </>
+        )}
       </div>
-    </div>
+    </Modal>
   );
 }

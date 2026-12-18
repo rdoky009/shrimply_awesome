@@ -1,17 +1,11 @@
 /**
  * Optional, toggleable cozy Web Audio soundscape.
- * Generates gentle procedural bubbles, soft algae scraper swishes,
- * water pour bloops, and warm pearl chimes with zero external audio files.
+ * Generates gentle procedural ambient bubbles with zero external audio files.
  */
 class CozyAudioEngine {
   private ctx: AudioContext | null = null;
   private enabled = false;
   private ambientTimer: number | null = null;
-  private lastScrapeTime = 0;
-
-  isEnabled(): boolean {
-    return this.enabled;
-  }
 
   setEnabled(next: boolean): void {
     this.enabled = next;
@@ -24,8 +18,7 @@ class CozyAudioEngine {
   }
 
   private ensureContext(): AudioContext | null {
-    if (!this.enabled) return null;
-    if (typeof window === 'undefined') return null;
+    if (!this.enabled || typeof window === 'undefined') return null;
 
     if (!this.ctx) {
       const AudioCtx =
@@ -38,7 +31,6 @@ class CozyAudioEngine {
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }
-
     return this.ctx;
   }
 
@@ -84,107 +76,6 @@ class CozyAudioEngine {
 
     osc.start(now);
     osc.stop(now + 0.13);
-  }
-
-  playPearlChime(): void {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-
-    const now = ctx.currentTime;
-    const notes = [523.25, 783.99]; // C5 -> G5 warm fifth
-
-    notes.forEach((freq, idx) => {
-      const start = now + idx * 0.08;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, start);
-
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.linearRampToValueAtTime(0.07, start + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.38);
-
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-
-      osc.start(start);
-      osc.stop(start + 0.4);
-    });
-  }
-
-  playWaterPour(): void {
-    if (!this.enabled) return;
-    const offsets = [0, 75, 160, 255];
-    offsets.forEach((delay, idx) => {
-      window.setTimeout(() => {
-        this.playSoftBubble(0.05, 340 + idx * 65 + Math.random() * 40);
-      }, delay);
-    });
-  }
-
-  playFeedPlop(): void {
-    this.playSoftBubble(0.045, 290);
-  }
-
-  playGlassTap(): void {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(920, now);
-    osc.frequency.exponentialRampToValueAtTime(680, now + 0.05);
-
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.035, now + 0.005);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.06);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-
-    osc.start(now);
-    osc.stop(now + 0.07);
-  }
-
-  playScrape(): void {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-
-    const nowMs = performance.now();
-    if (nowMs - this.lastScrapeTime < 120) return;
-    this.lastScrapeTime = nowMs;
-
-    const now = ctx.currentTime;
-    const bufferSize = Math.floor(ctx.sampleRate * 0.07);
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = (Math.random() * 2 - 1) * 0.4;
-    }
-
-    const noise = ctx.createBufferSource();
-    noise.buffer = buffer;
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(1400, now);
-    filter.Q.setValueAtTime(2.5, now);
-
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.04, now + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.07);
-
-    noise.connect(filter);
-    filter.connect(gain);
-    gain.connect(ctx.destination);
-
-    noise.start(now);
-    noise.stop(now + 0.075);
   }
 }
 

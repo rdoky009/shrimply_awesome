@@ -2,6 +2,7 @@ import { getDecorItem, getSpeciesDef } from '../catalog/index.js';
 import type {
   BeeAllele,
   EyeAllele,
+  LifeStage,
   NeoColorLine,
   PatternGene,
   ShrimpEntity,
@@ -223,39 +224,47 @@ export function rollClutchWhimsicalMutation(
   return rollWhimsicalSpecies(tank, mother, father, rng);
 }
 
-interface ShrimpletInit {
+interface ShrimpEntityInit {
   id: string;
   speciesId: string;
   sex: ShrimpSex;
   colorLine: NeoColorLine;
   gradeScore: number;
-  motherId: string;
-  fatherId: string;
   nowIso: string;
+  lifeStage: LifeStage;
+  stress: number;
+  foodLevel: number;
+  nickname?: string | null;
+  motherId?: string | null;
+  fatherId?: string | null;
   beeAlleles?: readonly [BeeAllele, BeeAllele] | null;
   tigerAlleles?: readonly [TigerAllele, TigerAllele] | null;
   eyeAlleles?: readonly [EyeAllele, EyeAllele] | null;
   patternGene?: PatternGene;
 }
 
-function createShrimplet(init: ShrimpletInit): ShrimpEntity {
+function clonePair<T>(pair: readonly [T, T] | null | undefined): readonly [T, T] | null {
+  return pair ? [pair[0], pair[1]] : null;
+}
+
+function createShrimpEntity(init: ShrimpEntityInit): ShrimpEntity {
   return {
     id: init.id,
     speciesId: init.speciesId,
-    nickname: null,
+    nickname: init.nickname ?? null,
     sex: init.sex,
     colorLine: init.colorLine,
     gradeScore: init.gradeScore,
-    beeAlleles: init.beeAlleles ?? null,
-    tigerAlleles: init.tigerAlleles ?? null,
-    eyeAlleles: init.eyeAlleles ?? null,
+    beeAlleles: clonePair(init.beeAlleles),
+    tigerAlleles: clonePair(init.tigerAlleles),
+    eyeAlleles: clonePair(init.eyeAlleles),
     patternGene: init.patternGene ?? 'solid',
-    motherId: init.motherId,
-    fatherId: init.fatherId,
-    lifeStage: 'shrimplet',
+    motherId: init.motherId ?? null,
+    fatherId: init.fatherId ?? null,
+    lifeStage: init.lifeStage,
     health: 100,
-    stress: 5,
-    foodLevel: 70,
+    stress: init.stress,
+    foodLevel: init.foodLevel,
     status: 'thriving',
     wrodWarningUntil: null,
     isSaddled: false,
@@ -266,6 +275,20 @@ function createShrimplet(init: ShrimpletInit): ShrimpEntity {
     hatId: null,
     bornAt: init.nowIso,
   };
+}
+
+function createShrimplet(
+  init: Omit<ShrimpEntityInit, 'lifeStage' | 'stress' | 'foodLevel'> & {
+    motherId: string;
+    fatherId: string;
+  },
+): ShrimpEntity {
+  return createShrimpEntity({
+    ...init,
+    lifeStage: 'shrimplet',
+    stress: 5,
+    foodLevel: 70,
+  });
 }
 
 export function breedOffspring(
@@ -524,31 +547,20 @@ export function createBroodstockShrimp(params: {
   nickname?: string | null;
 }): ShrimpEntity {
   const sp = getSpeciesDef(params.speciesId);
-  return {
+  return createShrimpEntity({
     id: params.id,
     speciesId: params.speciesId,
-    nickname: params.nickname ?? null,
+    nickname: params.nickname,
     sex: params.sex,
     colorLine: sp?.colorLine ?? 'red',
     gradeScore: roundTo(clamp(params.gradeScore, 0, 100), 1),
-    beeAlleles: sp?.defaultBeeAlleles ? [...sp.defaultBeeAlleles] : null,
-    tigerAlleles: sp?.defaultTigerAlleles ? [...sp.defaultTigerAlleles] : null,
-    eyeAlleles: sp?.defaultEyeAlleles ? [...sp.defaultEyeAlleles] : null,
+    beeAlleles: sp?.defaultBeeAlleles,
+    tigerAlleles: sp?.defaultTigerAlleles,
+    eyeAlleles: sp?.defaultEyeAlleles,
     patternGene: sp?.defaultPatternGene ?? 'solid',
-    motherId: null,
-    fatherId: null,
     lifeStage: 'adult',
-    health: 100,
     stress: 8,
     foodLevel: 68,
-    status: 'thriving',
-    wrodWarningUntil: null,
-    isSaddled: false,
-    isBerried: false,
-    berriedUntil: null,
-    berriedFatherId: null,
-    acclimatingUntil: null,
-    hatId: null,
-    bornAt: params.nowIso,
-  };
+    nowIso: params.nowIso,
+  });
 }

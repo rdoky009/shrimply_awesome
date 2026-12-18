@@ -1,7 +1,12 @@
 import { getSpeciesDef } from '../catalog/index.js';
 import type { MarketOrder, SalesChannel, ShrimpEntity } from '../types/index.js';
 import { LFS_BUYBACK_PERCENT } from './constants.js';
-import { hasOrangeEyes, isMischlingCarrier, resolveGradeTier } from './genetics.js';
+import {
+  createBroodstockShrimp,
+  hasOrangeEyes,
+  isMischlingCarrier,
+  resolveGradeTier,
+} from './genetics.js';
 import type { SeededRng } from './rng.js';
 
 /**
@@ -233,34 +238,14 @@ export function generateRotatingBreederOrders(
     const idx = rng.int(0, remaining.length - 1);
     const pick = remaining.splice(idx, 1)[0];
     if (!pick) break;
-    const sp = getSpeciesDef(pick.speciesId);
-    const dummyShrimp: ShrimpEntity = {
+    const dummyShrimp = createBroodstockShrimp({
       id: 'dummy',
       speciesId: pick.speciesId,
-      nickname: null,
       sex: 'female',
-      colorLine: sp?.colorLine ?? 'red',
       gradeScore: pick.minGrade + 5,
-      beeAlleles: sp?.defaultBeeAlleles ?? null,
-      tigerAlleles: sp?.defaultTigerAlleles ?? null,
-      eyeAlleles: pick.requireOe ? ['OE', 'OE'] : (sp?.defaultEyeAlleles ?? null),
-      patternGene: sp?.defaultPatternGene ?? 'solid',
-      motherId: null,
-      fatherId: null,
-      lifeStage: 'adult',
-      health: 100,
-      stress: 5,
-      foodLevel: 70,
-      status: 'thriving',
-      wrodWarningUntil: null,
-      isSaddled: false,
-      isBerried: false,
-      berriedUntil: null,
-      berriedFatherId: null,
-      acclimatingUntil: null,
-      hatId: null,
-      bornAt: new Date(nowMs).toISOString(),
-    };
+      nowIso: new Date(nowMs).toISOString(),
+    });
+    if (pick.requireOe) dummyShrimp.eyeAlleles = ['OE', 'OE'];
     const unit = calculateShrimpMarketPriceCents(dummyShrimp);
     chosen.push({
       id: idFactory(),

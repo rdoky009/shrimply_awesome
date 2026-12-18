@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { createBroodstockShrimp, createInitialTankChemistry } from '@shrimply/shared';
+import { insertTankRow, upsertTankShrimp } from './tankPersistence.js';
 import { addInventory, recordJournalDiscoveries } from './userService.js';
 
 /**
@@ -24,45 +25,16 @@ export async function provisionStarterTank(
     kh: { value: starterChem.kh, testedAt: nowIso },
   };
 
-  const tankRes = await client.query<{ id: string }>(
-    `INSERT INTO tanks (
-       user_id, rack_slot, name, vessel_id, substrate_id,
-       ammonia, nitrite, nitrate, ph, gh, kh, non_hardness_tds, tds, temperature, water_volume_pct,
-       aob_colony, nob_colony, biofilter_ph_affinity, biofilm, algae_level, water_clarity, is_cycled,
-       last_tested_json, last_simulated_at
-     )
-     VALUES (
-       $1, 1, $2, 'tank_5gal_starter', 'sub_inert_gravel',
-       $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
-       $13, $14, $15, $16, $17, $18, $19,
-       $20::jsonb, $21
-     )
-     RETURNING id`,
-    [
-      userId,
-      `${username}'s Tank #1`,
-      starterChem.ammonia,
-      starterChem.nitrite,
-      starterChem.nitrate,
-      starterChem.ph,
-      starterChem.gh,
-      starterChem.kh,
-      starterChem.nonHardnessTds,
-      starterChem.tds,
-      starterChem.temperature,
-      starterChem.waterVolumePct,
-      starterChem.aobColony,
-      starterChem.nobColony,
-      starterChem.biofilterPhAffinity,
-      starterChem.biofilm,
-      starterChem.algaeLevel,
-      starterChem.waterClarity,
-      starterChem.isCycled,
-      JSON.stringify(initialTested),
-      nowIso,
-    ],
-  );
-  const tankId = tankRes.rows[0]!.id;
+  const tankId = await insertTankRow(client, {
+    userId,
+    rackSlot: 1,
+    name: `${username}'s Tank #1`,
+    vesselId: 'tank_5gal_starter',
+    substrateId: 'sub_inert_gravel',
+    chemistry: starterChem,
+    lastTestedReadings: initialTested,
+    lastSimulatedAt: nowIso,
+  });
 
   // Starter Sponge Filter
   await client.query(
@@ -86,32 +58,7 @@ export async function provisionStarterTank(
     createBroodstockShrimp({ id: crypto.randomUUID(), speciesId: 'neo_red_cherry', sex: 'male', gradeScore: 25, nowIso, nickname: 'Chip' }),
   ];
 
-  for (const s of starterShrimp) {
-    await client.query(
-      `INSERT INTO shrimp (
-         id, tank_id, species_id, nickname, sex, color_line, grade_score,
-         eye_alleles, pattern_gene, life_stage, health, stress, food_level, status, born_at
-       )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
-      [
-        s.id,
-        tankId,
-        s.speciesId,
-        s.nickname,
-        s.sex,
-        s.colorLine,
-        s.gradeScore,
-        s.eyeAlleles ? [...s.eyeAlleles] : null,
-        s.patternGene,
-        s.lifeStage,
-        s.health,
-        s.stress,
-        s.foodLevel,
-        s.status,
-        s.bornAt,
-      ],
-    );
-  }
+  await upsertTankShrimp(client, tankId, starterShrimp);
 
   await recordJournalDiscoveries(client, userId, starterShrimp);
 

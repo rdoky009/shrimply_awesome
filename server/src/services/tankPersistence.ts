@@ -12,12 +12,195 @@ import {
   type PlacedDecor,
   type ShrimpEntity,
   type SimulationResult,
+  type TankChemistry,
   type TankState,
   type TigerAllele,
 } from '@shrimply/shared';
 import { ServiceError } from '../errors.js';
 
 export const ACTIVE_POLL_MAX_ELAPSED_SEC = 900; // >15 min away always uses offline safety cap
+
+interface NewTankRow {
+  userId: string;
+  rackSlot: number;
+  name: string;
+  vesselId: string;
+  substrateId: string;
+  chemistry: TankChemistry;
+  lastSimulatedAt: string;
+  lastTestedReadings?: LastTestedReadings;
+}
+
+/** Inserts a freshly commissioned/starter tank row and returns its generated id. */
+export async function insertTankRow(client: PoolClient, input: NewTankRow): Promise<string> {
+  const c = input.chemistry;
+  const res = await client.query<{ id: string }>(
+    `INSERT INTO tanks (
+       user_id, rack_slot, name, vessel_id, substrate_id,
+       soil_buffering, soil_leach_hours,
+       ammonia, nitrite, nitrate, ph, gh, kh, non_hardness_tds, tds, temperature, water_volume_pct,
+       aob_colony, nob_colony, biofilter_ph_affinity, biofilm, algae_level, water_clarity, is_cycled,
+       planaria_level, last_tested_json, last_simulated_at
+     )
+     VALUES (
+       $1, $2, $3, $4, $5,
+       $6, $7,
+       $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+       $18, $19, $20, $21, $22, $23, $24,
+       $25, $26::jsonb, $27
+     )
+     RETURNING id`,
+    [
+      input.userId,
+      input.rackSlot,
+      input.name,
+      input.vesselId,
+      input.substrateId,
+      c.soilBuffering,
+      c.soilLeachHours,
+      c.ammonia,
+      c.nitrite,
+      c.nitrate,
+      c.ph,
+      c.gh,
+      c.kh,
+      c.nonHardnessTds,
+      c.tds,
+      c.temperature,
+      c.waterVolumePct,
+      c.aobColony,
+      c.nobColony,
+      c.biofilterPhAffinity,
+      c.biofilm,
+      c.algaeLevel,
+      c.waterClarity,
+      c.isCycled,
+      c.planariaLevel,
+      JSON.stringify(input.lastTestedReadings ?? {}),
+      input.lastSimulatedAt,
+    ],
+  );
+  return res.rows[0]!.id;
+}
+
+function buildInsertSql(
+  table: string,
+  fixedColumns: readonly string[],
+  columns: readonly string[],
+  rows: readonly (readonly unknown[])[],
+  fixedValues: readonly unknown[],
+): { sql: string; values: unknown[] } {
+  const values = [...fixedValues];
+  const fixedPlaceholders = fixedColumns.map((_, idx) => `$${idx + 1}`);
+  const tuples = rows.map((row) => {
+    const placeholders = row.map((value) => {
+      values.push(value);
+      return `$${values.length}`;
+    });
+    return `(${[...fixedPlaceholders, ...placeholders].join(', ')})`;
+  });
+  return {
+    sql: `INSERT INTO ${table} (${[...fixedColumns, ...columns].join(', ')}) VALUES ${tuples.join(', ')}`,
+    values,
+  };
+}
+
+async function replaceTankRows(
+  client: PoolClient,
+  table: string,
+  columns: readonly string[],
+  tankId: string,
+  rows: readonly (readonly unknown[])[],
+): Promise<void> {
+  await client.query(`DELETE FROM ${table} WHERE tank_id = $1`, [tankId]);
+  if (rows.length === 0) return;
+  const { sql, values } = buildInsertSql(table, ['tank_id'], columns, rows, [tankId]);
+  await client.query(sql, values);
+}
+
+const SHRIMP_COLUMNS = [
+  'id',
+  'tank_id',
+  'species_id',
+  'nickname',
+  'sex',
+  'color_line',
+  'grade_score',
+  'bee_alleles',
+  'tiger_alleles',
+  'eye_alleles',
+  'pattern_gene',
+  'mother_id',
+  'father_id',
+  'life_stage',
+  'health',
+  'stress',
+  'food_level',
+  'status',
+  'wrod_warning_until',
+  'is_saddled',
+  'is_berried',
+  'berried_until',
+  'berried_father_id',
+  'acclimating_until',
+  'hat_id',
+  'born_at',
+] as const;
+
+const SHRIMP_UPSERT_SQL = `
+  ON CONFLICT (id) DO UPDATE SET
+    tank_id = EXCLUDED.tank_id,
+    nickname = EXCLUDED.nickname,
+    life_stage = EXCLUDED.life_stage,
+    health = EXCLUDED.health,
+    stress = EXCLUDED.stress,
+    food_level = EXCLUDED.food_level,
+    status = EXCLUDED.status,
+    wrod_warning_until = EXCLUDED.wrod_warning_until,
+    is_saddled = EXCLUDED.is_saddled,
+    is_berried = EXCLUDED.is_berried,
+    berried_until = EXCLUDED.berried_until,
+    berried_father_id = EXCLUDED.berried_father_id,
+    acclimating_until = EXCLUDED.acclimating_until,
+    hat_id = EXCLUDED.hat_id`;
+
+export async function upsertTankShrimp(
+  client: PoolClient,
+  tankId: string,
+  shrimpList: readonly ShrimpEntity[],
+): Promise<void> {
+  if (shrimpList.length === 0) return;
+  const rows = shrimpList.map((s) => [
+    s.id,
+    tankId,
+    s.speciesId,
+    s.nickname,
+    s.sex,
+    s.colorLine,
+    s.gradeScore,
+    s.beeAlleles ? [...s.beeAlleles] : null,
+    s.tigerAlleles ? [...s.tigerAlleles] : null,
+    s.eyeAlleles ? [...s.eyeAlleles] : null,
+    s.patternGene,
+    s.motherId,
+    s.fatherId,
+    s.lifeStage,
+    s.health,
+    s.stress,
+    s.foodLevel,
+    s.status,
+    s.wrodWarningUntil,
+    s.isSaddled,
+    s.isBerried,
+    s.berriedUntil,
+    s.berriedFatherId ?? null,
+    s.acclimatingUntil,
+    s.hatId,
+    s.bornAt,
+  ]);
+  const { sql, values } = buildInsertSql('shrimp', [], SHRIMP_COLUMNS, rows, []);
+  await client.query(`${sql}${SHRIMP_UPSERT_SQL}`, values);
+}
 
 /**
  * Clears the dedicated cull-tank designation from every other tank on the user's rack
@@ -366,114 +549,63 @@ export async function persistTankState(
       `DELETE FROM shrimp WHERE tank_id = $1 AND NOT (id = ANY($2::uuid[]))`,
       [tank.id, shrimpIds],
     );
-  }
-  for (const s of tank.shrimp) {
-    await client.query(
-      `INSERT INTO shrimp (
-         id, tank_id, species_id, nickname, sex, color_line, grade_score,
-         bee_alleles, tiger_alleles, eye_alleles, pattern_gene, mother_id, father_id,
-         life_stage, health, stress, food_level, status, wrod_warning_until,
-         is_saddled, is_berried, berried_until, berried_father_id, acclimating_until, hat_id, born_at
-       )
-       VALUES (
-         $1, $2, $3, $4, $5, $6, $7,
-         $8, $9, $10, $11, $12, $13,
-         $14, $15, $16, $17, $18, $19,
-         $20, $21, $22, $23, $24, $25, $26
-       )
-       ON CONFLICT (id) DO UPDATE SET
-         tank_id = EXCLUDED.tank_id,
-         nickname = EXCLUDED.nickname,
-         life_stage = EXCLUDED.life_stage,
-         health = EXCLUDED.health,
-         stress = EXCLUDED.stress,
-         food_level = EXCLUDED.food_level,
-         status = EXCLUDED.status,
-         wrod_warning_until = EXCLUDED.wrod_warning_until,
-         is_saddled = EXCLUDED.is_saddled,
-         is_berried = EXCLUDED.is_berried,
-         berried_until = EXCLUDED.berried_until,
-         berried_father_id = EXCLUDED.berried_father_id,
-         acclimating_until = EXCLUDED.acclimating_until,
-         hat_id = EXCLUDED.hat_id`,
-      [
-        s.id,
-        tank.id,
-        s.speciesId,
-        s.nickname,
-        s.sex,
-        s.colorLine,
-        s.gradeScore,
-        s.beeAlleles ? [...s.beeAlleles] : null,
-        s.tigerAlleles ? [...s.tigerAlleles] : null,
-        s.eyeAlleles ? [...s.eyeAlleles] : null,
-        s.patternGene,
-        s.motherId,
-        s.fatherId,
-        s.lifeStage,
-        s.health,
-        s.stress,
-        s.foodLevel,
-        s.status,
-        s.wrodWarningUntil,
-        s.isSaddled,
-        s.isBerried,
-        s.berriedUntil,
-        s.berriedFatherId ?? null,
-        s.acclimatingUntil,
-        s.hatId,
-        s.bornAt,
-      ],
-    );
+    await upsertTankShrimp(client, tank.id, tank.shrimp);
   }
 
-  // Sync pellets
-  await client.query(`DELETE FROM tank_pellets WHERE tank_id = $1`, [tank.id]);
-  for (const p of tank.pellets) {
-    await client.query(
-      `INSERT INTO tank_pellets (id, tank_id, food_item_id, in_feeding_dish, x, y, bites_remaining, spawned_at, last_eaten_by_shrimp_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-      [
-        p.id,
-        tank.id,
-        p.foodItemId,
-        p.inFeedingDish,
-        p.x,
-        p.y,
-        p.bitesRemaining,
-        p.spawnedAt,
-        p.lastEatenByShrimpId,
-      ],
-    );
-  }
+  await replaceTankRows(
+    client,
+    'tank_pellets',
+    [
+      'id',
+      'food_item_id',
+      'in_feeding_dish',
+      'x',
+      'y',
+      'bites_remaining',
+      'spawned_at',
+      'last_eaten_by_shrimp_id',
+    ],
+    tank.id,
+    tank.pellets.map((p) => [
+      p.id,
+      p.foodItemId,
+      p.inFeedingDish,
+      p.x,
+      p.y,
+      p.bitesRemaining,
+      p.spawnedAt,
+      p.lastEatenByShrimpId,
+    ]),
+  );
 
-  // Sync active botanicals
-  await client.query(`DELETE FROM tank_botanicals WHERE tank_id = $1`, [tank.id]);
-  for (const b of tank.botanicals) {
-    await client.query(
-      `INSERT INTO tank_botanicals (id, tank_id, item_id, added_at, expires_at)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [b.id, tank.id, b.itemId, b.addedAt, b.expiresAt],
-    );
-  }
+  await replaceTankRows(
+    client,
+    'tank_botanicals',
+    ['id', 'item_id', 'added_at', 'expires_at'],
+    tank.id,
+    tank.botanicals.map((b) => [b.id, b.itemId, b.addedAt, b.expiresAt]),
+  );
 
-  // Sync equipment
-  await client.query(`DELETE FROM tank_equipment WHERE tank_id = $1`, [tank.id]);
-  for (const e of tank.equipment) {
-    await client.query(
-      `INSERT INTO tank_equipment (id, tank_id, slot, item_id, target_temp, installed_at)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [e.id, tank.id, e.slot, e.itemId, e.targetTemp, e.installedAt],
-    );
-  }
+  await replaceTankRows(
+    client,
+    'tank_equipment',
+    ['id', 'slot', 'item_id', 'target_temp', 'installed_at'],
+    tank.id,
+    tank.equipment.map((e) => [e.id, e.slot, e.itemId, e.targetTemp, e.installedAt]),
+  );
 
-  // Sync placed decor
-  await client.query(`DELETE FROM placed_decor WHERE tank_id = $1`, [tank.id]);
-  for (const d of tank.decor) {
-    await client.query(
-      `INSERT INTO placed_decor (id, tank_id, item_id, x, y, layer, flipped)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [d.id, tank.id, d.itemId, Math.round(d.x), Math.round(d.y), d.layer, d.flipped],
-    );
-  }
+  await replaceTankRows(
+    client,
+    'placed_decor',
+    ['id', 'item_id', 'x', 'y', 'layer', 'flipped'],
+    tank.id,
+    tank.decor.map((d) => [
+      d.id,
+      d.itemId,
+      Math.round(d.x),
+      Math.round(d.y),
+      d.layer,
+      d.flipped,
+    ]),
+  );
 }
