@@ -26,6 +26,7 @@ import { MarketModal } from './components/MarketModal';
 import { OfflineGraceBanner } from './components/OfflineGraceBanner';
 import { RackSwitcher } from './components/RackSwitcher';
 import { ShopModal } from './components/ShopModal';
+import { TankActivityFeed } from './components/TankActivityFeed';
 import { TankRosterPanel } from './components/TankRosterPanel';
 import { TestKitModal } from './components/TestKitModal';
 import { TopBar } from './components/TopBar';
@@ -33,6 +34,12 @@ import { ToolDock } from './components/ToolDock';
 import { WaterLogClipboard } from './components/WaterLogClipboard';
 import { WaterPrepModal } from './components/WaterPrepModal';
 import { useTankCanvas, type ActiveTool } from './hooks/useTankCanvas';
+import {
+  appendClientConfirmation,
+  appendSimulationEvents,
+  type ActivityEntry,
+  type ActivityKind,
+} from './utils/activityLog';
 import {
   loadDayBookCollapsed,
   loadInspectedTankIds,
@@ -71,6 +78,7 @@ export function App() {
     () => new Set(loadInspectedTankIds()),
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [activityEntries, setActivityEntries] = useState<ActivityEntry[]>([]);
   const activeTankRef = useRef<TankSnapshot | null>(null);
   activeTankRef.current = activeTank;
 
@@ -94,10 +102,41 @@ export function App() {
     setToast({ id: toastIdRef.current, message: msg, kind });
   }, []);
 
-  const notifyLastEvent = useCallback(
-    (events?: SimulationEvent[] | null) => {
-      const last = events && events.length > 0 ? events[events.length - 1] : undefined;
-      if (last) notify(last.message);
+  const recordEvents = useCallback(
+    (
+      events: readonly SimulationEvent[] | null | undefined,
+      context?: { tankId?: string | null; tankName?: string | null },
+    ) => {
+      if (!events || events.length === 0) return;
+      const timestamp = new Date().toISOString();
+      setActivityEntries((prev) =>
+        appendSimulationEvents(prev, events, { ...context, timestamp }),
+      );
+    },
+    [],
+  );
+
+  const recordConfirmation = useCallback(
+    (
+      message: string,
+      kind: ActivityKind = 'info',
+      context?: { tankId?: string | null; tankName?: string | null },
+    ) => {
+      const timestamp = new Date().toISOString();
+      setActivityEntries((prev) =>
+        appendClientConfirmation(prev, { message, kind, ...context, timestamp }),
+      );
+    },
+    [],
+  );
+
+  const notifyEvents = useCallback(
+    (events: readonly SimulationEvent[] | null | undefined) => {
+      if (!events || events.length === 0) return;
+      const last = events[events.length - 1]!;
+      const suffix =
+        events.length > 1 ? ` (+${events.length - 1} more in Tank Activity)` : '';
+      notify(`${last.message}${suffix}`);
     },
     [notify],
   );
@@ -146,18 +185,25 @@ export function App() {
       const rack = await api.listTanks();
       setUser(rack.user);
       setTanks(rack.tanks);
+      const rackEvents = rack.events ?? [];
       const targetId = preferredTankId ?? rack.tanks[0]?.id;
       if (targetId) {
         const detail = await api.getTank(targetId);
         setUser(detail.user);
         setActiveTank(detail.tank);
-        notifyLastEvent([...(rack.events ?? []), ...detail.events]);
+        recordEvents(rackEvents);
+        recordEvents(detail.events, {
+          tankId: detail.tank.id,
+          tankName: detail.tank.name,
+        });
+        notifyEvents([...rackEvents, ...detail.events]);
       } else {
-        notifyLastEvent(rack.events);
+        recordEvents(rackEvents);
+        notifyEvents(rackEvents);
         setActiveTank(null);
       }
     },
-    [notifyLastEvent],
+    [notifyEvents, recordEvents],
   );
 
   // Initial session check
@@ -188,12 +234,17 @@ export function App() {
           .then((detail) => {
             setUser(detail.user);
             setActiveTank(detail.tank);
+            recordEvents(detail.events, {
+              tankId: detail.tank.id,
+              tankName: detail.tank.name,
+            });
+            notifyEvents(detail.events);
           })
           .catch(() => {});
       }
     }, 1000);
     return () => window.clearInterval(id);
-  }, [user, activeTank?.id, isUserActive]);
+  }, [user, activeTank?.id, isUserActive, notifyEvents, recordEvents]);
 
   // Periodic background sync every 45s — active only while the player is present
   useEffect(() => {
@@ -204,12 +255,16 @@ export function App() {
         .then((detail) => {
           setUser(detail.user);
           setActiveTank(detail.tank);
-          notifyLastEvent(detail.events);
+          recordEvents(detail.events, {
+            tankId: detail.tank.id,
+            tankName: detail.tank.name,
+          });
+          notifyEvents(detail.events);
         })
         .catch(() => {});
     }, 45_000);
     return () => window.clearInterval(id);
-  }, [user, activeTank?.id, notifyLastEvent, isUserActive]);
+  }, [user, activeTank?.id, isUserActive, notifyEvents, recordEvents]);
 
   const handleSelectTank = useCallback(
     async (tankId: string) => {
@@ -218,12 +273,16 @@ export function App() {
         setUser(detail.user);
         setActiveTank(detail.tank);
         setSelectedShrimpId(null);
-        notifyLastEvent(detail.events);
+        recordEvents(detail.events, {
+          tankId: detail.tank.id,
+          tankName: detail.tank.name,
+        });
+        notifyEvents(detail.events);
       } catch (err) {
         notify(err instanceof Error ? err.message : 'Failed to load tank', 'error');
       }
     },
-    [notify, notifyLastEvent],
+    [notify, notifyEvents, recordEvents],
   );
 
   const handleAction = useCallback(
@@ -235,14 +294,20 @@ export function App() {
         setActiveTank(detail.tank);
         const rack = await api.listTanks({ active: true });
         setTanks(rack.tanks);
-        notifyLastEvent(detail.events);
+        const rackEvents = rack.events ?? [];
+        recordEvents(detail.events, {
+          tankId: detail.tank.id,
+          tankName: detail.tank.name,
+        });
+        recordEvents(rackEvents);
+        notifyEvents([...detail.events, ...rackEvents]);
         return true;
       } catch (err) {
         notify(err instanceof Error ? err.message : 'Action failed', 'error');
         return false;
       }
     },
-    [activeTank, notify, notifyLastEvent],
+    [activeTank, notify, notifyEvents, recordEvents],
   );
 
   const handleCommissionTank = useCallback(
@@ -253,14 +318,22 @@ export function App() {
         setActiveTank(detail.tank);
         const rack = await api.listTanks({ active: true });
         setTanks(rack.tanks);
-        notify(`Commissioned ${detail.tank.name} (Uncycled)!`);
+        recordEvents(detail.events, {
+          tankId: detail.tank.id,
+          tankName: detail.tank.name,
+        });
+        if (detail.events.length > 0) {
+          notifyEvents(detail.events);
+        } else {
+          notify(`Commissioned ${detail.tank.name} (Uncycled)!`);
+        }
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Failed to commission tank';
         notify(message, 'error');
         throw err instanceof Error ? err : new Error(message);
       }
     },
-    [notify],
+    [notify, notifyEvents, recordEvents],
   );
 
   const handleBuy = useCallback(
@@ -272,11 +345,18 @@ export function App() {
         const rack = await api.listTanks({ active: true });
         setTanks(rack.tanks);
         notify(res.message);
+        recordConfirmation(
+          res.message,
+          'success',
+          res.tank
+            ? { tankId: res.tank.id, tankName: res.tank.name }
+            : undefined,
+        );
       } catch (err) {
         notify(err instanceof Error ? err.message : 'Purchase failed', 'error');
       }
     },
-    [notify],
+    [notify, recordConfirmation],
   );
 
   const handleOpenMarket = useCallback(async (preselectIds?: string[]) => {
@@ -284,11 +364,12 @@ export function App() {
       const m = await api.getMarket();
       setQueuedSaleIds(preselectIds ?? []);
       setMarketData(m);
-      notifyLastEvent(m.events);
+      recordEvents(m.events);
+      notifyEvents(m.events);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed to load market', 'error');
     }
-  }, [notify, notifyLastEvent]);
+  }, [notify, notifyEvents, recordEvents]);
 
   const handleSell = useCallback(
     async (req: SellRequest): Promise<boolean> => {
@@ -299,18 +380,23 @@ export function App() {
         const [rack, m] = await Promise.all([api.listTanks({ active: true }), api.getMarket()]);
         setTanks(rack.tanks);
         setMarketData(m);
-        notify(
-          `Sold ${res.soldCount} shrimp for ${formatCash(res.payoutCents)}${
-            res.reputationGain > 0 ? ` (+${res.reputationGain} Rep)` : ''
-          }!`,
-        );
+        recordEvents(rack.events);
+        recordEvents(m.events);
+        const saleMessage = `Sold ${res.soldCount} shrimp for ${formatCash(res.payoutCents)}${
+          res.reputationGain > 0 ? ` (+${res.reputationGain} Rep)` : ''
+        }!`;
+        recordConfirmation(saleMessage, 'success', {
+          tankId: res.tank.id,
+          tankName: res.tank.name,
+        });
+        notify(saleMessage);
         return true;
       } catch (err) {
         notify(err instanceof Error ? err.message : 'Sale failed', 'error');
         return false;
       }
     },
-    [notify],
+    [notify, recordConfirmation, recordEvents],
   );
 
   const handleRescue = useCallback(async () => {
@@ -321,11 +407,15 @@ export function App() {
       const [rack, m] = await Promise.all([api.listTanks({ active: true }), api.getMarket()]);
       setTanks(rack.tanks);
       setMarketData(m);
-      notifyLastEvent(res.events);
+      recordEvents(res.events, {
+        tankId: res.tank.id,
+        tankName: res.tank.name,
+      });
+      notifyEvents(res.events);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Rescue failed', 'error');
     }
-  }, [notify, notifyLastEvent]);
+  }, [notify, notifyEvents, recordEvents]);
 
   const handleOpenJournal = useCallback(async () => {
     try {
@@ -386,6 +476,7 @@ export function App() {
     setTanks([]);
     setActiveTank(null);
     setSelectedShrimpId(null);
+    setActivityEntries([]);
   }, [notify]);
 
   const handleRunNextStep = useCallback(
@@ -578,10 +669,16 @@ export function App() {
                     />
                   </div>
 
-                  <WaterLogClipboard
-                    tank={activeTank}
-                    onOpenTestKit={() => setShowTestKit(true)}
-                  />
+                  <div className="workbench-side">
+                    <WaterLogClipboard
+                      tank={activeTank}
+                      onOpenTestKit={() => setShowTestKit(true)}
+                    />
+                    <TankActivityFeed
+                      entries={activityEntries}
+                      onClear={() => setActivityEntries([])}
+                    />
+                  </div>
                 </div>
 
                 <ToolDock
