@@ -1,19 +1,28 @@
-import { getEquipmentDef, getSpeciesDef, getVesselDef } from '../catalog/index.js';
+import {
+  DEFAULT_VESSEL_BOUNDS,
+  getEquipmentDef,
+  getSpeciesDef,
+  getVesselDef,
+} from '../catalog/index.js';
 import type {
   SimulationEvent,
   TankSnapshot,
   TankState,
   TankSummary,
-  TestableParam,
 } from '../types/index.js';
-import { resolveThermostatTarget, stepChemistryAndClimate } from './chemistry.js';
+import {
+  isBrackishTds,
+  resolveThermostatTarget,
+  stepChemistryAndClimate,
+} from './chemistry.js';
+import { getRequiredTestParams } from './eligibility.js';
 import { cloneTankState } from './clone.js';
+import { roundTankChemistry } from './chemistryFields.js';
 import {
   MAX_CATCHUP_SECONDS,
   POST_LOGIN_GRACE_MINUTES,
   SIM_STEP_SECONDS,
   STALE_TEST_HOURS,
-  roundTo,
 } from './constants.js';
 import { areCompatibleMates, breedOffspring, rollClutchWhimsicalMutation } from './genetics.js';
 import { stepShrimpHealthAndMortality } from './mortality.js';
@@ -22,7 +31,6 @@ import { createRng, deterministicUuidFromSeed, hashStringToSeed } from './rng.js
 
 export interface SimulateOptions {
   isOfflineCatchup: boolean;
-  idFactory?: () => string;
   seedOverride?: number;
 }
 
@@ -38,7 +46,8 @@ export function simulateElapsedTime(
   nowIso: string,
   options: SimulateOptions,
 ): SimulationResult {
-  const tank = cloneTankState(inputTank);
+  let tank = cloneTankState(inputTank);
+  tank.exuviae = tank.exuviae ?? [];
   const startMs = Date.parse(tank.lastSimulatedAt);
   const endMs = Date.parse(nowIso);
   const rawElapsedSec = Math.max(0, (endMs - startMs) / 1000);
@@ -46,6 +55,7 @@ export function simulateElapsedTime(
 
   const events: SimulationEvent[] = [];
   let offlineClamped = false;
+  let offlineHazardSeen = false;
 
   if (elapsedSeconds < 1) {
     tank.lastSimulatedAt = nowIso;
@@ -58,13 +68,11 @@ export function simulateElapsedTime(
   const rng = createRng(seed);
 
   let idCounter = 0;
-  const makeId =
-    options.idFactory ??
-    (() => {
-      idCounter += 1;
-      // Deterministic UUID-shaped IDs keep offspring reproducible across server/client replays.
-      return deterministicUuidFromSeed(`${tank.id}:${endMs}:${idCounter}`);
-    });
+  const makeId = (): string => {
+    idCounter += 1;
+    // Deterministic UUID-shaped IDs keep offspring reproducible across server/client replays.
+    return deterministicUuidFromSeed(`${tank.id}:${endMs}:${idCounter}`);
+  };
 
   const vessel = getVesselDef(tank.vesselId);
   const maxShrimp = vessel?.maxShrimp ?? 15;
@@ -80,7 +88,7 @@ export function simulateElapsedTime(
     const stepIso = new Date(currentMs).toISOString();
 
     // 1. Nitrogen cycle & biology
-    stepNitrogenAndBiology(tank, dtHours, currentMs);
+    tank = stepNitrogenAndBiology(tank, dtHours, currentMs);
     if (!wasCycled && tank.chemistry.isCycled) {
       wasCycled = true;
       events.push({
@@ -90,8 +98,9 @@ export function simulateElapsedTime(
     }
 
     // 2. Chemistry, evaporation, active soil CEC, aragonite, climate
-    const { soilJustExhausted } = stepChemistryAndClimate(tank, dtHours, currentMs);
-    if (soilJustExhausted) {
+    const chemistryRes = stepChemistryAndClimate(tank, dtHours, currentMs);
+    tank = chemistryRes.tank;
+    if (chemistryRes.soilJustExhausted) {
       events.push({
         type: 'SOIL_EXHAUSTED',
         message: `${tank.name}'s active aquasoil buffer is exhausted! Perform a UGF Hot-Swap or Substrate Reset soon.`,
@@ -106,9 +115,13 @@ export function simulateElapsedTime(
       options.isOfflineCatchup,
       rng,
     );
+    tank = healthRes.tank;
     events.push(...healthRes.events);
     if (healthRes.clampedOffline) {
       offlineClamped = true;
+    }
+    if (options.isOfflineCatchup && healthRes.hazardPresent) {
+      offlineHazardSeen = true;
     }
 
     // 4. Life stage maturation & Breeding cycle
@@ -248,6 +261,14 @@ export function simulateElapsedTime(
               speciesId: s.speciesId,
               message: `${s.nickname ?? sp.displayName} molted (breeding zoomies!) and is now berried!`,
             });
+            // Healthy shed exuvia remains in-tank for calcium recycling.
+            const bounds = vessel?.bounds ?? DEFAULT_VESSEL_BOUNDS;
+            tank.exuviae.push({
+              id: makeId(),
+              x: Math.round(rng.range(bounds.x + 12, bounds.x + bounds.width - 12)),
+              y: Math.round(bounds.substrateY - 2),
+              spawnedAt: stepIso,
+            });
           }
         }
       }
@@ -260,7 +281,7 @@ export function simulateElapsedTime(
     remainingSec -= stepSec;
   }
 
-  if (offlineClamped) {
+  if (offlineClamped || offlineHazardSeen) {
     tank.loginGraceUntil = new Date(endMs + POST_LOGIN_GRACE_MINUTES * 60_000).toISOString();
     events.push({
       type: 'OFFLINE_SAFETY_CLAMPED',
@@ -269,23 +290,7 @@ export function simulateElapsedTime(
   }
 
   // Round chemistry numbers cleanly for storage
-  tank.chemistry.ammonia = roundTo(tank.chemistry.ammonia, 3);
-  tank.chemistry.nitrite = roundTo(tank.chemistry.nitrite, 3);
-  tank.chemistry.nitrate = roundTo(tank.chemistry.nitrate, 1);
-  tank.chemistry.ph = roundTo(tank.chemistry.ph, 2);
-  tank.chemistry.gh = roundTo(tank.chemistry.gh, 2);
-  tank.chemistry.kh = roundTo(tank.chemistry.kh, 2);
-  tank.chemistry.nonHardnessTds = roundTo(tank.chemistry.nonHardnessTds, 1);
-  tank.chemistry.tds = roundTo(tank.chemistry.tds, 1);
-  tank.chemistry.temperature = roundTo(tank.chemistry.temperature, 1);
-  tank.chemistry.waterVolumePct = roundTo(tank.chemistry.waterVolumePct, 1);
-  tank.chemistry.aobColony = roundTo(tank.chemistry.aobColony, 1);
-  tank.chemistry.nobColony = roundTo(tank.chemistry.nobColony, 1);
-  tank.chemistry.biofilterPhAffinity = roundTo(tank.chemistry.biofilterPhAffinity, 2);
-  tank.chemistry.biofilm = roundTo(tank.chemistry.biofilm, 1);
-  tank.chemistry.algaeLevel = roundTo(tank.chemistry.algaeLevel, 1);
-  tank.chemistry.waterClarity = roundTo(tank.chemistry.waterClarity, 1);
-  tank.chemistry.soilBuffering = roundTo(tank.chemistry.soilBuffering, 1);
+  roundTankChemistry(tank.chemistry);
   tank.lastSimulatedAt = nowIso;
 
   return {
@@ -298,7 +303,7 @@ export function simulateElapsedTime(
 
 export function hasStaleTests(tank: TankState, nowMs: number): boolean {
   const cutoff = nowMs - STALE_TEST_HOURS * 3_600_000;
-  const keys: TestableParam[] = ['ammonia', 'nitrite', 'nitrate', 'ph'];
+  const keys = getRequiredTestParams(isBrackishTds(tank.chemistry.tds));
   return keys.some((k) => {
     const r = tank.lastTestedReadings[k];
     return !r || Date.parse(r.testedAt) < cutoff;
@@ -346,6 +351,7 @@ export function toTankSnapshot(tank: TankState): TankSnapshot {
     botanicals: tank.botanicals,
     shrimp: tank.shrimp,
     pellets: tank.pellets,
+    exuviae: tank.exuviae,
     decor: tank.decor,
     isPublic: tank.isPublic,
     shareSlug: tank.shareSlug,

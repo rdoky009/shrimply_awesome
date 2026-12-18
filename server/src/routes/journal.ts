@@ -1,7 +1,16 @@
 import { Router } from 'express';
+import { SPECIES_CATALOG } from '@shrimply/shared';
 import { type AuthenticatedRequest, requireAuth } from '../auth/middleware.js';
 import { getPool } from '../db/pool.js';
 import { handleRouteError } from './errorHandler.js';
+
+export function buildJournalHints() {
+  return SPECIES_CATALOG.map((sp) => ({
+    speciesId: sp.speciesId,
+    hint: sp.discoveryHint,
+    isWhimsical: sp.isWhimsical,
+  }));
+}
 
 export const journalRouter = Router();
 journalRouter.use(requireAuth);
@@ -26,7 +35,7 @@ journalRouter.get('/', async (req: AuthenticatedRequest, res) => {
       discoveredAt: new Date(r.discovered_at).toISOString(),
     }));
 
-    res.json({ entries });
+    res.json({ entries, hints: buildJournalHints() });
   } catch (err) {
     handleRouteError(res, err, '[GET /api/journal]', 'Failed to load breeder journal');
   }

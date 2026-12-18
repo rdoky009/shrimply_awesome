@@ -9,7 +9,7 @@ A cozy 24/7 real-time pixel-art shrimp terrarium caretaking simulator web app.
    npm install
    ```
 
-2. **Start local PostgreSQL (optional — local preview mode also works without a DB):**
+2. **Start local PostgreSQL (required for the API & cloud sync):**
    ```bash
    docker compose up -d
    ```

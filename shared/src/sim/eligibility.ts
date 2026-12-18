@@ -23,19 +23,20 @@ export function isTestReadingFresh(
   return reading !== undefined && Date.parse(reading.testedAt) >= nowMs - STALE_TEST_HOURS * 3_600_000;
 }
 
+export function getRequiredTestParams(isBrackish: boolean): TestableParam[] {
+  return isBrackish
+    ? ['ammonia', 'nitrite', 'nitrate', 'ph', 'gh', 'kh', 'salinity']
+    : ['ammonia', 'nitrite', 'nitrate', 'ph', 'gh', 'kh', 'tds'];
+}
+
 export function isSnapshotTestedRecently(
   readings: LastTestedReadings,
   isBrackish: boolean,
   nowMs: number,
 ): boolean {
-  const baseOk =
-    isTestReadingFresh(readings, 'ph', nowMs) &&
-    isTestReadingFresh(readings, 'gh', nowMs) &&
-    isTestReadingFresh(readings, 'kh', nowMs);
-  if (!baseOk) return false;
-  return isBrackish
-    ? isTestReadingFresh(readings, 'salinity', nowMs)
-    : isTestReadingFresh(readings, 'tds', nowMs);
+  return getRequiredTestParams(isBrackish).every((param) =>
+    isTestReadingFresh(readings, param, nowMs),
+  );
 }
 
 export function isSpeciesRodiLocked(
@@ -80,7 +81,7 @@ export function getMarketplacePackIssue(
   }
   if (!isSnapshotTestedRecently(testInfo.lastTestedReadings, testInfo.isBrackish, nowMs)) {
     const salinityLabel = testInfo.isBrackish ? 'Salinity (SG)' : 'TDS';
-    return `Marketplace buyers require Parameter Transparency: test pH, GH, KH, and ${salinityLabel} on this tank within the last 24 hours.`;
+    return `Marketplace buyers require Parameter Transparency: test TAN, NO2, NO3, pH, GH, KH, and ${salinityLabel} on this tank within the last 24 hours.`;
   }
   if (!hasShippingPack) {
     return 'Requires 1× Breather Bag & Insulated Box (Shipping Pack) from the Shop.';

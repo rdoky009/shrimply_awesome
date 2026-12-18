@@ -1,59 +1,58 @@
 import { getSpeciesDef } from '../catalog/index.js';
-import type { MarketOrder, SalesChannel, ShrimpEntity } from '../types/index.js';
+import type { MarketOrder, NeoColorLine, SalesChannel, ShrimpEntity } from '../types/index.js';
 import { LFS_BUYBACK_PERCENT } from './constants.js';
 import {
-  createBroodstockShrimp,
   hasOrangeEyes,
   isMischlingCarrier,
   resolveGradeTier,
 } from './genetics.js';
 import type { SeededRng } from './rng.js';
 
+export interface MarketPriceInput {
+  speciesId: string;
+  gradeScore: number;
+  colorLine?: NeoColorLine;
+  orangeEyes?: boolean;
+  mischlingCarrier?: boolean;
+}
+
 /**
- * Calculates 2025-2026 hobbyist market unit value in integer cents:
+ * Pure market value calculation from logical traits (no synthetic shrimp entity required):
  * unitPrice = speciesBasePrice × gradeMultiplier × linePurityMultiplier × orangeEyeBonus
  */
-export function calculateShrimpMarketPriceCents(shrimp: ShrimpEntity): number {
-  const sp = getSpeciesDef(shrimp.speciesId);
+export function calculateMarketPriceCents(input: MarketPriceInput): number {
+  const sp = getSpeciesDef(input.speciesId);
   if (!sp) return 100;
 
   const gradeMultiplier = resolveGradeTier(
-    shrimp.speciesId,
-    shrimp.gradeScore,
-    shrimp.colorLine,
+    input.speciesId,
+    input.gradeScore,
+    input.colorLine,
   ).priceMultiplier;
 
-  // Line purity / Mischling carrier value
-  let linePurityMultiplier = 1.0;
-  if (sp.speciesId === 'car_mischling' && isMischlingCarrier(shrimp)) {
-    linePurityMultiplier = 1.15;
-  } else if (sp.speciesId === 'neo_wild') {
-    linePurityMultiplier = 0.8;
-  }
+  // Line purity / Mischling carrier value encoded on the species definition
+  const linePurityMultiplier =
+    input.mischlingCarrier && sp.priceTraits.mischlingCarrierMultiplier
+      ? sp.priceTraits.mischlingCarrierMultiplier
+      : (sp.priceTraits.baseLineMultiplier ?? 1.0);
 
-  // Orange Eye recessive bonus (don't double-count species whose base price already includes OE)
-  const baseAlreadyOe =
-    sp.defaultEyeAlleles?.[0] === 'OE' && sp.defaultEyeAlleles?.[1] === 'OE';
-  let orangeEyeBonus = 1.0;
-  if (hasOrangeEyes(shrimp) && !baseAlreadyOe) {
-    if (sp.speciesGroup === 'neocaridina' && sp.speciesId !== 'neo_wild') {
-      // Bred OE Green Demon / OE Black Rose / OE Yellow -> $65–$90+ Neo endgame tier at SS grade!
-      orangeEyeBonus = 6.5;
-    } else if (
-      sp.speciesId === 'car_metallic_boa' ||
-      sp.speciesId === 'car_galaxy_pinto' ||
-      sp.speciesId === 'car_pinto_zebra'
-    ) {
-      orangeEyeBonus = 2.0;
-    } else if (sp.speciesGroup === 'caridina_bee' || sp.speciesGroup === 'caridina_tiger') {
-      orangeEyeBonus = 1.65;
-    }
-  }
+  // Orange Eye recessive bonus (species whose base price already includes OE carry multiplier 1)
+  const orangeEyeBonus = input.orangeEyes ? sp.priceTraits.orangeEyeBonusMultiplier : 1.0;
 
   return Math.max(
     100,
     Math.round(sp.basePriceCents * gradeMultiplier * linePurityMultiplier * orangeEyeBonus),
   );
+}
+
+export function calculateShrimpMarketPriceCents(shrimp: ShrimpEntity): number {
+  return calculateMarketPriceCents({
+    speciesId: shrimp.speciesId,
+    gradeScore: shrimp.gradeScore,
+    colorLine: shrimp.colorLine,
+    orangeEyes: hasOrangeEyes(shrimp),
+    mischlingCarrier: isMischlingCarrier(shrimp),
+  });
 }
 
 export function calculateChannelPayoutCents(
@@ -238,15 +237,14 @@ export function generateRotatingBreederOrders(
     const idx = rng.int(0, remaining.length - 1);
     const pick = remaining.splice(idx, 1)[0];
     if (!pick) break;
-    const dummyShrimp = createBroodstockShrimp({
-      id: 'dummy',
+    const species = getSpeciesDef(pick.speciesId);
+    const unit = calculateMarketPriceCents({
       speciesId: pick.speciesId,
-      sex: 'female',
       gradeScore: pick.minGrade + 5,
-      nowIso: new Date(nowMs).toISOString(),
+      colorLine: species?.colorLine,
+      orangeEyes: pick.requireOe,
+      mischlingCarrier: false,
     });
-    if (pick.requireOe) dummyShrimp.eyeAlleles = ['OE', 'OE'];
-    const unit = calculateShrimpMarketPriceCents(dummyShrimp);
     chosen.push({
       id: idFactory(),
       title: pick.title,

@@ -1,6 +1,6 @@
 # Species Roster, Equipment, Substrates & Rack Tanks — Shrimply Awesome
 
-This document defines the domain catalogs in `shared/src/catalog/`. Every entry specifies an `assetKey` and placeholder visual spec so the placeholder-first pixel-art renderer works immediately and swaps cleanly when custom pixel art is dropped into `client/public/assets/`.
+This document defines the domain catalogs in `shared/src/catalog/`. Every entry specifies an `assetKey`; placeholder visual specs (dimensions, colors, shapes) live in the client-owned central asset manifest (`client/src/assets/assetManifest.ts`) so the placeholder-first pixel-art renderer works immediately and swaps cleanly when custom pixel art is dropped into `client/public/assets/`.
 
 ---
 

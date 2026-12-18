@@ -29,7 +29,7 @@ This roadmap sequences the `feat/hardcore-shrimp-sim` overhaul into verifiable p
 ---
 
 ## Phase 2: Multi-Tank Backend API & Breeder Economy (`server/`)
-- Update auth registration to provision `$35` starter cash, pre-cycled Tank #1 (5-gal starter, inert gravel, sponge filter, 4 low-grade Red Cherries), and starter test kit.
+- Update auth registration to provision `$35` starter cash, pre-cycled Tank #1 (5-gal starter, inert gravel, sponge filter, 4 low-grade Red Cherries), starter net, test-kit reagents, and starter food.
 - Implement Multi-Tank Rack endpoints (`GET /api/tanks`, `POST /api/tanks` commissioning uncycled Tank #2+, `GET /api/tanks/:tankId`).
 - Implement authoritative `POST /api/tanks/:tankId/actions` for testing (`TEST_WATER`, `CHECK_TDS`), water prep (`WATER_CHANGE`, `TOP_OFF`), cycling (`DOSE_AMMONIA`, `DOSE_BACTERIA`, `SEED_SPONGE`), feeding, equipment/botanicals, substrate resets, and tank-to-tank shrimp transfers (with **Drip Acclimation**).
 - Implement `/api/shop`, `/api/market` (LFS bulk buyback, Hobbyist Marketplace packs with shipping & test transparency, rotating Specialty Breeder Orders), `/api/market/rescue` (anti-soft-lock), and `/api/journal`.

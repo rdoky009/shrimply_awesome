@@ -12,6 +12,7 @@ import {
   type TankSnapshot,
   type UserProfile,
 } from '@shrimply/shared';
+import { getAssetSpec } from '../assets/assetManifest';
 import { Modal } from './Modal';
 
 interface HardwareModalProps {
@@ -204,7 +205,7 @@ export function HardwareModal({ user, tank, onAction, onClose }: HardwareModalPr
                   const ry =
                     d.layer === 'surface'
                       ? b.waterlineY + 4
-                      : b.substrateY - Math.round(d.height / 2);
+                      : b.substrateY - Math.round(getAssetSpec(d.assetKey).height / 2);
                   onAction({ type: 'PLACE_DECOR', itemId: d.decorId, x: rx, y: ry });
                 }}
               >

@@ -1,4 +1,5 @@
 import type { VesselBounds, VesselDef } from '../types/index.js';
+import { getSubstrateDef } from './substrates.js';
 
 export const DEFAULT_VESSEL_BOUNDS: VesselBounds = {
   x: 48,
@@ -66,4 +67,11 @@ export const VESSEL_BY_ID: Readonly<Record<string, VesselDef>> = Object.fromEntr
 
 export function getVesselDef(vesselId: string): VesselDef | undefined {
   return VESSEL_BY_ID[vesselId];
+}
+
+/** Shared commissioning price used by server validation and every client form. */
+export function getTankCommissionCostCents(vesselId: string, substrateId: string): number {
+  const vessel = VESSEL_BY_ID[vesselId];
+  const substrate = getSubstrateDef(substrateId);
+  return (vessel?.priceCents ?? 0) + (substrate?.priceCents ?? 0);
 }

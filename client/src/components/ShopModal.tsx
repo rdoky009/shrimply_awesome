@@ -4,10 +4,8 @@ import {
   DECOR_CATALOG,
   EQUIPMENT_CATALOG,
   HAT_CATALOG,
-  MAX_RACK_SLOTS,
   SPECIES_CATALOG,
   SUBSTRATE_CATALOG,
-  VESSEL_CATALOG,
   isRoomUpgradeOwned,
   isSpeciesRodiLocked,
   type BuyItemRequest,
@@ -16,8 +14,9 @@ import {
   type TankSnapshot,
   type UserProfile,
 } from '@shrimply/shared';
-import { getAssetSpec } from '../assets/assetManifest';
+import { getPlaceholderColor } from '../assets/assetManifest';
 import { formatCash } from '../utils/format';
+import { CommissionTankForm } from './CommissionTankForm';
 import { Modal } from './Modal';
 
 type ShopTab = 'broodstock' | 'hardware' | 'substrates' | 'chem' | 'food' | 'vessels' | 'decor';
@@ -97,8 +96,6 @@ export function ShopModal({
 }: ShopModalProps) {
   const [tab, setTab] = useState<ShopTab>('broodstock');
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [vesselSubId, setVesselSubId] = useState('sub_inert_gravel');
-  const maxSlots = Math.min(user.maxRackSlots, MAX_RACK_SLOTS);
   const busy = busyId !== null;
 
   async function handleBuy(
@@ -109,20 +106,6 @@ export function ShopModal({
     setBusyId(`${itemId}:${sex ?? ''}`);
     try {
       await onBuy({ itemType, itemId, tankId: activeTank?.id, sex });
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  async function handleBuyVessel(vesselId: string) {
-    setBusyId(`vessel:${vesselId}`);
-    try {
-      await onCommissionTank({
-        name: `Tank #${tankCount + 1}`,
-        vesselId,
-        substrateId: vesselSubId,
-      });
-      onClose();
     } finally {
       setBusyId(null);
     }
@@ -168,7 +151,7 @@ export function ShopModal({
                 key={sp.speciesId}
                 title={sp.displayName}
                 priceCents={price}
-                swatchColor={getAssetSpec(sp.assetKey).placeholder.color}
+                swatchColor={getPlaceholderColor(sp.assetKey)}
                 description={
                   <>
                     <em>{sp.scientificName}</em> —{' '}
@@ -220,7 +203,7 @@ export function ShopModal({
               key={sub.substrateId}
               title={sub.displayName}
               priceCents={sub.priceCents}
-              swatchColor={getAssetSpec(sub.assetKey).placeholder.color}
+              swatchColor={getPlaceholderColor(sub.assetKey)}
               description={sub.description}
               meta={`Bags owned: ${user.inventory[sub.substrateId] ?? 0}`}
               action={
@@ -292,43 +275,15 @@ export function ShopModal({
           ))}
 
         {tab === 'vessels' && (
-          <>
-            <div className="shop-card" style={{ gridColumn: '1 / -1' }}>
-              <div className="inline-row">
-                <label>
-                  Starting Substrate for New Tank ({tankCount}/{maxSlots} Rack Slots Used):
-                  <select value={vesselSubId} onChange={(e) => setVesselSubId(e.target.value)}>
-                    {SUBSTRATE_CATALOG.map((s) => (
-                      <option key={s.substrateId} value={s.substrateId}>
-                        {s.displayName} (+{formatCash(s.priceCents)})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            </div>
-            {VESSEL_CATALOG.map((v) => {
-              const sub = SUBSTRATE_CATALOG.find((s) => s.substrateId === vesselSubId);
-              const total = v.priceCents + (sub?.priceCents ?? 0);
-              const rackFull = tankCount >= maxSlots;
-              return (
-                <ShopItemCard
-                  key={v.vesselId}
-                  title={`${v.displayName} (${v.gallons}g)`}
-                  priceCents={v.priceCents}
-                  description={`Max ${v.maxShrimp} shrimp · Max ${v.maxDecor} decor · ${v.description}`}
-                  meta={`With substrate: ${formatCash(total)}`}
-                  action={
-                    <BuyButton
-                      label={rackFull ? 'Rack Full' : 'Commission Tank'}
-                      disabled={rackFull || user.cashCents < total || busy}
-                      onClick={() => handleBuyVessel(v.vesselId)}
-                    />
-                  }
-                />
-              );
-            })}
-          </>
+          <div className="shop-card" style={{ gridColumn: '1 / -1' }}>
+            <h3>Commission New Tank (Uncycled)</h3>
+            <CommissionTankForm
+              user={user}
+              tankCount={tankCount}
+              onCommissionTank={onCommissionTank}
+              onSuccess={onClose}
+            />
+          </div>
         )}
 
         {tab === 'decor' && (
@@ -338,7 +293,7 @@ export function ShopModal({
                 key={d.decorId}
                 title={d.displayName}
                 priceCents={d.priceCents}
-                swatchColor={getAssetSpec(d.assetKey).placeholder.color}
+                swatchColor={getPlaceholderColor(d.assetKey)}
                 description={d.description}
                 meta={`In bag: ${user.inventory[d.decorId] ?? 0}`}
                 action={
@@ -355,7 +310,7 @@ export function ShopModal({
                 key={h.hatId}
                 title={`🎩 ${h.displayName}`}
                 priceCents={h.priceCents}
-                swatchColor={getAssetSpec(h.assetKey).placeholder.color}
+                swatchColor={getPlaceholderColor(h.assetKey)}
                 description={h.description}
                 meta={`In bag: ${user.inventory[h.hatId] ?? 0}`}
                 action={

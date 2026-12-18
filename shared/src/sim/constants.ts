@@ -11,6 +11,7 @@ export const POST_LOGIN_GRACE_MINUTES = 10;
 export const WROD_GRACE_HOURS = 3;
 export const DRIP_ACCLIMATION_MINUTES = 15;
 export const STALE_TEST_HOURS = 24;
+export const EXUVIA_RECYCLE_HOURS = 48;
 
 export const AMBIENT_ROOM_TEMP_C = 22.0;
 export const EVAPORATION_PCT_PER_DAY = 4.0;
@@ -64,4 +65,8 @@ export function clamp(value: number, min: number, max: number): number {
 export function roundTo(value: number, decimals: number): number {
   const factor = 10 ** decimals;
   return Math.round(value * factor) / factor;
+}
+
+export function getRackSlotLimit(maxRackSlots: number): number {
+  return clamp(Math.floor(maxRackSlots), 1, MAX_RACK_SLOTS);
 }

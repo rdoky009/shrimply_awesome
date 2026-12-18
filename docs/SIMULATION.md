@@ -104,7 +104,7 @@ Every tank tracks `ph` (`4.5–9.0`), `gh` (`0–25 dGH`), `kh` (`0–20 dKH`), 
 
 ### Stress, Molting (Pre-Molt vs. WROD) & Mortality Rules
 1. **Un-Ionized NH₃ & Nitrite Toxicity:** Driven by dynamic `computeUnionizedNh3(TAN, pH, temp)` and `NO2 > 0.25 ppm`.
-2. **Failed Molts — White Ring of Death (WROD):** Out-of-band `GH`/`KH` (or `< 4 dKH` in brackish *Opae Ula*) or `stress >= 65` can trigger `wrod_warning` (widened abnormal carapace gap — distinct from a normal faint pre-molt seam; healthy shed exuviae remain in-tank for calcium recycling!). Gives a **3-hour active grace window** to stabilize minerals. Calcium Mineral Balls provide a modest `-15%` grazing supplement, never replacing proper GH/KH.
+2. **Failed Molts — White Ring of Death (WROD):** Out-of-band `GH`/`KH` (or `< 4 dKH` in brackish *Opae Ula*) or `stress >= 65` can trigger `wrod_warning` (widened abnormal carapace gap — distinct from a normal faint pre-molt seam; healthy shed exuviae remain in-tank for 48h for calcium recycling, reducing WROD risk modestly before dissolving!). Gives a **3-hour active grace window** to stabilize minerals. Calcium Mineral Balls provide a modest `-15%` grazing supplement, never replacing proper GH/KH.
 3. **Osmotic Shock:** Unacclimated transfers across differing parameters inflict `+50 stress`, `-35 health`. Drip acclimation prevents shock.
 4. **Larval vs. Benthic Shrimplet Survival:**
    - **Benthic shrimplets** (*Neo*, *Caridina*, *Sulawesi*) lose health if `biofilm < 25` and risk loss in unguarded HOB intakes.
@@ -151,7 +151,7 @@ Pricing reflects 2025–2026 US specialty retail & breeder swap realities:
 - **High-Margin Hard-Water Endgame:** **Orange Eye *Neocaridina*** (`$29–$30` OE Red Demon / OE Blue Dream; `$65–$90+` OE Green Jade / High-Grade OE Neos).
 - **Collector `$75–$200+` Tier:** **Metallic Boa** (`$75` base → `$220+` Show Master OE), rare **OE *Caridina***, and competition **K14 PRL Show** orders.
 - **Sulawesi Conservation Economy:** USA-bred **Sulawesi Cardinals** retail at realistic `$16` base, made economically rewarding via rotating **Lake Matano & Lake Towuti Conservation Grants** (`2.2×–2.6×` payout + massive reputation) and **Sulawesi Harlequins** (`$45` base).
-- **Three Channels:** LFS bulk trade-in (~40%, instant liquidity for culls), Hobbyist Marketplace (5 or 10 packs, 100% value, requires Shipping Pack + tested water log within 24h), and Specialty Breeder Orders & Conservation Grants (`140%–260%` + Rep).
+- **Three Channels:** LFS bulk trade-in (~40%, instant liquidity for culls), Hobbyist Marketplace (5 or 10 same-species/line packs, 100% value, requires Shipping Pack + a complete TAN/NO2/NO3/pH/GH/KH/TDS-or-SG water log tested within 24h), and Specialty Breeder Orders & Conservation Grants (`140%–260%` + Rep).
 - **Anti-Soft-Lock:** Basic dechlorinated tap water and sponge rinsing cost `$0`; **LFS Starter Rescue** activates when `cash < $15` and `0` living shrimp (once per 24h).
 
 ---

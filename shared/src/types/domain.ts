@@ -70,6 +70,14 @@ export interface SpeciesParameterBands {
   softwaterTolerant?: boolean; // true for Neocaridina asymmetric cohabitation in acidic Caridina tanks
 }
 
+export type PintoLineTier = 'zebra' | 'galaxy' | 'boa';
+
+export interface SpeciesPriceTraits {
+  orangeEyeBonusMultiplier: number;
+  baseLineMultiplier?: number;
+  mischlingCarrierMultiplier?: number;
+}
+
 export interface SpeciesDef {
   speciesId: string;
   displayName: string;
@@ -84,8 +92,8 @@ export interface SpeciesDef {
   shopPriceCents: number | null; // null if bred-only or wild
   requiresRodiUnlock?: boolean;
   assetKey: string;
-  placeholderColor: string;
-  accentColor?: string;
+  priceTraits: SpeciesPriceTraits;
+  pintoLineTier?: PintoLineTier;
   bands: SpeciesParameterBands;
   gestationHours: number;
   maturationHours: number;
@@ -117,10 +125,6 @@ export interface EquipmentDef {
   slot: EquipmentSlot;
   priceCents: number;
   assetKey: string;
-  placeholderColor: string;
-  accentColor?: string;
-  width: number;
-  height: number;
   bioCapacity: number; // max AOA/AOB/NOB colony supported
   biofilmBonus: number; // bonus biofilm growth per hour
   isSeedableSponge?: boolean; // true for sponge filters that can seed/rinse
@@ -151,8 +155,6 @@ export interface SubstrateDef {
   type: SubstrateType;
   priceCents: number;
   assetKey: string;
-  placeholderColor: string;
-  exhaustedColor: string;
   targetPh: number | null;
   leachHours: number;
   leachRatePerHour: number; // NH3 ppm/hr during leach window
@@ -179,8 +181,6 @@ export interface ConsumableDef {
   usesPerPurchase: number;
   isPermanent: boolean;
   assetKey: string;
-  placeholderColor: string;
-  accentColor?: string;
   description: string;
   // Optional mechanical effects
   foodNutrition?: number;
@@ -225,9 +225,6 @@ export interface DecorItemDef {
   category: DecorCategory;
   layer: DecorLayer;
   assetKey: string;
-  placeholderColor: string;
-  width: number;
-  height: number;
   nitrateAbsorption: number; // ppm/day
   biofilmBonus: number;
   algaeReductionBonus: number;
@@ -252,10 +249,6 @@ export interface HatItemDef {
   displayName: string;
   style: HatStyle;
   assetKey: string;
-  placeholderColor: string;
-  accentColor: string;
-  width: number;
-  height: number;
   priceCents: number;
   description: string;
 }
@@ -337,6 +330,13 @@ export interface FoodPellet {
   lastEatenByShrimpId: string | null;
 }
 
+export interface Exuvia {
+  id: string;
+  x: number;
+  y: number;
+  spawnedAt: string;
+}
+
 export interface ShrimpEntity {
   id: string;
   speciesId: string;
@@ -401,6 +401,7 @@ export interface TankState {
   botanicals: ActiveBotanical[];
   shrimp: ShrimpEntity[];
   pellets: FoodPellet[];
+  exuviae: Exuvia[];
   decor: PlacedDecor[];
   lastTestedReadings: LastTestedReadings;
   isPublic: boolean;

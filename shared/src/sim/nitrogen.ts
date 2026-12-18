@@ -15,6 +15,7 @@ import {
   CYCLED_NH3_MAX,
   CYCLED_NO2_MAX,
   CYCLED_NOB_MIN,
+  EXUVIA_RECYCLE_HOURS,
   NITRIFIER_STALL_THRESHOLD,
   clamp,
 } from './constants.js';
@@ -148,10 +149,11 @@ export function applySpongeSeeding(target: TankState, donor?: TankState): Sponge
  * plant nitrate uptake, biofilm, algae, and clarity for a single step of `dtHours`.
  */
 export function stepNitrogenAndBiology(
-  tank: TankState,
+  inputTank: TankState,
   dtHours: number,
   nowMs: number,
-): void {
+): TankState {
+  const tank = cloneTankState(inputTank);
   const c = tank.chemistry;
   const vessel = getVesselDef(tank.vesselId);
   const stability = vessel?.stabilityFactor ?? 1.0;
@@ -344,6 +346,11 @@ export function stepNitrogenAndBiology(
   const clarityPenalty = (c.ammonia > 0.5 ? 2.5 : 0) * dtHours + (c.algaeLevel > 65 ? 0.4 : 0) * dtHours;
   c.waterClarity = clamp(c.waterClarity + clarityRecovery - clarityPenalty, 15, 100);
 
+  // Exuviae remain on the substrate for calcium recycling before dissolving
+  const exuviaCutoffMs = nowMs - EXUVIA_RECYCLE_HOURS * 3_600_000;
+  tank.exuviae = (tank.exuviae ?? []).filter((e) => Date.parse(e.spawnedAt) > exuviaCutoffMs);
+
   // Update cycled flag
   c.isCycled = isTankCycled(tank);
+  return tank;
 }

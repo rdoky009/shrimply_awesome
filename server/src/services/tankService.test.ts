@@ -124,6 +124,7 @@ function makeTank(id: string, overrides?: Partial<TankState>): TankState {
     botanicals: [],
     shrimp: [],
     pellets: [],
+    exuviae: [],
     decor: [],
     lastTestedReadings: {},
     isPublic: false,

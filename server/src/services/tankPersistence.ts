@@ -3,6 +3,7 @@ import {
   simulateElapsedTime,
   type ActiveBotanical,
   type BeeAllele,
+  type Exuvia,
   type EyeAllele,
   type FoodPellet,
   type InstalledEquipment,
@@ -20,6 +21,30 @@ import { ServiceError } from '../errors.js';
 
 export const ACTIVE_POLL_MAX_ELAPSED_SEC = 900; // >15 min away always uses offline safety cap
 
+/** Single descriptor list mapping TankChemistry fields to Postgres columns. */
+const CHEMISTRY_COLUMN_MAP = [
+  ['soilBuffering', 'soil_buffering'],
+  ['soilLeachHours', 'soil_leach_hours'],
+  ['ammonia', 'ammonia'],
+  ['nitrite', 'nitrite'],
+  ['nitrate', 'nitrate'],
+  ['ph', 'ph'],
+  ['gh', 'gh'],
+  ['kh', 'kh'],
+  ['nonHardnessTds', 'non_hardness_tds'],
+  ['tds', 'tds'],
+  ['temperature', 'temperature'],
+  ['waterVolumePct', 'water_volume_pct'],
+  ['aobColony', 'aob_colony'],
+  ['nobColony', 'nob_colony'],
+  ['biofilterPhAffinity', 'biofilter_ph_affinity'],
+  ['biofilm', 'biofilm'],
+  ['algaeLevel', 'algae_level'],
+  ['waterClarity', 'water_clarity'],
+  ['isCycled', 'is_cycled'],
+  ['planariaLevel', 'planaria_level'],
+] as const satisfies ReadonlyArray<readonly [keyof TankChemistry, string]>;
+
 interface NewTankRow {
   userId: string;
   rackSlot: number;
@@ -34,51 +59,34 @@ interface NewTankRow {
 /** Inserts a freshly commissioned/starter tank row and returns its generated id. */
 export async function insertTankRow(client: PoolClient, input: NewTankRow): Promise<string> {
   const c = input.chemistry;
+  const columns = [
+    'user_id',
+    'rack_slot',
+    'name',
+    'vessel_id',
+    'substrate_id',
+    ...CHEMISTRY_COLUMN_MAP.map(([, column]) => column),
+    'last_tested_json',
+    'last_simulated_at',
+  ];
+  const values: unknown[] = [
+    input.userId,
+    input.rackSlot,
+    input.name,
+    input.vesselId,
+    input.substrateId,
+    ...CHEMISTRY_COLUMN_MAP.map(([key]) => c[key]),
+    JSON.stringify(input.lastTestedReadings ?? {}),
+    input.lastSimulatedAt,
+  ];
+  const placeholders = columns.map((column, idx) =>
+    column === 'last_tested_json' ? `$${idx + 1}::jsonb` : `$${idx + 1}`,
+  );
   const res = await client.query<{ id: string }>(
-    `INSERT INTO tanks (
-       user_id, rack_slot, name, vessel_id, substrate_id,
-       soil_buffering, soil_leach_hours,
-       ammonia, nitrite, nitrate, ph, gh, kh, non_hardness_tds, tds, temperature, water_volume_pct,
-       aob_colony, nob_colony, biofilter_ph_affinity, biofilm, algae_level, water_clarity, is_cycled,
-       planaria_level, last_tested_json, last_simulated_at
-     )
-     VALUES (
-       $1, $2, $3, $4, $5,
-       $6, $7,
-       $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-       $18, $19, $20, $21, $22, $23, $24,
-       $25, $26::jsonb, $27
-     )
+    `INSERT INTO tanks (${columns.join(', ')})
+     VALUES (${placeholders.join(', ')})
      RETURNING id`,
-    [
-      input.userId,
-      input.rackSlot,
-      input.name,
-      input.vesselId,
-      input.substrateId,
-      c.soilBuffering,
-      c.soilLeachHours,
-      c.ammonia,
-      c.nitrite,
-      c.nitrate,
-      c.ph,
-      c.gh,
-      c.kh,
-      c.nonHardnessTds,
-      c.tds,
-      c.temperature,
-      c.waterVolumePct,
-      c.aobColony,
-      c.nobColony,
-      c.biofilterPhAffinity,
-      c.biofilm,
-      c.algaeLevel,
-      c.waterClarity,
-      c.isCycled,
-      c.planariaLevel,
-      JSON.stringify(input.lastTestedReadings ?? {}),
-      input.lastSimulatedAt,
-    ],
+    values,
   );
   return res.rows[0]!.id;
 }
@@ -224,26 +232,6 @@ interface TankRow {
   name: string;
   vessel_id: string;
   substrate_id: string;
-  soil_buffering: number;
-  soil_leach_hours: number;
-  ammonia: number;
-  nitrite: number;
-  nitrate: number;
-  ph: number;
-  gh: number;
-  kh: number;
-  non_hardness_tds: number;
-  tds: number;
-  temperature: number;
-  water_volume_pct: number;
-  aob_colony: number;
-  nob_colony: number;
-  biofilter_ph_affinity: number;
-  biofilm: number;
-  algae_level: number;
-  water_clarity: number;
-  is_cycled: boolean;
-  planaria_level: number;
   last_tested_json: LastTestedReadings | null;
   is_public: boolean;
   share_slug: string | null;
@@ -267,7 +255,7 @@ export async function loadTankState(
     throw new ServiceError(404, 'Tank not found');
   }
 
-  const [eqRes, botRes, shrimpRes, pelletRes, decorRes] = await Promise.all([
+  const [eqRes, botRes, shrimpRes, pelletRes, exuviaRes, decorRes] = await Promise.all([
     client.query<{
       id: string;
       slot: InstalledEquipment['slot'];
@@ -323,6 +311,14 @@ export async function loadTankState(
       spawned_at: Date | string;
       last_eaten_by_shrimp_id: string | null;
     }>(`SELECT * FROM tank_pellets WHERE tank_id = $1 ORDER BY spawned_at ASC`, [tankId]),
+    client.query<{
+      id: string;
+      x: number;
+      y: number;
+      spawned_at: Date | string;
+    }>(`SELECT id, x, y, spawned_at FROM tank_exuviae WHERE tank_id = $1 ORDER BY spawned_at ASC`, [
+      tankId,
+    ]),
     client.query<{
       id: string;
       item_id: string;
@@ -400,6 +396,13 @@ export async function loadTankState(
     lastEatenByShrimpId: p.last_eaten_by_shrimp_id,
   }));
 
+  const exuviae: Exuvia[] = exuviaRes.rows.map((e) => ({
+    id: e.id,
+    x: e.x,
+    y: e.y,
+    spawnedAt: new Date(e.spawned_at).toISOString(),
+  }));
+
   const decor: PlacedDecor[] = decorRes.rows.map((d) => ({
     id: d.id,
     itemId: d.item_id,
@@ -409,6 +412,21 @@ export async function loadTankState(
     flipped: d.flipped,
   }));
 
+  const rowRecord = row as unknown as Record<string, unknown>;
+  const legacyPh = rowRecord['ph'];
+  const chemistry = Object.fromEntries(
+    CHEMISTRY_COLUMN_MAP.map(([key, column]) => {
+      const raw = rowRecord[column];
+      const value =
+        key === 'nonHardnessTds'
+          ? (raw ?? 20.0)
+          : key === 'biofilterPhAffinity'
+            ? (raw ?? legacyPh)
+            : raw;
+      return [key, value];
+    }),
+  ) as unknown as TankChemistry;
+
   return {
     id: row.id,
     userId: row.user_id,
@@ -416,32 +434,12 @@ export async function loadTankState(
     name: row.name,
     vesselId: row.vessel_id,
     substrateId: row.substrate_id,
-    chemistry: {
-      ammonia: row.ammonia,
-      nitrite: row.nitrite,
-      nitrate: row.nitrate,
-      ph: row.ph,
-      gh: row.gh,
-      kh: row.kh,
-      nonHardnessTds: row.non_hardness_tds ?? 20.0,
-      tds: row.tds,
-      temperature: row.temperature,
-      waterVolumePct: row.water_volume_pct,
-      aobColony: row.aob_colony,
-      nobColony: row.nob_colony,
-      biofilterPhAffinity: row.biofilter_ph_affinity ?? row.ph,
-      biofilm: row.biofilm,
-      algaeLevel: row.algae_level,
-      waterClarity: row.water_clarity,
-      soilBuffering: row.soil_buffering,
-      soilLeachHours: row.soil_leach_hours,
-      isCycled: row.is_cycled,
-      planariaLevel: row.planaria_level,
-    },
+    chemistry,
     equipment,
     botanicals,
     shrimp,
     pellets,
+    exuviae,
     decor,
     lastTestedReadings: row.last_tested_json ?? {},
     isPublic: row.is_public,
@@ -478,70 +476,29 @@ export async function persistTankState(
   tank: TankState,
 ): Promise<void> {
   const c = tank.chemistry;
+  const updateFields: Array<[string, unknown]> = [
+    ['name', tank.name],
+    ['vessel_id', tank.vesselId],
+    ['substrate_id', tank.substrateId],
+    ...CHEMISTRY_COLUMN_MAP.map(
+      ([key, column]) => [column, c[key]] as [string, unknown],
+    ),
+    ['last_tested_json', JSON.stringify(tank.lastTestedReadings)],
+    ['login_grace_until', tank.loginGraceUntil ?? null],
+    ['last_simulated_at', tank.lastSimulatedAt],
+    ['is_cull_tank', tank.isCullTank],
+  ];
+  const setClauses = updateFields.map(([column], idx) =>
+    column === 'last_tested_json' ? `${column} = $${idx + 2}::jsonb` : `${column} = $${idx + 2}`,
+  );
   await client.query(
-    `UPDATE tanks
-     SET name = $2,
-         vessel_id = $3,
-         substrate_id = $4,
-         soil_buffering = $5,
-         soil_leach_hours = $6,
-         ammonia = $7,
-         nitrite = $8,
-         nitrate = $9,
-         ph = $10,
-         gh = $11,
-         kh = $12,
-         non_hardness_tds = $13,
-         tds = $14,
-         temperature = $15,
-         water_volume_pct = $16,
-         aob_colony = $17,
-         nob_colony = $18,
-         biofilter_ph_affinity = $19,
-         biofilm = $20,
-         algae_level = $21,
-         water_clarity = $22,
-         is_cycled = $23,
-         planaria_level = $24,
-         last_tested_json = $25::jsonb,
-         login_grace_until = $26,
-         last_simulated_at = $27,
-         is_cull_tank = $28
-     WHERE id = $1`,
-    [
-      tank.id,
-      tank.name,
-      tank.vesselId,
-      tank.substrateId,
-      c.soilBuffering,
-      c.soilLeachHours,
-      c.ammonia,
-      c.nitrite,
-      c.nitrate,
-      c.ph,
-      c.gh,
-      c.kh,
-      c.nonHardnessTds,
-      c.tds,
-      c.temperature,
-      c.waterVolumePct,
-      c.aobColony,
-      c.nobColony,
-      c.biofilterPhAffinity,
-      c.biofilm,
-      c.algaeLevel,
-      c.waterClarity,
-      c.isCycled,
-      c.planariaLevel,
-      JSON.stringify(tank.lastTestedReadings),
-      tank.loginGraceUntil ?? null,
-      tank.lastSimulatedAt,
-      tank.isCullTank,
-    ],
+    `UPDATE tanks SET ${setClauses.join(', ')} WHERE id = $1`,
+    [tank.id, ...updateFields.map(([, value]) => value)],
   );
 
   // Sync shrimp (upsert current + delete removed)
   const shrimpIds = tank.shrimp.map((s) => s.id);
+  const shrimpIdSet = new Set(shrimpIds);
   if (shrimpIds.length === 0) {
     await client.query(`DELETE FROM shrimp WHERE tank_id = $1`, [tank.id]);
   } else {
@@ -574,8 +531,19 @@ export async function persistTankState(
       p.y,
       p.bitesRemaining,
       p.spawnedAt,
-      p.lastEatenByShrimpId,
+      // Clear stale FK references when the last eater was sold/removed/transferred.
+      p.lastEatenByShrimpId && shrimpIdSet.has(p.lastEatenByShrimpId)
+        ? p.lastEatenByShrimpId
+        : null,
     ]),
+  );
+
+  await replaceTankRows(
+    client,
+    'tank_exuviae',
+    ['id', 'x', 'y', 'spawned_at'],
+    tank.id,
+    (tank.exuviae ?? []).map((e) => [e.id, e.x, e.y, e.spawnedAt]),
   );
 
   await replaceTankRows(

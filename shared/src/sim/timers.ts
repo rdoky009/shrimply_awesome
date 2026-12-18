@@ -1,4 +1,5 @@
 import type { TankSnapshot } from '../types/index.js';
+import { EXUVIA_RECYCLE_HOURS } from './constants.js';
 import { isPelletSpoiled } from './nitrogen.js';
 
 /**
@@ -38,7 +39,13 @@ export function tickTankSnapshotTimers(
   const nextBotanicals = snapshot.botanicals.filter((b) => Date.parse(b.expiresAt) > nowMs);
   const botanicalsChanged = nextBotanicals.length !== snapshot.botanicals.length;
 
-  const changed = shrimpChanged || pelletsSpoiled || botanicalsChanged;
+  const exuviaCutoffMs = nowMs - EXUVIA_RECYCLE_HOURS * 3_600_000;
+  const nextExuviae = (snapshot.exuviae ?? []).filter(
+    (e) => Date.parse(e.spawnedAt) > exuviaCutoffMs,
+  );
+  const exuviaeChanged = nextExuviae.length !== (snapshot.exuviae ?? []).length;
+
+  const changed = shrimpChanged || pelletsSpoiled || botanicalsChanged || exuviaeChanged;
   if (!changed) {
     return { snapshot, changed: false, acclimationCompleted: false, pelletsSpoiled: false };
   }
@@ -49,6 +56,7 @@ export function tickTankSnapshotTimers(
       shrimp: shrimpChanged ? nextShrimp : snapshot.shrimp,
       pellets: pelletsSpoiled ? nextPellets : snapshot.pellets,
       botanicals: botanicalsChanged ? nextBotanicals : snapshot.botanicals,
+      exuviae: exuviaeChanged ? nextExuviae : (snapshot.exuviae ?? []),
     },
     changed: true,
     acclimationCompleted,

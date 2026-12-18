@@ -3,7 +3,7 @@ import {
   getGradeBadge,
   type JournalResponse,
 } from '@shrimply/shared';
-import { getAssetSpec } from '../assets/assetManifest';
+import { getPlaceholderColor } from '../assets/assetManifest';
 import { Modal } from './Modal';
 
 interface JournalModalProps {
@@ -14,6 +14,7 @@ interface JournalModalProps {
 export function JournalModal({ journal, onClose }: JournalModalProps) {
   const entries = journal.entries;
   const byId = new Map(entries.map((e) => [e.speciesId, e]));
+  const hintsById = new Map(journal.hints.map((h) => [h.speciesId, h]));
 
   return (
     <Modal
@@ -34,7 +35,7 @@ export function JournalModal({ journal, onClose }: JournalModalProps) {
                 <span
                   className="color-swatch"
                   style={{
-                    background: entry ? getAssetSpec(sp.assetKey).placeholder.color : '#A5A5A5',
+                    background: entry ? getPlaceholderColor(sp.assetKey) : '#A5A5A5',
                   }}
                 />
                 <strong>{entry ? sp.displayName : '???'}</strong>
@@ -43,7 +44,7 @@ export function JournalModal({ journal, onClose }: JournalModalProps) {
               <p className="muted-note">
                 {entry
                   ? `Best Grade: ${Math.round(entry.bestGrade)}/100 · ${sp.description}`
-                  : `Hint: ${sp.discoveryHint}`}
+                  : `Hint: ${hintsById.get(sp.speciesId)?.hint ?? sp.discoveryHint}`}
               </p>
             </div>
           );

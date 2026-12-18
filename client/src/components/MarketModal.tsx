@@ -75,7 +75,7 @@ export function MarketModal({
         {market.canTriggerRescue && (
           <div className="alert-warning">
             <strong>Low Cash &amp; Empty Colonies!</strong> Trigger your free LFS Starter Rescue
-            (+2 Red Cherries &amp; +5 Test Drops).{' '}
+            for emergency shrimp and test drops.{' '}
             <button
               type="button"
               className="btn-small btn-accent"
@@ -147,7 +147,7 @@ export function MarketModal({
           <p className="muted-note">
             {market.marketplacePayoutPercent}% market value! Requires{' '}
             {market.marketplacePackSizes.join(' or ')} matching-species shrimp, 1× Shipping Pack,
-            and pH/GH/KH/{tankIsBrackish ? 'Salinity (SG)' : 'TDS'} tested within 24h.
+            and TAN/NO2/NO3/pH/GH/KH/{tankIsBrackish ? 'Salinity (SG)' : 'TDS'} tested within 24h.
           </p>
           {selectedShrimp.length > 0 && packIssue && (
             <p className="text-warning">{packIssue}</p>

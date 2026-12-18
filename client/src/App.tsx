@@ -68,11 +68,34 @@ export function App() {
     [notify],
   );
 
-  // A visible tab counts as active play; hidden/unattended tabs fall back to the server's
-  // offline safety cap (which also applies automatically after 15 min without polling).
+  // A visible tab counts as active play only while the player has interacted recently.
+  // Idle visible tabs (e.g. left open overnight) and hidden tabs fall back to the server's
+  // offline safety cap, so unattended colonies never run live lethal rolls.
+  const lastActivityRef = useRef<number>(Date.now());
+  useEffect(() => {
+    const markActivity = () => {
+      lastActivityRef.current = Date.now();
+    };
+    const events: Array<keyof WindowEventMap> = [
+      'pointerdown',
+      'pointermove',
+      'keydown',
+      'wheel',
+      'touchstart',
+    ];
+    for (const eventName of events) {
+      window.addEventListener(eventName, markActivity, { passive: true });
+    }
+    return () => {
+      for (const eventName of events) {
+        window.removeEventListener(eventName, markActivity);
+      }
+    };
+  }, []);
+
   const isUserActive = useCallback((): boolean => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
-    return true;
+    return Date.now() - lastActivityRef.current <= 5 * 60_000;
   }, []);
 
   useEffect(() => {
@@ -259,11 +282,11 @@ export function App() {
       const [rack, m] = await Promise.all([api.listTanks({ active: true }), api.getMarket()]);
       setTanks(rack.tanks);
       setMarketData(m);
-      notify('LFS Starter Rescue claimed! +2 Red Cherries & +5 Master Test Drops.');
+      notifyLastEvent(res.events);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Rescue failed');
     }
-  }, [notify]);
+  }, [notify, notifyLastEvent]);
 
   const handleOpenJournal = useCallback(async () => {
     try {

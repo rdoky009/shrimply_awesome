@@ -175,6 +175,7 @@ export function renderTankCanvas(
   const { waterY, waterH } = drawWaterAndSubstrate(ctx, tank, b);
   drawInstalledHardware(ctx, tank, b, waterY, timeSec);
   drawDecorAndBotanicals(ctx, tank, b);
+  drawExuviae(ctx, tank);
   drawPelletsAndBubbles(ctx, tank, bubbles, waterY);
 
   // Shrimp (Adult, Shrimplet/Zoea, Dead, WROD, Saddled, Berried, Hats)
@@ -383,6 +384,24 @@ function drawDecorAndBotanicals(
       }
     }
   });
+}
+
+function drawExuviae(ctx: CanvasRenderingContext2D, tank: TankSnapshot): void {
+  const exuviaAsset = spriteLoader.getAsset('cue_exuvia');
+  const w = exuviaAsset.spec.width;
+  const h = exuviaAsset.spec.height;
+  for (const exuvia of tank.exuviae ?? []) {
+    const x = Math.round(exuvia.x - w / 2);
+    const y = Math.round(exuvia.y - h + 1);
+    if (exuviaAsset.image) {
+      ctx.drawImage(exuviaAsset.image, x, y, w, h);
+    } else {
+      ctx.fillStyle = exuviaAsset.spec.placeholder.color;
+      ctx.fillRect(x + 1, y + 1, w - 2, h - 1);
+      ctx.fillStyle = exuviaAsset.spec.placeholder.accentColor ?? '#C9B79C';
+      ctx.fillRect(x + 2, y + 2, Math.max(1, w - 5), 1);
+    }
+  }
 }
 
 function drawPelletsAndBubbles(
@@ -701,7 +720,9 @@ function getShrimpDrawMetrics(s: ShrimpEntity, pose: ShrimpVisualPose) {
   const drawX = Math.round(pose.x - w / 2);
   const drawY = Math.round(pose.y - h / 2);
   const hat = !isBaby && s.hatId ? getHatItem(s.hatId) : undefined;
-  const hatTopOffset = hat ? Math.max(0, hat.height - 1) : 0;
+  const hatTopOffset = hat
+    ? Math.max(0, spriteLoader.getAsset(hat.assetKey).spec.height - 1)
+    : 0;
   return { sp, isBaby, isZoea, w, h, drawX, drawY, hat, hatTopOffset, loaded };
 }
 
