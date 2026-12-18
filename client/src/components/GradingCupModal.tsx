@@ -14,6 +14,7 @@ import {
   type UserProfile,
 } from '@shrimply/shared';
 import { formatCash } from '../utils/format';
+import type { ShopTab } from '../utils/shopTabs';
 import { Modal } from './Modal';
 
 interface GradingCupModalProps {
@@ -23,6 +24,7 @@ interface GradingCupModalProps {
   currentTankId: string;
   allTanks: TankSummary[];
   onAction: (action: TankAction) => Promise<boolean>;
+  onOpenShop?: (tab?: ShopTab) => void;
   onQueueForSale: (shrimpId: string) => void;
   onClose: () => void;
 }
@@ -34,6 +36,7 @@ export function GradingCupModal({
   currentTankId,
   allTanks,
   onAction,
+  onOpenShop,
   onQueueForSale,
   onClose,
 }: GradingCupModalProps) {
@@ -221,17 +224,28 @@ export function GradingCupModal({
                   Move Shrimp
                 </button>
               </div>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={useDrip}
-                  disabled={!user.hasDripKit}
-                  onChange={(e) => setUseDrip(e.target.checked)}
-                />
-                {user.hasDripKit
-                  ? 'Use Drip Acclimation (Prevents osmotic shock)'
-                  : 'Buy Drip Acclimation Kit in Shop to prevent shock'}
-              </label>
+              <div className="inline-row">
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={useDrip}
+                    disabled={!user.hasDripKit}
+                    onChange={(e) => setUseDrip(e.target.checked)}
+                  />
+                  {user.hasDripKit
+                    ? 'Use Drip Acclimation (Prevents osmotic shock)'
+                    : 'Buy Drip Acclimation Kit in Shop to prevent shock'}
+                </label>
+                {!user.hasDripKit && onOpenShop && (
+                  <button
+                    type="button"
+                    className="btn-small"
+                    onClick={() => onOpenShop('chem')}
+                  >
+                    Open Shop
+                  </button>
+                )}
+              </div>
             </div>
           )}
 

@@ -33,6 +33,7 @@ import { WaterLogClipboard } from './components/WaterLogClipboard';
 import { WaterPrepModal } from './components/WaterPrepModal';
 import { useTankCanvas, type ActiveTool } from './hooks/useTankCanvas';
 import { formatCash } from './utils/format';
+import type { ShopTab } from './utils/shopTabs';
 import './styles.css';
 
 type ToastKind = 'info' | 'error';
@@ -60,6 +61,7 @@ export function App() {
 
   const [showAuth, setShowAuth] = useState(false);
   const [showShop, setShowShop] = useState(false);
+  const [shopTab, setShopTab] = useState<ShopTab | undefined>(undefined);
   const [showTestKit, setShowTestKit] = useState(false);
   const [showWaterPrep, setShowWaterPrep] = useState(false);
   const [showHardware, setShowHardware] = useState(false);
@@ -314,6 +316,15 @@ export function App() {
     }
   }, [notify]);
 
+  const openShop = useCallback((tab?: ShopTab) => {
+    setShowTestKit(false);
+    setShowWaterPrep(false);
+    setShowHardware(false);
+    setSelectedShrimpId(null);
+    setShopTab(tab);
+    setShowShop(true);
+  }, []);
+
   const handleToggleSound = useCallback(() => {
     setSoundEnabled((prev) => {
       const next = !prev;
@@ -370,7 +381,7 @@ export function App() {
         user={user}
         soundEnabled={soundEnabled}
         onToggleSound={handleToggleSound}
-        onOpenShop={() => setShowShop(true)}
+        onOpenShop={() => openShop()}
         onOpenMarket={() => void handleOpenMarket()}
         onOpenJournal={handleOpenJournal}
         onOpenAuth={() => setShowAuth(true)}
@@ -510,6 +521,7 @@ export function App() {
           user={user}
           tank={activeTank}
           onAction={handleAction}
+          onOpenShop={openShop}
           onClose={() => setShowTestKit(false)}
         />
       )}
@@ -520,6 +532,7 @@ export function App() {
           tank={activeTank}
           allTanks={tanks}
           onAction={handleAction}
+          onOpenShop={openShop}
           onClose={() => setShowWaterPrep(false)}
         />
       )}
@@ -541,6 +554,7 @@ export function App() {
           currentTankId={activeTank.id}
           allTanks={tanks}
           onAction={handleAction}
+          onOpenShop={openShop}
           onQueueForSale={(id) => {
             setSelectedShrimpId(null);
             void handleOpenMarket([id]);
@@ -554,9 +568,13 @@ export function App() {
           user={user}
           activeTank={activeTank}
           tankCount={tanks.length}
+          initialTab={shopTab}
           onBuy={handleBuy}
           onCommissionTank={handleCommissionTank}
-          onClose={() => setShowShop(false)}
+          onClose={() => {
+            setShowShop(false);
+            setShopTab(undefined);
+          }}
         />
       )}
 

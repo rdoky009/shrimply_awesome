@@ -6,12 +6,14 @@ import {
   type UserProfile,
 } from '@shrimply/shared';
 import { computeTestedNh3, formatTdsReading } from '../utils/format';
+import type { ShopTab } from '../utils/shopTabs';
 import { Modal } from './Modal';
 
 interface TestKitModalProps {
   user: UserProfile;
   tank: TankSnapshot;
   onAction: (action: TankAction) => Promise<boolean>;
+  onOpenShop: (tab?: ShopTab) => void;
   onClose: () => void;
 }
 
@@ -44,7 +46,13 @@ function phColor(val?: number): string {
   return 'var(--vial-ph-high)';
 }
 
-export function TestKitModal({ user, tank, onAction, onClose }: TestKitModalProps) {
+export function TestKitModal({
+  user,
+  tank,
+  onAction,
+  onOpenShop,
+  onClose,
+}: TestKitModalProps) {
   const masterLeft = user.inventory['tool_liquid_test_kit'] ?? 0;
   const ghKhLeft = user.inventory['tool_gh_kh_kit'] ?? 0;
   const r = tank.lastTestedReadings;
@@ -104,6 +112,15 @@ export function TestKitModal({ user, tank, onAction, onClose }: TestKitModalProp
         >
           Run Master Liquid Test ({masterLeft} left)
         </button>
+        {masterLeft <= 0 && (
+          <button
+            type="button"
+            className="btn-small"
+            onClick={() => onOpenShop('chem')}
+          >
+            Restock Master Kit in Shop
+          </button>
+        )}
 
         <button
           type="button"
@@ -113,12 +130,22 @@ export function TestKitModal({ user, tank, onAction, onClose }: TestKitModalProp
         >
           Run GH / KH Drop Test ({ghKhLeft} left)
         </button>
+        {ghKhLeft <= 0 && (
+          <button
+            type="button"
+            className="btn-small"
+            onClick={() => onOpenShop('chem')}
+          >
+            Restock GH/KH Kit in Shop
+          </button>
+        )}
 
         <button
           type="button"
           className="btn-small"
-          disabled={!user.hasTdsPen}
-          onClick={() => onAction({ type: 'CHECK_TDS' })}
+          onClick={() =>
+            user.hasTdsPen ? void onAction({ type: 'CHECK_TDS' }) : onOpenShop('chem')
+          }
         >
           {user.hasTdsPen ? 'Dip Digital TDS Pen (Free)' : 'Buy TDS Pen in Shop'}
         </button>
@@ -126,8 +153,11 @@ export function TestKitModal({ user, tank, onAction, onClose }: TestKitModalProp
         <button
           type="button"
           className="btn-small"
-          disabled={!user.hasRefractometer}
-          onClick={() => onAction({ type: 'CHECK_SALINITY' })}
+          onClick={() =>
+            user.hasRefractometer
+              ? void onAction({ type: 'CHECK_SALINITY' })
+              : onOpenShop('chem')
+          }
         >
           {user.hasRefractometer
             ? 'Read Optical Refractometer (SG)'

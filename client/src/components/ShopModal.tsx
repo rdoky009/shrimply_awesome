@@ -16,24 +16,15 @@ import {
 } from '@shrimply/shared';
 import { getPlaceholderColor } from '../assets/assetManifest';
 import { formatCash } from '../utils/format';
+import { SHOP_TABS, type ShopTab } from '../utils/shopTabs';
 import { CommissionTankForm } from './CommissionTankForm';
 import { Modal } from './Modal';
-
-const SHOP_TABS = [
-  ['broodstock', 'Broodstock'],
-  ['hardware', 'Hardware'],
-  ['substrates', 'Substrates'],
-  ['chem', 'Test & Water Chem'],
-  ['food', 'Food, Botanicals & Ship'],
-  ['vessels', 'Vessels'],
-  ['decor', 'Plants, Decor & Hats'],
-] as const;
-type ShopTab = (typeof SHOP_TABS)[number][0];
 
 interface ShopModalProps {
   user: UserProfile;
   activeTank: TankSnapshot | null;
   tankCount: number;
+  initialTab?: ShopTab;
   onBuy: (payload: BuyItemRequest) => Promise<void>;
   onCommissionTank: (payload: CommissionTankRequest) => Promise<void>;
   onClose: () => void;
@@ -99,11 +90,12 @@ export function ShopModal({
   user,
   activeTank,
   tankCount,
+  initialTab,
   onBuy,
   onCommissionTank,
   onClose,
 }: ShopModalProps) {
-  const [tab, setTab] = useState<ShopTab>('broodstock');
+  const [tab, setTab] = useState<ShopTab>(initialTab ?? 'broodstock');
   const [busyId, setBusyId] = useState<string | null>(null);
   const busy = busyId !== null;
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);

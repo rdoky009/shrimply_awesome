@@ -14,6 +14,7 @@ import {
   type UserProfile,
   type WaterMixType,
 } from '@shrimply/shared';
+import type { ShopTab } from '../utils/shopTabs';
 import { Modal } from './Modal';
 
 interface WaterPrepModalProps {
@@ -21,6 +22,7 @@ interface WaterPrepModalProps {
   tank: TankSnapshot;
   allTanks: TankSummary[];
   onAction: (action: TankAction) => Promise<boolean>;
+  onOpenShop: (tab?: ShopTab) => void;
   onClose: () => void;
 }
 
@@ -41,6 +43,7 @@ export function WaterPrepModal({
   tank,
   allTanks,
   onAction,
+  onOpenShop,
   onClose,
 }: WaterPrepModalProps) {
   const [percent, setPercent] = useState(20);
@@ -184,21 +187,32 @@ export function WaterPrepModal({
             {user.inventory['chem_dechlorinator'] ?? 0}) — otherwise tap change is $0
           </label>
         )}
-        <button
-          type="button"
-          className="btn-small btn-accent"
-          disabled={!canUseMix}
-          onClick={() =>
-            onAction({
-              type: 'WATER_CHANGE',
-              percent,
-              waterMix,
-              useConditioner: waterMix === 'TAP_DECHLORINATED' && useConditioner,
-            })
-          }
-        >
-          Perform {percent}% Water Change
-        </button>
+        <div className="inline-row">
+          <button
+            type="button"
+            className="btn-small btn-accent"
+            disabled={!canUseMix}
+            onClick={() =>
+              onAction({
+                type: 'WATER_CHANGE',
+                percent,
+                waterMix,
+                useConditioner: waterMix === 'TAP_DECHLORINATED' && useConditioner,
+              })
+            }
+          >
+            Perform {percent}% Water Change
+          </button>
+          {!canUseMix && mixDisabledReason && (
+            <button
+              type="button"
+              className="btn-small"
+              onClick={() => onOpenShop('chem')}
+            >
+              Open Shop
+            </button>
+          )}
+        </div>
         {!canUseMix && mixDisabledReason && (
           <p className="muted-note">{mixDisabledReason}</p>
         )}
@@ -230,6 +244,15 @@ export function WaterPrepModal({
           >
             Start 8.5 CO₂ Prep ({user.inventory['min_sulawesi_85'] ?? 0} salt)
           </button>
+          {(!user.hasRodiUnit || (user.inventory['min_sulawesi_85'] ?? 0) <= 0) && (
+            <button
+              type="button"
+              className="btn-small"
+              onClick={() => onOpenShop('chem')}
+            >
+              Open Shop
+            </button>
+          )}
         </div>
       </section>
 
@@ -251,7 +274,21 @@ export function WaterPrepModal({
           >
             Top Off with Tap ($0, raises TDS)
           </button>
+          {!user.hasRodiUnit && (
+            <button
+              type="button"
+              className="btn-small btn-accent"
+              onClick={() => onOpenShop('chem')}
+            >
+              Get RO/DI Unit in Shop
+            </button>
+          )}
         </div>
+        {!user.hasRodiUnit && (
+          <p className="muted-note">
+            Pure RO top-offs require an Under-Sink RO/DI Unit.
+          </p>
+        )}
       </section>
 
       <section className="panel-section">
@@ -375,6 +412,15 @@ export function WaterPrepModal({
           >
             Full Reset (-35% Biofilter)
           </button>
+          {(user.inventory[resetSubId] ?? 0) <= 0 && (
+            <button
+              type="button"
+              className="btn-small"
+              onClick={() => onOpenShop('substrates')}
+            >
+              Open Substrate Shop
+            </button>
+          )}
         </div>
       </section>
     </Modal>
