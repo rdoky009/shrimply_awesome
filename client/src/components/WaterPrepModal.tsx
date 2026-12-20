@@ -96,6 +96,11 @@ export function WaterPrepModal({
     waterMix,
   );
 
+  const runWaterMaintenance = async (action: TankAction): Promise<void> => {
+    const ok = await onAction(action);
+    if (ok) onClose();
+  };
+
   const hasTempControl = tank.equipment.some(
     (e) => getEquipmentDef(e.itemId)?.tempControl === true,
   );
@@ -111,11 +116,12 @@ export function WaterPrepModal({
 
   return (
     <Modal
-      title={`Water Prep & Cycling — ${tank.name}`}
+      title="Water Prep & Cycling"
       onClose={onClose}
       closeOnBackdrop={false}
       size="wide"
     >
+      <p className="modal-subtitle">{tank.name}</p>
       <section className="panel-section">
         <h3>Partial Water Change</h3>
         <div className="inline-row">
@@ -196,14 +202,14 @@ export function WaterPrepModal({
             type="button"
             className="btn-small btn-accent"
             disabled={!canUseMix || actionPending}
-            onClick={() =>
-              onAction({
+            onClick={() => {
+              void runWaterMaintenance({
                 type: 'WATER_CHANGE',
                 percent,
                 waterMix,
                 useConditioner: waterMix === 'TAP_DECHLORINATED' && useConditioner,
-              })
-            }
+              });
+            }}
           >
             Perform {percent}% Water Change
           </button>
@@ -268,7 +274,9 @@ export function WaterPrepModal({
             type="button"
             className="btn-small btn-accent"
             disabled={!user.hasRodiUnit || actionPending}
-            onClick={() => onAction({ type: 'TOP_OFF', waterMix: 'RO_PURE' })}
+            onClick={() => {
+              void runWaterMaintenance({ type: 'TOP_OFF', waterMix: 'RO_PURE' });
+            }}
           >
             Top Off with Pure RO (No TDS Creep)
           </button>
@@ -276,7 +284,9 @@ export function WaterPrepModal({
             type="button"
             className="btn-small"
             disabled={actionPending}
-            onClick={() => onAction({ type: 'TOP_OFF', waterMix: 'TAP_DECHLORINATED' })}
+            onClick={() => {
+              void runWaterMaintenance({ type: 'TOP_OFF', waterMix: 'TAP_DECHLORINATED' });
+            }}
           >
             Top Off with Tap ($0, raises TDS)
           </button>

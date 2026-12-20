@@ -120,6 +120,50 @@ describe('appendSimulationEvents', () => {
     expect(result).toHaveLength(MAX_ACTIVITY_ENTRIES);
     expect(result[result.length - 1]?.message).toBe('Event 99');
   });
+
+  it('prefers occurredAt and event tankId while resolving names from the rack map', () => {
+    const occurredAt = atOffset(-3 * 3_600_000);
+    const result = appendSimulationEvents(
+      [],
+      [
+        event({
+          type: 'SHRIMP_HATCHED',
+          message: 'Tank #2 hatched shrimplets!',
+          tankId: 't2',
+          occurredAt,
+        }),
+      ],
+      {
+        timestamp: T0,
+        tankId: 't1',
+        tankName: 'Tank #1',
+        tankNames: { t2: 'Tank #2' },
+      },
+    );
+    expect(result[0]).toMatchObject({
+      timestamp: occurredAt,
+      tankId: 't2',
+      tankName: 'Tank #2',
+    });
+  });
+
+  it('dedupes delayed historical events by occurredAt, not arrival time', () => {
+    const occurredAt = atOffset(-2 * 3_600_000);
+    const delayed = event({
+      type: 'SHRIMP_MATURED',
+      message: 'A shrimplet matured into an adult!',
+      tankId: 't1',
+      occurredAt,
+    });
+    const first = appendSimulationEvents([], [delayed], { timestamp: T0 });
+    expect(first).toHaveLength(1);
+
+    const redelivered = appendSimulationEventsDetailed(first, [delayed], {
+      timestamp: atOffset(20_000),
+    });
+    expect(redelivered.entries).toHaveLength(1);
+    expect(redelivered.appended).toEqual([]);
+  });
 });
 
 describe('appendClientConfirmation', () => {

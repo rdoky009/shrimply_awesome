@@ -1,4 +1,5 @@
 import { getGradeBadge, getSpeciesDef, type ShrimpEntity } from '@shrimply/shared';
+import { PixelSprite } from './PixelSprite';
 import { FeedIcon, ScrapeIcon } from './icons';
 
 interface TankRosterPanelProps {
@@ -23,8 +24,6 @@ export function TankRosterPanel({
 }: TankRosterPanelProps) {
   return (
     <section className="tank-roster" aria-label="Tank roster and quick actions">
-      <h2 className="sr-only">Tank roster and quick actions</h2>
-
       <div className="tank-roster-actions">
         <button
           type="button"
@@ -53,6 +52,11 @@ export function TankRosterPanel({
         </button>
       </div>
 
+      <div className="roster-head">
+        <h2 className="roster-title">Colony</h2>
+        <span className="roster-count">{shrimp.length} in tank</span>
+      </div>
+
       {shrimp.length === 0 ? (
         <p className="muted-note">No shrimp in this tank yet.</p>
       ) : (
@@ -79,8 +83,23 @@ export function TankRosterPanel({
                 aria-pressed={s.id === selectedShrimpId}
                 onClick={() => onInspect(s.id)}
               >
-                <span aria-hidden="true">
-                  {displayName} · {sexSymbol} · {badge.tier}
+                {isDead ? (
+                  <span
+                    className="roster-chip-dot"
+                    aria-hidden="true"
+                    style={{ background: 'var(--swatch-locked)' }}
+                  />
+                ) : (
+                  <PixelSprite
+                    assetKey={sp?.assetKey ?? 'fallback'}
+                    className="roster-chip-sprite"
+                  />
+                )}
+                <span className="roster-chip-name" aria-hidden="true">
+                  {displayName}
+                </span>
+                <span className="roster-chip-meta" aria-hidden="true">
+                  {sexSymbol} · {badge.tier}
                   {isDead ? ' · dead' : ''}
                 </span>
               </button>

@@ -1,0 +1,3 @@
+# Return Briefing: local Absence clock and additive event metadata
+
+To show a **Return Briefing** without a schema migration, the game clocks an **Absence** client-locally per browser (a versioned per-user `localStorage` stamp) and attributes catch-up events through additive optional `tankId` / `occurredAt` fields plus lightweight catch-up metadata and rack snapshots on existing API responses, rather than persisting a server-side event log. This keeps cross-device briefing history and multi-day event storage out of scope for now; if a real server event log is introduced later, the briefing can read from it without changing its UI contract.

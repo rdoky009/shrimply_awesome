@@ -41,7 +41,7 @@ The experience sits at the intersection of a **Tamagotchi-style living ecosystem
 | **Fair Hardcore Stakes** | Mistakes have real consequences (mortality, dropped eggs, wild-type reversion), but clear visual/test warnings and an offline safety cap prevent cheap, unpreventable wipes. |
 | **Tactile & Readable** | Testing water with color-matching vials, netting shrimp into a grading cup, dripping acclimation lines, and scraping glass algae all feel hands-on. |
 | **Multi-Tank Mastery** | Incompatible species chemistry (*Neocaridina* vs. *Caridina* vs. *Sulawesi*) and culling naturally drive the classic hobbyist "Multiple Tank Syndrome" rack. |
-| **Creator-Ready Pixel Art** | Built on a crisp `320 × 200` pixel grid with placeholder shapes and a swappable asset manifest so hand-drawn sprites drop in with zero simulation changes. |
+| **Creator-Ready Pixel Art** | Built on a crisp `320 × 200` pixel grid with recognizable Placeholder Sprites and a swappable asset manifest so hand-drawn sprites drop in with zero simulation changes. |
 
 ---
 

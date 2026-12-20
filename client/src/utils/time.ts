@@ -17,3 +17,15 @@ export function isTestReadingStale(iso: string, nowMs: number): boolean {
   if (Number.isNaN(parsed)) return false;
   return nowMs - parsed >= STALE_TEST_HOURS * 3_600_000;
 }
+
+/** Formats an Absence duration compactly, e.g. 45m, 6h, 6h 20m, 2d 3h. */
+export function formatAwayDuration(ms: number): string {
+  const totalMins = Math.max(0, Math.floor(ms / 60_000));
+  if (totalMins < 60) return `${totalMins}m`;
+  const totalHours = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  if (totalHours < 24) return mins > 0 ? `${totalHours}h ${mins}m` : `${totalHours}h`;
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+}

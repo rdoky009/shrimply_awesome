@@ -29,6 +29,8 @@ export interface ActivityEntry {
 export interface ActivityContext {
   tankId?: string | null;
   tankName?: string | null;
+  /** Optional id → name map for rack events that carry their own event.tankId. */
+  tankNames?: Readonly<Record<string, string>>;
   timestamp: string;
   maxEntries?: number;
 }
@@ -84,6 +86,13 @@ export interface AppendSimulationEventsResult {
   appended: SimulationEvent[];
 }
 
+function eventOccurredAt(event: SimulationEvent, fallback: string): string {
+  if (!event.occurredAt) return fallback;
+  const parsed = Date.parse(event.occurredAt);
+  if (Number.isNaN(parsed)) return fallback;
+  return new Date(parsed).toISOString();
+}
+
 export function appendSimulationEventsDetailed(
   existing: readonly ActivityEntry[],
   events: readonly SimulationEvent[],
@@ -93,32 +102,26 @@ export function appendSimulationEventsDetailed(
     return { entries: existing as ActivityEntry[], appended: [] };
   }
 
-  const incomingTime = Date.parse(context.timestamp);
-  const reusableCounts = new Map<string, number>();
-  if (Number.isFinite(incomingTime)) {
-    for (const entry of existing) {
-      const entryTime = Date.parse(entry.timestamp);
-      if (
-        Number.isFinite(entryTime) &&
-        Math.abs(incomingTime - entryTime) <= ACTIVITY_DEDUPE_WINDOW_MS
-      ) {
-        reusableCounts.set(
-          entry.fingerprint,
-          (reusableCounts.get(entry.fingerprint) ?? 0) + 1,
-        );
-      }
-    }
-  }
-
-  const toAppend: Array<{ event: SimulationEvent; fingerprint: string }> = [];
+  const usedExistingIds = new Set<string>();
+  const toAppend: Array<{ event: SimulationEvent; fingerprint: string; timestamp: string }> = [];
   for (const event of events) {
     const fingerprint = fingerprintForEvent(event);
-    const reusable = reusableCounts.get(fingerprint) ?? 0;
-    if (reusable > 0) {
-      reusableCounts.set(fingerprint, reusable - 1);
+    const eventTimestamp = eventOccurredAt(event, context.timestamp);
+    const eventTimeMs = Date.parse(eventTimestamp);
+    const matched = existing.find((entry) => {
+      if (entry.fingerprint !== fingerprint || usedExistingIds.has(entry.id)) return false;
+      if (!Number.isFinite(eventTimeMs)) return entry.timestamp === eventTimestamp;
+      const entryTimeMs = Date.parse(entry.timestamp);
+      return (
+        Number.isFinite(entryTimeMs) &&
+        Math.abs(entryTimeMs - eventTimeMs) <= ACTIVITY_DEDUPE_WINDOW_MS
+      );
+    });
+    if (matched) {
+      usedExistingIds.add(matched.id);
       continue;
     }
-    toAppend.push({ event, fingerprint });
+    toAppend.push({ event, fingerprint, timestamp: eventTimestamp });
   }
 
   if (toAppend.length === 0) {
@@ -126,16 +129,23 @@ export function appendSimulationEventsDetailed(
   }
 
   const appendedEntries = toAppend.map(
-    ({ event, fingerprint }, index): ActivityEntry => ({
-      id: `${context.timestamp}-${existing.length + index}-${event.type}`,
-      type: event.type,
-      kind: activityKindForEvent(event.type),
-      message: event.message,
-      timestamp: context.timestamp,
-      tankId: context.tankId ?? undefined,
-      tankName: context.tankName ?? undefined,
-      fingerprint,
-    }),
+    ({ event, fingerprint, timestamp }, index): ActivityEntry => {
+      const tankId = event.tankId ?? context.tankId ?? undefined;
+      const tankName =
+        (tankId ? context.tankNames?.[tankId] : undefined) ??
+        (event.tankId && event.tankId !== context.tankId ? undefined : context.tankName) ??
+        undefined;
+      return {
+        id: `${context.timestamp}-${existing.length + index}-${event.type}`,
+        type: event.type,
+        kind: activityKindForEvent(event.type),
+        message: event.message,
+        timestamp,
+        tankId,
+        tankName,
+        fingerprint,
+      };
+    },
   );
 
   return {

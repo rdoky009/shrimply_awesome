@@ -55,6 +55,11 @@ interface Candidate {
   step: NextStep;
 }
 
+export interface RankedNextStep extends NextStep {
+  /** Lower numbers are higher priority (matching Day Book ordering). */
+  priority: number;
+}
+
 function shrimpName(shrimp: ShrimpEntity): string {
   return (
     shrimp.nickname?.trim() ||
@@ -63,7 +68,7 @@ function shrimpName(shrimp: ShrimpEntity): string {
   );
 }
 
-export function deriveNextSteps(input: NextStepsInput): NextStep[] {
+export function deriveRankedNextSteps(input: NextStepsInput): RankedNextStep[] {
   const { tank, user, selectedFoodId, nowMs, hasInspectedColony } = input;
   const living = tank.shrimp.filter((s) => s.status !== 'dead');
   const dead = tank.shrimp.filter((s) => s.status === 'dead');
@@ -353,5 +358,9 @@ export function deriveNextSteps(input: NextStepsInput): NextStep[] {
   return candidates
     .sort((a, b) => a.priority - b.priority)
     .slice(0, DAY_BOOK_MAX_STEPS)
-    .map((c) => c.step);
+    .map((c) => ({ ...c.step, priority: c.priority }));
+}
+
+export function deriveNextSteps(input: NextStepsInput): NextStep[] {
+  return deriveRankedNextSteps(input).map(({ priority: _priority, ...step }) => step);
 }

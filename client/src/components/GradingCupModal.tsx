@@ -75,7 +75,9 @@ export function GradingCupModal({
       title={
         <>
           Grading Cup — {shrimp.nickname ?? sp?.displayName ?? shrimp.speciesId}{' '}
-          {shrimp.sex === 'female' ? '♀' : '♂'}
+          <span className="modal-title-meta">
+            {shrimp.sex === 'female' ? '♀ Female' : '♂ Male'}
+          </span>
         </>
       }
       onClose={onClose}

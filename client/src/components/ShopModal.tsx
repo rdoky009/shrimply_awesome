@@ -14,11 +14,11 @@ import {
   type TankSnapshot,
   type UserProfile,
 } from '@shrimply/shared';
-import { getPlaceholderColor } from '../assets/assetManifest';
 import { formatCash } from '../utils/format';
 import { SHOP_TABS, type ShopTab } from '../utils/shopTabs';
 import { CommissionTankForm } from './CommissionTankForm';
 import { Modal } from './Modal';
+import { PixelSprite } from './PixelSprite';
 
 interface ShopModalProps {
   user: UserProfile;
@@ -33,14 +33,14 @@ interface ShopModalProps {
 function ShopItemCard({
   title,
   priceCents,
-  swatchColor,
+  swatchAssetKey,
   description,
   meta,
   action,
 }: {
   title: ReactNode;
   priceCents: number;
-  swatchColor?: string;
+  swatchAssetKey?: string;
   description: ReactNode;
   meta?: ReactNode;
   action: ReactNode;
@@ -48,16 +48,14 @@ function ShopItemCard({
   return (
     <div className="shop-card">
       <div className="shop-card-top">
-        {swatchColor !== undefined && (
-          <span className="color-swatch" aria-hidden="true" style={{ background: swatchColor }} />
-        )}
-        <strong>{title}</strong>
-        <span>{formatCash(priceCents)}</span>
+        {swatchAssetKey !== undefined && <PixelSprite assetKey={swatchAssetKey} />}
+        <strong className="shop-card-title">{title}</strong>
+        <span className="shop-price">{formatCash(priceCents)}</span>
       </div>
       <p className="muted-note">{description}</p>
-      <div className="inline-row">
-        {meta !== undefined && <small>{meta}</small>}
-        {action}
+      <div className="shop-card-footer">
+        {meta !== undefined && <small className="shop-card-meta">{meta}</small>}
+        <div className="shop-card-actions">{action}</div>
       </div>
     </div>
   );
@@ -65,11 +63,13 @@ function ShopItemCard({
 
 function BuyButton({
   label,
+  ariaLabel,
   disabled,
   onClick,
   accent = true,
 }: {
   label: ReactNode;
+  ariaLabel?: string;
   disabled: boolean;
   onClick: () => void;
   accent?: boolean;
@@ -78,6 +78,7 @@ function BuyButton({
     <button
       type="button"
       className={`btn-small${accent ? ' btn-accent' : ''}`}
+      aria-label={ariaLabel}
       disabled={disabled}
       onClick={onClick}
     >
@@ -142,11 +143,15 @@ export function ShopModal({
 
   return (
     <Modal
-      title={`Breeder Supply Shop — Cash: ${formatCash(user.cashCents)}`}
+      title="Breeder Supply Shop"
       onClose={onClose}
       closeOnBackdrop={false}
       size="xl"
     >
+      <div className="shop-summary">
+        <span className="shop-summary-label">Cash on hand</span>
+        <span className="cash-pill">{formatCash(user.cashCents)}</span>
+      </div>
       <div className="tab-strip" role="tablist" aria-label="Shop categories">
         {SHOP_TABS.map(([key, label], index) => (
           <button
@@ -176,6 +181,12 @@ export function ShopModal({
         aria-labelledby={`shop-tab-${tab}`}
         tabIndex={0}
       >
+        {tab === 'broodstock' && (
+          <p className="shop-intro">
+            Broodstock is delivered to <strong>{activeTank?.name ?? 'your active tank'}</strong>.
+          </p>
+        )}
+
         {tab === 'broodstock' &&
           SPECIES_CATALOG.filter((s) => s.shopPriceCents !== null).map((sp) => {
             const price = sp.shopPriceCents!;
@@ -186,7 +197,7 @@ export function ShopModal({
                 key={sp.speciesId}
                 title={sp.displayName}
                 priceCents={price}
-                swatchColor={getPlaceholderColor(sp.assetKey)}
+                swatchAssetKey={sp.assetKey}
                 description={
                   <>
                     <em>{sp.scientificName}</em> —{' '}
@@ -196,19 +207,21 @@ export function ShopModal({
                   </>
                 }
                 action={
-                  <>
+                  <div className="buy-pair">
                     <BuyButton
-                      label={`Buy ♀ to ${activeTank?.name ?? 'Tank'}`}
+                      label="Buy ♀"
+                      ariaLabel={`Buy female ${sp.displayName} to ${activeTank?.name ?? 'Tank'}`}
                       disabled={disabled}
                       onClick={() => handleBuy('species', sp.speciesId, 'female')}
                     />
                     <BuyButton
                       label="Buy ♂"
+                      ariaLabel={`Buy male ${sp.displayName} to ${activeTank?.name ?? 'Tank'}`}
                       disabled={disabled}
                       accent={false}
                       onClick={() => handleBuy('species', sp.speciesId, 'male')}
                     />
-                  </>
+                  </div>
                 }
               />
             );
@@ -220,6 +233,7 @@ export function ShopModal({
               key={eq.itemId}
               title={eq.displayName}
               priceCents={eq.priceCents}
+              swatchAssetKey={eq.assetKey}
               description={eq.description}
               meta={`In bag: ${user.inventory[eq.itemId] ?? 0}`}
               action={
@@ -238,7 +252,7 @@ export function ShopModal({
               key={sub.substrateId}
               title={sub.displayName}
               priceCents={sub.priceCents}
-              swatchColor={getPlaceholderColor(sub.assetKey)}
+              swatchAssetKey={sub.assetKey}
               description={sub.description}
               meta={`Bags owned: ${user.inventory[sub.substrateId] ?? 0}`}
               action={
@@ -271,6 +285,7 @@ export function ShopModal({
                 key={c.itemId}
                 title={c.displayName}
                 priceCents={c.priceCents}
+                swatchAssetKey={c.assetKey}
                 description={c.description}
                 meta={meta}
                 action={
@@ -297,6 +312,7 @@ export function ShopModal({
               key={c.itemId}
               title={c.displayName}
               priceCents={c.priceCents}
+              swatchAssetKey={c.assetKey}
               description={c.description}
               meta={`Owned: ${user.inventory[c.itemId] ?? 0}`}
               action={
@@ -328,7 +344,7 @@ export function ShopModal({
                 key={d.decorId}
                 title={d.displayName}
                 priceCents={d.priceCents}
-                swatchColor={getPlaceholderColor(d.assetKey)}
+                swatchAssetKey={d.assetKey}
                 description={d.description}
                 meta={`In bag: ${user.inventory[d.decorId] ?? 0}`}
                 action={
@@ -345,7 +361,7 @@ export function ShopModal({
                 key={h.hatId}
                 title={h.displayName}
                 priceCents={h.priceCents}
-                swatchColor={getPlaceholderColor(h.assetKey)}
+                swatchAssetKey={h.assetKey}
                 description={h.description}
                 meta={`In bag: ${user.inventory[h.hatId] ?? 0}`}
                 action={

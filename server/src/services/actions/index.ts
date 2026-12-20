@@ -64,7 +64,19 @@ export async function executeTankAction(
     return {
       user: updatedUser,
       tank: toTankSnapshot(ctx.tank),
-      events: ctx.events,
+      events: ctx.events.map((event) => ({
+        ...event,
+        tankId: event.tankId ?? tankId,
+        occurredAt: event.occurredAt ?? nowIso,
+      })),
+      catchUp: [
+        {
+          tankId,
+          elapsedSeconds: sim.elapsedSeconds,
+          offlineCatchup: sim.offlineCatchup === true,
+          offlineClamped: sim.offlineClamped,
+        },
+      ],
     };
   });
 }

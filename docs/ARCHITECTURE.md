@@ -54,11 +54,12 @@ shrimply_awesome/
 
 1. **On Load (`GET /api/tanks` & `GET /api/tanks/:tankId`):**
    - Server fetches the user's rack summary and the selected tank's full state (chemistry, equipment, botanicals, shrimp, pellets, decor).
-   - Server runs `simulateElapsedTime(tankState, now, { isOfflineCatchup: true })` from `shared/sim`.
+   - Server runs `simulateElapsedTime(tankState, now, { isOfflineCatchup: true })` from `shared/sim`; each simulated event is stamped additively with `tankId` and `occurredAt`, and results expose `offlineCatchup` alongside `elapsedSeconds`/`offlineClamped`.
    - Offline safety cap clamps shrimp `health >= 20` and suspends lethal mortality rolls during unattended catch-up.
-   - Server persists updated state & `last_simulated_at = now` in a transaction, returning the canonical `TankSnapshot` (which exposes `lastTestedReadings` rather than raw untested chemistry to the HUD).
+   - Server persists updated state & `last_simulated_at = now` in a transaction, returning the canonical `TankSnapshot` (which exposes `lastTestedReadings` rather than raw untested chemistry to the HUD). Rack responses also include `tankSnapshots` (for client-only rack-wide Day Book/Return Briefing derivation) and both rack/detail responses include additive `catchUp` metadata (`tankId`, `elapsedSeconds`, `offlineCatchup`, `offlineClamped`); no database schema change is required.
+   - The client clocks **Absence** locally per user (versioned `localStorage` visit stamp) to decide when to show a **Return Briefing** from attributed catch-up events and current snapshot state; no server-side briefing state is persisted.
 2. **During Active Play (Client Canvas Loop):**
-   - `requestAnimationFrame` renders crisp `320 × 200` pixel-art movement (grazing, breeding zoomies, sinking pellets, sponge bubbles, algae cells).
+   - `requestAnimationFrame` renders crisp `320 × 200` pixel-art movement (state-linked grazing/resting tells, startle darts, breeding zoomies, sinking pellets, sponge bubbles, algae cells) plus reduced-motion static fallback and short canvas action effects (ripple/net/scrape/pour pulses).
    - Lightweight 1Hz local tick advances active timers (acclimation timers, pellet age, subtle visual cues) using `shared/sim`.
 3. **On Player Action (`POST /api/tanks/:tankId/actions`):**
    - Client sends typed actions (`TEST_WATER`, `CHECK_TDS`, `CHECK_SALINITY`, `PREP_SULAWESI_85`, `WATER_CHANGE`, `TOP_OFF`, `DOSE_AMMONIA`, `DOSE_BACTERIA`, `SEED_SPONGE`, `RINSE_SPONGE`, `FEED`, `EAT_PELLET`, `SCRAPE_ALGAE`, `INSTALL_EQUIPMENT`, `SET_TEMP`, `ADD_BOTANICAL`, `RESET_SUBSTRATE`, `HOT_SWAP_UGF`, `TRANSFER_SHRIMP`, `REMOVE_DEAD_SHRIMP`, `RENAME_TANK`, `RENAME_SHRIMP`, `SET_CULL_TANK`, `PLACE_DECOR`, `MOVE_DECOR`, `FLIP_DECOR`, `REMOVE_DECOR`, `EQUIP_HAT`).
@@ -264,7 +265,7 @@ CREATE TABLE journal_entries (
 | :--- | :--- |
 | `POST /api/auth/register` | Create user (`$35` starter cash), pre-cycled Tank #1 (5-gal, inert gravel, sponge filter, 4 low-grade Red Cherries), starter net, test-kit reagents, and starter food. |
 | `POST /api/auth/login` / `logout` / `GET /api/auth/me` | Session auth, cash balance, reputation, room upgrades (RO/DI, TDS pen, drip kit), inventory. |
-| `GET /api/tanks` | List all tanks on the user's Shrimp Rack with summary status badges. |
+| `GET /api/tanks` | List all tanks on the user's Shrimp Rack with summary status badges, full `tankSnapshots`, attributed catch-up `events`, and additive `catchUp` metadata. |
 | `POST /api/tanks` | Buy and commission a new **uncycled** tank on the next rack slot (selecting vessel + substrate). |
 | `GET /api/tanks/:tankId` | Catch up and return full canonical `TankSnapshot` (including `lastTestedReadings`). |
 | `POST /api/tanks/:tankId/actions` | Execute tank care, testing, cycling, water prep, equipment, transfer/acclimation, or decor actions. |
@@ -288,11 +289,11 @@ export interface AssetSpec {
   height: number;               // virtual pixel height (e.g. 8)
   frames?: number;              // horizontal spritesheet frame count (default 1)
   placeholder: {
-    shape: 'rect' | 'circle' | 'rounded' | 'triangle';
-    color: string;
-    accentColor?: string;       // e.g. Crystal white stripe, Orange Eye dot, or WROD ring
+    color: string;              // base role ('b')
+    accentColor?: string;       // accent role ('a'), e.g. Crystal band, tiger stripes, fan blades
+    mask?: readonly string[];   // Placeholder Sprite pixel rows (1 char per virtual pixel)
   };
 }
 ```
 
-If `src` is omitted or returns `404`, `SpriteLoader` silently draws `placeholder` at the exact same virtual pixel bounding box. Dropping custom PNGs into `client/public/assets/` upgrades visuals with zero simulation changes.
+If `src` is omitted or returns `404`, `SpriteLoader` falls back to the asset's **Placeholder Sprite** mask, drawn at the exact same virtual pixel bounding box via `placeholderRenderer.ts` (palette roles derive shade/light/eye/ink colors from `color` and `accentColor`). The one exception is vessels, which draw full glass frames from their container bounds instead of masks. Dropping custom PNGs into `client/public/assets/` upgrades visuals with zero simulation changes.

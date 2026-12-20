@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import type { NextStep } from '../utils/nextSteps';
+import { BookIcon } from './icons';
 
 export interface DayBookProps {
   steps: readonly NextStep[];
@@ -28,6 +29,9 @@ export function DayBook({
     >
       <div className="day-book-header">
         <div className="day-book-title-group">
+          <span className="section-icon" aria-hidden="true">
+            <BookIcon size={15} />
+          </span>
           <strong className="day-book-title">BREEDER&apos;S DAY BOOK</strong>
           <span className="day-book-summary">{summary}</span>
         </div>

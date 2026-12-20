@@ -3,8 +3,8 @@ import {
   getGradeBadge,
   type JournalResponse,
 } from '@shrimply/shared';
-import { getPlaceholderColor } from '../assets/assetManifest';
 import { Modal } from './Modal';
+import { PixelSprite } from './PixelSprite';
 
 interface JournalModalProps {
   journal: JournalResponse;
@@ -32,13 +32,15 @@ export function JournalModal({ journal, onClose }: JournalModalProps) {
               className={`shop-card ${entry ? '' : 'journal-locked'}`}
             >
               <div className="shop-card-top">
-                <span
-                  className="color-swatch"
-                  aria-hidden="true"
-                  style={{
-                    background: entry ? getPlaceholderColor(sp.assetKey) : 'var(--swatch-locked)',
-                  }}
-                />
+                {entry ? (
+                  <PixelSprite assetKey={sp.assetKey} />
+                ) : (
+                  <span
+                    className="color-swatch"
+                    aria-hidden="true"
+                    style={{ background: 'var(--swatch-locked)' }}
+                  />
+                )}
                 <strong>{entry ? sp.displayName : '???'}</strong>
                 {badge && <span className="badge">{badge.tier}</span>}
               </div>

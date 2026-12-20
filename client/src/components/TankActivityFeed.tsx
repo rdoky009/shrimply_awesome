@@ -26,7 +26,12 @@ export function TankActivityFeed({
   const visible = expanded ? newestFirst : newestFirst.slice(0, PREVIEW_ACTIVITY_COUNT);
 
   return (
-    <section className="activity-panel" aria-label="Tank activity feed">
+    <section
+      className="activity-panel"
+      id="tank-activity-feed"
+      tabIndex={-1}
+      aria-label="Tank activity feed"
+    >
       <div className="activity-header">
         <strong>TANK ACTIVITY</strong>
         {entries.length > 0 && (

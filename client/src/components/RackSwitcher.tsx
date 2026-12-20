@@ -8,7 +8,7 @@ import {
 } from '@shrimply/shared';
 import { CommissionTankForm } from './CommissionTankForm';
 import { Modal } from './Modal';
-import { ShrimpIcon } from './icons';
+import { ShrimpIcon, TankIcon } from './icons';
 
 interface RackSwitcherProps {
   user: UserProfile;
@@ -46,7 +46,7 @@ export function RackSwitcher({
             >
               <span className="rack-tab-title">
                 <span className="vessel-icon" title={vessel?.displayName ?? t.vesselId}>
-                  <span aria-hidden="true">▭</span> {vesselBadge}
+                  <TankIcon size={13} aria-hidden="true" /> {vesselBadge}
                 </span>{' '}
                 #{t.rackSlot} {t.name}
               </span>

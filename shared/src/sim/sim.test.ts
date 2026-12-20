@@ -1742,3 +1742,57 @@ describe('Post-review resolutions', () => {
     expect(getRackSlotLimit(0)).toBe(1);
   });
 });
+
+describe('Catch-up event metadata', () => {
+  it('stamps tankId and occurredAt on every simulated event and reports offlineCatchup', () => {
+    const female = createBroodstockShrimp({
+      id: 'meta-female',
+      speciesId: 'neo_red_cherry',
+      sex: 'female',
+      gradeScore: 70,
+      nowIso: '2026-01-01T00:00:00.000Z',
+    });
+    female.isSaddled = true;
+    female.stress = 5;
+    female.foodLevel = 80;
+    const male = createBroodstockShrimp({
+      id: 'meta-male',
+      speciesId: 'neo_red_cherry',
+      sex: 'male',
+      gradeScore: 70,
+      nowIso: '2026-01-01T00:00:00.000Z',
+    });
+    const tank = makeBaseTank({ id: 'tank-meta', shrimp: [female, male] });
+    const startMs = Date.parse('2026-01-01T00:00:00.000Z');
+    const endIso = '2026-01-01T12:00:00.000Z';
+    const endMs = Date.parse(endIso);
+
+    const res = simulateElapsedTime(tank, endIso, {
+      isOfflineCatchup: true,
+      seedOverride: 4242,
+    });
+    expect(res.offlineCatchup).toBe(true);
+    expect(res.events.some((e) => e.type === 'SHRIMP_BERRIED')).toBe(true);
+    for (const event of res.events) {
+      expect(event.tankId).toBe('tank-meta');
+      const occurredMs = Date.parse(event.occurredAt ?? '');
+      expect(Number.isFinite(occurredMs)).toBe(true);
+      expect(occurredMs).toBeGreaterThanOrEqual(startMs);
+      expect(occurredMs).toBeLessThanOrEqual(endMs);
+    }
+
+    const active = simulateElapsedTime(
+      makeBaseTank({ lastSimulatedAt: endIso }),
+      '2026-01-01T12:00:30.000Z',
+      { isOfflineCatchup: false },
+    );
+    expect(active.offlineCatchup).toBe(false);
+
+    const instant = simulateElapsedTime(makeBaseTank({ lastSimulatedAt: endIso }), endIso, {
+      isOfflineCatchup: true,
+    });
+    expect(instant.offlineCatchup).toBe(true);
+    expect(instant.elapsedSeconds).toBe(0);
+    expect(instant.events).toEqual([]);
+  });
+});

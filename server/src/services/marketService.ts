@@ -340,6 +340,8 @@ export async function triggerStarterRescue(userId: string): Promise<TankDetailRe
         {
           type: 'STARTER_RESCUE',
           message: 'LFS Starter Rescue received! +2 Red Cherry shrimp and +5 Master Test Kit drops.',
+          tankId: tank.id,
+          occurredAt: nowIso,
         },
       ],
     };

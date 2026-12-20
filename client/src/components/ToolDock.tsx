@@ -44,20 +44,33 @@ export function ToolDock({
           type="button"
           className={`dock-btn ${activeTool === 'net' ? 'dock-btn-active' : ''}`}
           aria-pressed={activeTool === 'net'}
+          aria-label="Net / Grading Cup"
+          title="Net / Grading Cup — click a shrimp to inspect"
           onClick={() => onSelectTool('net')}
         >
           <NetIcon size={17} />
-          <span>Net / Grading Cup</span>
+          <span>Net / Cup</span>
         </button>
 
-        <button type="button" className="dock-btn" onClick={onOpenTestKit}>
+        <button
+          type="button"
+          className="dock-btn"
+          title="Open the Water Test Kit"
+          onClick={onOpenTestKit}
+        >
           <TestIcon size={17} />
           <span>Water Test Kit</span>
         </button>
 
-        <button type="button" className="dock-btn" onClick={onOpenWaterPrep}>
+        <button
+          type="button"
+          className="dock-btn"
+          aria-label="Water Prep & Cycle"
+          title="Water Prep & Cycle"
+          onClick={onOpenWaterPrep}
+        >
           <WaterIcon size={17} />
-          <span>Water Prep &amp; Cycle</span>
+          <span>Water Prep</span>
         </button>
 
         <div className="dock-feed-group">
@@ -65,13 +78,16 @@ export function ToolDock({
             type="button"
             className={`dock-btn ${activeTool === 'feed' ? 'dock-btn-active' : ''}`}
             aria-pressed={activeTool === 'feed'}
+            aria-label="Feed — click tank to drop food"
+            title="Feed (Click Tank)"
             onClick={() => onSelectTool('feed')}
           >
             <FeedIcon size={17} />
-            <span>Feed (Click Tank)</span>
+            <span>Feed</span>
           </button>
           <select
             aria-label="Food type"
+            title={FOODS.find((f) => f.itemId === selectedFoodId)?.displayName}
             value={selectedFoodId}
             onChange={(e) => onSelectFood(e.target.value)}
             className="dock-select"
@@ -88,13 +104,20 @@ export function ToolDock({
           type="button"
           className={`dock-btn ${activeTool === 'scrape' ? 'dock-btn-active' : ''}`}
           aria-pressed={activeTool === 'scrape'}
+          title="Algae Scraper — drag across the tank glass"
           onClick={() => onSelectTool('scrape')}
         >
           <ScrapeIcon size={17} />
           <span>Algae Scraper</span>
         </button>
 
-        <button type="button" className="dock-btn" onClick={onOpenHardware}>
+        <button
+          type="button"
+          className="dock-btn"
+          aria-label="Hardware & Scape"
+          title="Hardware & Scape"
+          onClick={onOpenHardware}
+        >
           <HardwareIcon size={17} />
           <span>Hardware &amp; Scape</span>
         </button>

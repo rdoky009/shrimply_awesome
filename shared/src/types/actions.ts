@@ -70,6 +70,10 @@ export interface SimulationEvent {
   message: string;
   shrimpId?: string;
   speciesId?: string;
+  /** Tank the event belongs to (stamped during catch-up/response assembly). */
+  tankId?: string;
+  /** ISO timestamp of when the event occurred during simulation. */
+  occurredAt?: string;
 }
 
 /**
@@ -106,16 +110,27 @@ export interface TankSnapshot {
   lastSimulatedAt: string;
 }
 
+export interface TankCatchUpMeta {
+  tankId: string;
+  elapsedSeconds: number;
+  offlineCatchup: boolean;
+  offlineClamped: boolean;
+}
+
 export interface RackResponse {
   user: UserProfile;
   tanks: TankSummary[];
+  /** Full snapshots of each tank in rack order; used by rack-wide briefing derivation. */
+  tankSnapshots?: TankSnapshot[];
   events?: SimulationEvent[];
+  catchUp?: TankCatchUpMeta[];
 }
 
 export interface TankDetailResponse {
   user: UserProfile;
   tank: TankSnapshot;
   events: SimulationEvent[];
+  catchUp?: TankCatchUpMeta[];
 }
 
 export type ShopItemType =

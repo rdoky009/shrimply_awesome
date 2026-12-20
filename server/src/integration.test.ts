@@ -141,6 +141,9 @@ describe.skipIf(!dbReady)('E2E API + PostgreSQL integration', () => {
     expect(summary.isCycled).toBe(true);
     expect(summary.livingCount).toBe(4);
     expect(summary.hasStaleTests).toBe(false);
+    expect(rack.data.tankSnapshots).toHaveLength(1);
+    expect(rack.data.tankSnapshots?.[0]?.id).toBe(summary.id);
+    expect(rack.data.catchUp?.[0]?.tankId).toBe(summary.id);
 
     const starter = await api<TankDetailResponse>(
       'GET',
@@ -154,6 +157,7 @@ describe.skipIf(!dbReady)('E2E API + PostgreSQL integration', () => {
     expect(starter.data.tank.shrimp).toHaveLength(4);
     expect(starter.data.tank.lastTestedReadings.tds).toBeDefined();
     expect(starter.data.tank.lastTestedReadings.ammonia).toBeDefined();
+    expect(starter.data.catchUp?.[0]?.tankId).toBe(summary.id);
 
     const journal = await api<JournalResponse>('GET', '/api/journal', undefined, cookie);
     expect(journal.status).toBe(200);

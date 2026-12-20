@@ -39,6 +39,7 @@ export interface SimulationResult {
   events: SimulationEvent[];
   elapsedSeconds: number;
   offlineClamped: boolean;
+  offlineCatchup: boolean;
 }
 
 export function simulateElapsedTime(
@@ -56,10 +57,24 @@ export function simulateElapsedTime(
   const events: SimulationEvent[] = [];
   let offlineClamped = false;
   let offlineHazardSeen = false;
+  const tankId = tank.id;
+  const pushStampedEvent = (event: SimulationEvent, occurredAt: string): void => {
+    events.push({
+      ...event,
+      tankId: event.tankId ?? tankId,
+      occurredAt: event.occurredAt ?? occurredAt,
+    });
+  };
 
   if (elapsedSeconds < 1) {
     tank.lastSimulatedAt = nowIso;
-    return { tank, events, elapsedSeconds: 0, offlineClamped: false };
+    return {
+      tank,
+      events,
+      elapsedSeconds: 0,
+      offlineClamped: false,
+      offlineCatchup: options.isOfflineCatchup,
+    };
   }
 
   const seed =
@@ -91,20 +106,26 @@ export function simulateElapsedTime(
     tank = stepNitrogenAndBiology(tank, dtHours, currentMs);
     if (!wasCycled && tank.chemistry.isCycled) {
       wasCycled = true;
-      events.push({
-        type: 'TANK_CYCLED',
-        message: `${tank.name} has finished cycling! TAN and NO2 are now safely processed.`,
-      });
+      pushStampedEvent(
+        {
+          type: 'TANK_CYCLED',
+          message: `${tank.name} has finished cycling! TAN and NO2 are now safely processed.`,
+        },
+        stepIso,
+      );
     }
 
     // 2. Chemistry, evaporation, active soil CEC, aragonite, climate
     const chemistryRes = stepChemistryAndClimate(tank, dtHours, currentMs);
     tank = chemistryRes.tank;
     if (chemistryRes.soilJustExhausted) {
-      events.push({
-        type: 'SOIL_EXHAUSTED',
-        message: `${tank.name}'s active aquasoil buffer is exhausted! Perform a UGF Hot-Swap or Substrate Reset soon.`,
-      });
+      pushStampedEvent(
+        {
+          type: 'SOIL_EXHAUSTED',
+          message: `${tank.name}'s active aquasoil buffer is exhausted! Perform a UGF Hot-Swap or Substrate Reset soon.`,
+        },
+        stepIso,
+      );
     }
 
     // 3. Shrimp health, stress, Emerson NH3, WROD, mortality (respecting Offline Safety Cap)
@@ -116,7 +137,9 @@ export function simulateElapsedTime(
       rng,
     );
     tank = healthRes.tank;
-    events.push(...healthRes.events);
+    for (const ev of healthRes.events) {
+      pushStampedEvent(ev, stepIso);
+    }
     if (healthRes.clampedOffline) {
       offlineClamped = true;
     }
@@ -139,12 +162,15 @@ export function simulateElapsedTime(
         const ageHours = (currentMs - Date.parse(s.bornAt)) / 3_600_000;
         if (ageHours >= sp.maturationHours) {
           s.lifeStage = 'adult';
-          events.push({
-            type: 'SHRIMP_MATURED',
-            shrimpId: s.id,
-            speciesId: s.speciesId,
-            message: `A ${sp.displayName} ${sp.hatchlingType === 'planktonic_zoea' ? 'larva' : 'shrimplet'} matured into an adult!`,
-          });
+          pushStampedEvent(
+            {
+              type: 'SHRIMP_MATURED',
+              shrimpId: s.id,
+              speciesId: s.speciesId,
+              message: `A ${sp.displayName} ${sp.hatchlingType === 'planktonic_zoea' ? 'larva' : 'shrimplet'} matured into an adult!`,
+            },
+            stepIso,
+          );
         }
         continue;
       }
@@ -188,12 +214,15 @@ export function simulateElapsedTime(
             newlyHatched.push(offspring);
             if (isWhimsicalMutation) {
               const wSp = getSpeciesDef(offspring.speciesId);
-              events.push({
-                type: 'WHIMSICAL_MUTATION',
-                shrimpId: offspring.id,
-                speciesId: offspring.speciesId,
-                message: `Rare whimsical mutation! A ${wSp?.displayName ?? offspring.speciesId} hatched!`,
-              });
+              pushStampedEvent(
+                {
+                  type: 'WHIMSICAL_MUTATION',
+                  shrimpId: offspring.id,
+                  speciesId: offspring.speciesId,
+                  message: `Rare whimsical mutation! A ${wSp?.displayName ?? offspring.speciesId} hatched!`,
+                },
+                stepIso,
+              );
             }
           }
 
@@ -206,12 +235,15 @@ export function simulateElapsedTime(
                 : actualHatched === 1
                   ? 'shrimplet'
                   : 'shrimplets';
-            events.push({
-              type: 'SHRIMP_HATCHED',
-              shrimpId: s.id,
-              speciesId: s.speciesId,
-              message: `${s.nickname ?? sp.displayName} hatched ${actualHatched} ${hatchWord}!`,
-            });
+            pushStampedEvent(
+              {
+                type: 'SHRIMP_HATCHED',
+                shrimpId: s.id,
+                speciesId: s.speciesId,
+                message: `${s.nickname ?? sp.displayName} hatched ${actualHatched} ${hatchWord}!`,
+              },
+              stepIso,
+            );
           }
           continue;
         }
@@ -255,12 +287,15 @@ export function simulateElapsedTime(
             s.berriedUntil = new Date(
               currentMs + sp.gestationHours * 3_600_000,
             ).toISOString();
-            events.push({
-              type: 'SHRIMP_BERRIED',
-              shrimpId: s.id,
-              speciesId: s.speciesId,
-              message: `${s.nickname ?? sp.displayName} molted (breeding zoomies!) and is now berried!`,
-            });
+            pushStampedEvent(
+              {
+                type: 'SHRIMP_BERRIED',
+                shrimpId: s.id,
+                speciesId: s.speciesId,
+                message: `${s.nickname ?? sp.displayName} molted (breeding zoomies!) and is now berried!`,
+              },
+              stepIso,
+            );
             // Healthy shed exuvia remains in-tank for calcium recycling.
             const bounds = vessel?.bounds ?? DEFAULT_VESSEL_BOUNDS;
             tank.exuviae.push({
@@ -283,10 +318,13 @@ export function simulateElapsedTime(
 
   if (offlineClamped || offlineHazardSeen) {
     tank.loginGraceUntil = new Date(endMs + POST_LOGIN_GRACE_MINUTES * 60_000).toISOString();
-    events.push({
-      type: 'OFFLINE_SAFETY_CLAMPED',
-      message: `${tank.name} hit critical conditions while you were away — Offline Safety Cap protected your colony (${POST_LOGIN_GRACE_MINUTES}m active grace window). Test water & act soon!`,
-    });
+    pushStampedEvent(
+      {
+        type: 'OFFLINE_SAFETY_CLAMPED',
+        message: `${tank.name} hit critical conditions while you were away — Offline Safety Cap protected your colony (${POST_LOGIN_GRACE_MINUTES}m active grace window). Test water & act soon!`,
+      },
+      nowIso,
+    );
   }
 
   // Round chemistry numbers cleanly for storage
@@ -298,6 +336,7 @@ export function simulateElapsedTime(
     events,
     elapsedSeconds,
     offlineClamped,
+    offlineCatchup: options.isOfflineCatchup,
   };
 }
 

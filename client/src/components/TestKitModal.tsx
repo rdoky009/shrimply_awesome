@@ -63,7 +63,8 @@ export function TestKitModal({
   const tdsText = r.tds ? formatTdsReading(r.tds.value, true) : '—';
 
   return (
-    <Modal title={`Water Testing Bench — ${tank.name}`} onClose={onClose} size="wide">
+    <Modal title="Water Testing Bench" onClose={onClose} size="wide">
+      <p className="modal-subtitle">{tank.name}</p>
       <div className="vial-tray">
         {[
           { label: 'TAN', color: tanColor(r.ammonia?.value), filled: Boolean(r.ammonia), text: r.ammonia ? `${r.ammonia.value} ppm` : '—' },
@@ -94,7 +95,7 @@ export function TestKitModal({
       </div>
 
       {derivedNh3 !== null && (
-        <p className={derivedNh3 >= NH3_ACUTE_THRESHOLD ? 'text-danger' : 'muted-note'}>
+        <p className={derivedNh3 >= NH3_ACUTE_THRESHOLD ? 'alert-danger' : 'nh3-note'}>
           <strong>Computed Un-Ionized NH₃ (Emerson equilibrium):</strong>{' '}
           {derivedNh3.toFixed(4)} mg/L{' '}
           {derivedNh3 >= NH3_SEVERE_THRESHOLD

@@ -71,3 +71,19 @@ Read the relevant spec before making design or implementation decisions:
   - `npm run migrate` — Applies pending SQL migrations in `server/migrations/` (requires `DATABASE_URL` in `server/.env`)
 - **Type Safety:** Strict TypeScript (`"strict": true`, `"noUncheckedIndexedAccess": true`) across all packages. Avoid `any`.
 - **Migrations:** All PostgreSQL schema changes must go through versioned SQL migrations in `server/migrations/` (never ad-hoc manual table edits).
+
+---
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in this repo's GitHub Issues and are managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Five canonical labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context layout: one `GLOSSARY.md` at the repo root plus `docs/adr/`. See `docs/agents/domain.md`.

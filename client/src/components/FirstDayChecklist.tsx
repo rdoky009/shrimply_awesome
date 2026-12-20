@@ -4,6 +4,7 @@ import {
   isFirstDayComplete,
   type FirstDayTaskId,
 } from '../utils/firstDayChecklist';
+import { ChecklistIcon } from './icons';
 
 interface FirstDayChecklistProps {
   completedTaskIds: readonly FirstDayTaskId[];
@@ -16,7 +17,7 @@ export function FirstDayChecklist({
   hidden,
   onDismiss,
 }: FirstDayChecklistProps) {
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(true);
   const panelId = useId();
 
   if (hidden) return null;
@@ -29,6 +30,9 @@ export function FirstDayChecklist({
     <section className="first-day" aria-label="First Day beginner checklist">
       <div className="first-day-header">
         <div className="first-day-title-group">
+          <span className="section-icon" aria-hidden="true">
+            <ChecklistIcon size={15} />
+          </span>
           <strong className="first-day-title">FIRST DAY</strong>
           <span className="first-day-summary">
             {doneCount} / {FIRST_DAY_TASKS.length}
@@ -44,6 +48,20 @@ export function FirstDayChecklist({
         >
           {collapsed ? 'Show' : 'Hide'}
         </button>
+      </div>
+
+      <div
+        className="first-day-progress"
+        role="progressbar"
+        aria-label="First Day checklist progress"
+        aria-valuemin={0}
+        aria-valuemax={FIRST_DAY_TASKS.length}
+        aria-valuenow={doneCount}
+      >
+        <div
+          className="first-day-progress-fill"
+          style={{ width: `${(doneCount / FIRST_DAY_TASKS.length) * 100}%` }}
+        />
       </div>
 
       {!collapsed && (

@@ -7,14 +7,18 @@ import {
   getEquipmentDef,
   getSpeciesDef,
   getVesselDef,
+  type ShrimpEntity,
   type TankSnapshot,
 } from '@shrimply/shared';
 import {
+  getCanvasEffectDurationSec,
   renderTankCanvas,
   type BubbleParticle,
+  type CanvasEffectKind,
   type ClickPulse,
   type ShrimpVisualPose,
 } from '../game/renderer';
+import { chooseIdleBehavior, computeStartleTarget } from '../game/shrimpBehavior';
 import { computeWaterlineY, pointToAlgaeCell } from '../game/tankGeometry';
 
 export type ActiveTool = 'net' | 'feed' | 'scrape';
@@ -36,6 +40,7 @@ interface UseTankCanvasOptions {
   onFeedAt: (x: number, y: number) => void;
   onEatPellet: (pelletId: string, shrimpId: string) => void;
   onScrapeAlgae: () => void;
+  pourEffectNonce?: number;
 }
 
 export function useTankCanvas({
@@ -46,6 +51,7 @@ export function useTankCanvas({
   onFeedAt,
   onEatPellet,
   onScrapeAlgae,
+  pourEffectNonce = 0,
 }: UseTankCanvasOptions) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const posesRef = useRef<Map<string, ShrimpVisualPose>>(new Map());
@@ -55,6 +61,7 @@ export function useTankCanvas({
   const hoveredShrimpIdRef = useRef<string | null>(null);
   const toolRef = useRef<ActiveTool>(activeTool);
   const lastScrapeMsRef = useRef(0);
+  const lastStartleMsRef = useRef(0);
   const draggingRef = useRef(false);
   const pendingTapRef = useRef<PendingTap | null>(null);
   const scrapedCellsRef = useRef<Set<number>>(new Set());
@@ -91,6 +98,12 @@ export function useTankCanvas({
       mediaQuery.removeEventListener('change', onChange);
     };
   }, []);
+
+  useEffect(() => {
+    if (!pourEffectNonce || reducedMotionRef.current) return;
+    pulsesRef.current.push({ x: 0, y: 0, kind: 'pour', ageSec: 0 });
+    if (pulsesRef.current.length > 16) pulsesRef.current.shift();
+  }, [pourEffectNonce]);
 
   useEffect(() => {
     let rafId = 0;
@@ -179,7 +192,9 @@ export function useTankCanvas({
       for (let i = pulsesRef.current.length - 1; i >= 0; i--) {
         const pulse = pulsesRef.current[i]!;
         pulse.ageSec += dt;
-        if (pulse.ageSec >= 0.5) pulsesRef.current.splice(i, 1);
+        if (pulse.ageSec >= getCanvasEffectDurationSec(pulse.kind)) {
+          pulsesRef.current.splice(i, 1);
+        }
       }
 
       updateVisualPoses(
@@ -228,6 +243,53 @@ export function useTankCanvas({
     return closestId;
   }
 
+  function addPulse(kind: CanvasEffectKind, x: number, y: number, cap = 12): void {
+    if (reducedMotionRef.current) return;
+    pulsesRef.current.push({ x, y, kind, ageSec: 0 });
+    if (pulsesRef.current.length > cap) pulsesRef.current.shift();
+  }
+
+  function triggerStartleAt(
+    currentTank: TankSnapshot,
+    x: number,
+    y: number,
+    radius = 24,
+  ): void {
+    if (reducedMotionRef.current) return;
+    const now = Date.now();
+    if (now - lastStartleMsRef.current < 90) return;
+    lastStartleMsRef.current = now;
+    const vessel = getVesselDef(currentTank.vesselId);
+    const b = vessel?.bounds ?? DEFAULT_VESSEL_BOUNDS;
+    const minX = b.x + 12;
+    const maxX = b.x + b.width - 12;
+    const minY = b.waterlineY + 14;
+    const maxY = b.substrateY - 5;
+    for (const shrimp of currentTank.shrimp) {
+      if (shrimp.status === 'dead') continue;
+      if (shrimp.acclimatingUntil && Date.parse(shrimp.acclimatingUntil) > now) continue;
+      const pose = posesRef.current.get(shrimp.id);
+      if (!pose) continue;
+      if (Math.hypot(pose.x - x, pose.y - y) > radius) continue;
+      const target = computeStartleTarget({
+        x: pose.x,
+        y: pose.y,
+        pointerX: x,
+        pointerY: y,
+        minX,
+        maxX,
+        minY,
+        maxY,
+        distance: 20,
+      });
+      pose.targetX = target.x;
+      pose.targetY = target.y;
+      pose.mode = 'startle';
+      pose.modeTimer = 0.45;
+      pose.waitTimer = 0;
+    }
+  }
+
   function scrubAlgaeAt(currentTank: TankSnapshot, x: number, y: number): void {
     const vessel = getVesselDef(currentTank.vesselId);
     const b = vessel?.bounds ?? DEFAULT_VESSEL_BOUNDS;
@@ -239,10 +301,8 @@ export function useTankCanvas({
     scrapedCellsRef.current.add(cellKey);
     if (newlyScrubbed) {
       scrapeVersionRef.current += 1;
-      if (!reducedMotionRef.current) {
-        pulsesRef.current.push({ x, y, kind: 'scrape', ageSec: 0 });
-        if (pulsesRef.current.length > 12) pulsesRef.current.shift();
-      }
+      addPulse('scrape', x, y);
+      triggerStartleAt(currentTank, x, y, 18);
     }
 
     const now = Date.now();
@@ -253,17 +313,24 @@ export function useTankCanvas({
   }
 
   function performTapAction(x: number, y: number, radius = 14): void {
+    const currentTank = tankRef.current;
     if (toolRef.current === 'feed') {
-      if (!reducedMotionRef.current) {
-        pulsesRef.current.push({ x, y, kind: 'feed', ageSec: 0 });
-        if (pulsesRef.current.length > 8) pulsesRef.current.shift();
-      }
+      addPulse('feed', x, y, 10);
+      addPulse('ripple', x, y, 12);
       onFeedAt(Math.round(x), Math.round(y));
+      if (currentTank) triggerStartleAt(currentTank, x, y);
       return;
     }
 
-    // Net / Inspect mode: hit-test nearest shrimp
-    onSelectShrimp(findShrimpAt(x, y, radius));
+    // Net / Inspect mode: hit-test nearest shrimp before any startle dart begins
+    const selectedId = findShrimpAt(x, y, radius);
+    onSelectShrimp(selectedId);
+    if (selectedId) {
+      const pose = posesRef.current.get(selectedId);
+      if (pose) addPulse('net', pose.x, pose.y, 10);
+    }
+    addPulse('ripple', x, y, 12);
+    if (currentTank) triggerStartleAt(currentTank, x, y, 22);
   }
 
   function handlePointerDown(e: React.PointerEvent<HTMLCanvasElement>): void {
@@ -356,6 +423,146 @@ function updateVisualPoses(
   const minY = b.waterlineY + 14;
   const maxY = b.substrateY - 5;
 
+  const rand = (min: number, max: number): number => min + Math.random() * (max - min);
+  const clamp = (value: number, min: number, max: number): number =>
+    Math.max(min, Math.min(max, value));
+
+  const decorItems = tank.decor;
+  const hidingDecor = decorItems.filter((d) => getDecorItem(d.itemId)?.isHidingSpot);
+
+  const pickDecor = (preferHiding: boolean) => {
+    const pool = preferHiding && hidingDecor.length > 0 ? hidingDecor : decorItems;
+    if (pool.length === 0) return null;
+    return pool[Math.floor(Math.random() * pool.length)] ?? pool[0] ?? null;
+  };
+
+  const pickClusterAnchor = (preferHiding: boolean): { x: number; y: number } => {
+    const decor = pickDecor(preferHiding);
+    if (decor) {
+      return {
+        x: clamp(decor.x, minX, maxX),
+        y: clamp(decor.y + 6, minY, maxY),
+      };
+    }
+    return {
+      x: clamp(b.x + b.width * 0.5 + rand(-b.width * 0.22, b.width * 0.22), minX, maxX),
+      y: maxY - 4,
+    };
+  };
+
+  const pickGrazeTarget = (s: ShrimpEntity): { x: number; y: number } => {
+    if (s.lifeStage === 'shrimplet') {
+      const anchor = pickClusterAnchor(true);
+      return {
+        x: clamp(anchor.x + rand(-14, 14), minX, maxX),
+        y: clamp(anchor.y + rand(-4, 8), minY, maxY),
+      };
+    }
+    if (s.isBerried) {
+      const anchor = pickDecor(true);
+      if (anchor) {
+        return {
+          x: clamp(anchor.x + rand(-12, 12), minX, maxX),
+          y: clamp(anchor.y + rand(2, 10), minY, maxY),
+        };
+      }
+      return { x: rand(minX, maxX), y: maxY - rand(0, 12) };
+    }
+    const decor = Math.random() < 0.4 ? pickDecor(false) : null;
+    if (decor) {
+      return {
+        x: clamp(decor.x + rand(-14, 14), minX, maxX),
+        y: clamp(decor.y + rand(4, 12), minY, maxY),
+      };
+    }
+    return { x: rand(minX, maxX), y: maxY - rand(0, 6) };
+  };
+
+  const pickRoamTarget = (s: ShrimpEntity): { x: number; y: number } => {
+    const sp = getSpeciesDef(s.speciesId);
+    const isPlanktonic =
+      s.lifeStage === 'shrimplet' && sp?.hatchlingType === 'planktonic_zoea';
+    if (isPlanktonic) {
+      return {
+        x: rand(minX, maxX),
+        y: minY + Math.random() * Math.max(12, (maxY - minY) * 0.65),
+      };
+    }
+    if (s.isBerried) {
+      const decor = pickDecor(true);
+      if (decor) {
+        return {
+          x: clamp(decor.x + rand(-12, 12), minX, maxX),
+          y: clamp(decor.y + rand(4, 10), minY, maxY),
+        };
+      }
+      return { x: rand(minX, maxX), y: maxY - rand(0, 12) };
+    }
+    if (s.lifeStage === 'shrimplet') {
+      const anchor = pickClusterAnchor(false);
+      return {
+        x: clamp(anchor.x + rand(-20, 20), minX, maxX),
+        y: clamp(anchor.y + rand(-8, 10), minY, maxY),
+      };
+    }
+    return { x: rand(minX, maxX), y: maxY - Math.random() * 38 };
+  };
+
+  const pickHideTarget = (): { x: number; y: number } => {
+    const decor = hidingDecor[0] ?? null;
+    const hideX = decor ? decor.x : b.x + 18;
+    const hideY = decor ? Math.min(maxY, decor.y + 4) : maxY - 4;
+    return {
+      x: clamp(hideX + rand(-8, 8), minX, maxX),
+      y: clamp(hideY + rand(-4, 4), minY, maxY),
+    };
+  };
+
+  const setBehavior = (pose: ShrimpVisualPose, s: ShrimpEntity): void => {
+    const sp = getSpeciesDef(s.speciesId);
+    const isPlanktonic =
+      s.lifeStage === 'shrimplet' && sp?.hatchlingType === 'planktonic_zoea';
+    const mode = chooseIdleBehavior(Math.random, {
+      isShrimplet: s.lifeStage === 'shrimplet',
+      isBerried: s.isBerried,
+      isPlanktonic,
+    });
+    if (mode === 'rest') {
+      pose.mode = 'rest';
+      pose.targetX = pose.x;
+      pose.targetY = pose.y;
+      pose.waitTimer = rand(1.2, 3.4);
+      return;
+    }
+    if (mode === 'graze') {
+      pose.mode = 'graze';
+      const target = pickGrazeTarget(s);
+      pose.targetX = target.x;
+      pose.targetY = target.y;
+      pose.waitTimer = 0;
+      return;
+    }
+    pose.mode = 'roam';
+    const target = pickRoamTarget(s);
+    pose.targetX = target.x;
+    pose.targetY = target.y;
+    pose.waitTimer = 0;
+  };
+
+  const movePose = (pose: ShrimpVisualPose, speed: number, delta: number): number => {
+    const dx = pose.targetX - pose.x;
+    const dy = pose.targetY - pose.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist <= 0.001) return dist;
+    const step = Math.min(dist, speed * delta);
+    pose.x += (dx / dist) * step;
+    pose.y += (dy / dist) * step;
+    if (Math.abs(dx) > 0.3) {
+      pose.facing = dx > 0 ? 'right' : 'left';
+    }
+    return dist;
+  };
+
   // Prune removed shrimp
   const aliveIds = new Set(tank.shrimp.map((s) => s.id));
   for (const id of poses.keys()) {
@@ -376,74 +583,144 @@ function updateVisualPoses(
         targetX: startX,
         targetY: startY,
         waitTimer: Math.random() * 1.5,
+        mode: 'roam',
+        modeTimer: 0,
+        phase: Math.random() * Math.PI * 2,
       };
       poses.set(s.id, pose);
     }
 
     if (s.status === 'dead') {
       pose.y = maxY;
+      pose.mode = 'rest';
+      pose.waitTimer = 0;
       continue;
     }
 
     // Static frame (e.g. reduced motion): poses exist for hit-testing, but nothing drifts.
     if (dt <= 0) continue;
 
-    // Planktonic zoea larvae (Opae Ula) drift suspended in the water column!
     const sp = getSpeciesDef(s.speciesId);
-    const isPlanktonicLarva =
-      s.lifeStage === 'shrimplet' && sp?.hatchlingType === 'planktonic_zoea';
-
-    // Breeding zoomies for adult males when a saddled female is present!
+    const isShrimplet = s.lifeStage === 'shrimplet';
+    const isPlanktonicLarva = isShrimplet && sp?.hatchlingType === 'planktonic_zoea';
     const isZooming = tank.hasActiveZoomies && s.sex === 'male' && s.lifeStage === 'adult';
-    const speed = isZooming ? 38 : isPlanktonicLarva ? 7 : s.lifeStage === 'shrimplet' ? 10 : 16;
+    const isAcclimating = Boolean(s.acclimatingUntil && Date.parse(s.acclimatingUntil) > nowMs);
+    const isStressed = s.status === 'stressed' && !isPlanktonicLarva;
+    const baseSpeed = isPlanktonicLarva ? 7 : isShrimplet ? 10 : 16;
 
-    // Seek nearest food pellet if hungry and not acclimating (yolk-fed larvae do not seek pellets!)
-    const isAcclimating = s.acclimatingUntil !== null && Date.parse(s.acclimatingUntil) > nowMs;
-    const pellet = !isAcclimating && !isPlanktonicLarva ? tank.pellets[0] : undefined;
-    const seekingPellet = Boolean(pellet && s.foodLevel < 85 && !isZooming);
-    if (seekingPellet && pellet) {
-      pose.targetX = pellet.x;
-      pose.targetY = pellet.y - 2;
-    } else if (pose.waitTimer > 0) {
-      pose.waitTimer -= dt;
+    // Startle dart after a tap/tool action nearby
+    if (pose.mode === 'startle') {
+      pose.modeTimer -= dt;
+      const dist = movePose(pose, 40, dt);
+      if (pose.modeTimer <= 0 || dist < 2.5) {
+        pose.mode = 'roam';
+        pose.modeTimer = 0;
+        pose.waitTimer = 0;
+        pose.targetX = pose.x;
+        pose.targetY = pose.y;
+      }
       continue;
     }
 
-    const dx = pose.targetX - pose.x;
-    const dy = pose.targetY - pose.y;
-    const dist = Math.hypot(dx, dy);
-
-    if (seekingPellet && pellet && dist < 3.5) {
-      const lastAte = eatCooldowns.get(pellet.id) ?? 0;
-      if (nowMs - lastAte > 2200) {
-        eatCooldowns.set(pellet.id, nowMs);
-        onEatPellet(pellet.id, s.id);
+    // Breeding zoomies for adult males when a saddled female is present
+    if (isZooming) {
+      if (pose.mode !== 'zoom') {
+        pose.mode = 'zoom';
+        pose.waitTimer = 0;
+        pose.targetX = pose.x;
+        pose.targetY = pose.y;
       }
-      pose.waitTimer = 0.6;
-    } else if (dist < 2.5) {
-      pose.waitTimer = isZooming ? 0.15 : 0.8 + Math.random() * 2.2;
-      if (s.status === 'stressed' && !isPlanktonicLarva) {
-        // Stressed shrimp hide near moss/hiding-spot decor or back-left filter corner
-        const hidingDecor = tank.decor.find((d) => getDecorItem(d.itemId)?.isHidingSpot);
-        const hideX = hidingDecor ? hidingDecor.x : b.x + 18;
-        const hideY = hidingDecor ? Math.min(maxY, hidingDecor.y + 4) : maxY - 4;
-        pose.targetX = Math.max(minX, Math.min(maxX, hideX + (Math.random() * 16 - 8)));
-        pose.targetY = Math.max(minY, Math.min(maxY, hideY + (Math.random() * 8 - 4)));
+      if (pose.waitTimer > 0) {
+        pose.waitTimer -= dt;
+        continue;
+      }
+      const dist = Math.hypot(pose.targetX - pose.x, pose.targetY - pose.y);
+      if (dist < 2.5) {
+        pose.waitTimer = 0.15;
+        pose.targetX = rand(minX, maxX);
+        pose.targetY = rand(minY, maxY);
       } else {
-        pose.targetX = minX + Math.random() * (maxX - minX);
-        pose.targetY = isPlanktonicLarva
-          ? minY + Math.random() * Math.max(12, (maxY - minY) * 0.65)
-          : isZooming
-            ? minY + Math.random() * (maxY - minY)
-            : maxY - Math.random() * (s.lifeStage === 'shrimplet' ? 14 : 38);
+        movePose(pose, 38, dt);
+      }
+      continue;
+    }
+    if (pose.mode === 'zoom') {
+      pose.mode = 'roam';
+      pose.waitTimer = 0;
+      pose.targetX = pose.x;
+      pose.targetY = pose.y;
+    }
+
+    // Stressed shrimp retreat to cover and stay low
+    if (isStressed) {
+      if (pose.mode !== 'hide') {
+        pose.mode = 'hide';
+        pose.waitTimer = 0;
+        const target = pickHideTarget();
+        pose.targetX = target.x;
+        pose.targetY = target.y;
+      }
+      if (pose.waitTimer > 0) {
+        pose.waitTimer -= dt;
+        continue;
+      }
+      const dist = Math.hypot(pose.targetX - pose.x, pose.targetY - pose.y);
+      if (dist < 2.5) {
+        pose.waitTimer = rand(0.8, 2.2);
+      } else {
+        movePose(pose, baseSpeed, dt);
+      }
+      continue;
+    }
+    if (pose.mode === 'hide') {
+      pose.mode = 'roam';
+      pose.waitTimer = 0;
+      pose.targetX = pose.x;
+      pose.targetY = pose.y;
+    }
+
+    // Pellet seeking overrides idle grazing/resting when hungry
+    const pellet = !isAcclimating && !isPlanktonicLarva ? tank.pellets[0] : undefined;
+    const seekingPellet = Boolean(pellet && s.foodLevel < 85);
+    if (seekingPellet && pellet) {
+      pose.targetX = pellet.x;
+      pose.targetY = pellet.y - 2;
+      const dist = Math.hypot(pose.targetX - pose.x, pose.targetY - pose.y);
+      if (dist < 3.5) {
+        pose.mode = 'graze';
+        const lastAte = eatCooldowns.get(pellet.id) ?? 0;
+        if (nowMs - lastAte > 2200) {
+          eatCooldowns.set(pellet.id, nowMs);
+          onEatPellet(pellet.id, s.id);
+        }
+        pose.waitTimer = 0.6;
+      } else {
+        pose.mode = 'roam';
+        movePose(pose, baseSpeed, dt);
+      }
+      continue;
+    }
+
+    if (pose.waitTimer > 0) {
+      pose.waitTimer -= dt;
+      continue;
+    }
+    if (pose.mode === 'rest' || pose.mode === 'graze') {
+      setBehavior(pose, s);
+      if (pose.mode === 'rest') continue;
+    }
+
+    const dist = Math.hypot(pose.targetX - pose.x, pose.targetY - pose.y);
+    if (dist < 2.5) {
+      if (pose.mode === 'graze') {
+        pose.waitTimer = rand(1.4, 4.2);
+        pose.targetX = pose.x;
+        pose.targetY = pose.y;
+      } else {
+        setBehavior(pose, s);
       }
     } else {
-      const step = Math.min(dist, speed * dt);
-      pose.x += (dx / dist) * step;
-      pose.y += (dy / dist) * step;
-      if (Math.abs(dx) > 0.3) {
-        pose.facing = dx > 0 ? 'right' : 'left';
-      }
+      movePose(pose, baseSpeed, dt);
     }
   }
 

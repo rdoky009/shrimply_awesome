@@ -14,9 +14,9 @@ export interface AssetSpec {
   height: number;
   frames?: number;
   placeholder: {
-    shape: 'rect' | 'circle' | 'rounded' | 'triangle';
     color: string;
     accentColor?: string;
+    mask?: readonly string[];
   };
 }
 
@@ -51,9 +51,9 @@ for (const [key, placeholder] of Object.entries(PLACEHOLDER_SPECS)) {
     height: placeholder.height,
     frames: placeholder.frames,
     placeholder: {
-      shape: placeholder.shape,
       color: placeholder.color,
       ...(placeholder.accentColor ? { accentColor: placeholder.accentColor } : {}),
+      ...(placeholder.mask ? { mask: placeholder.mask } : {}),
     },
   });
 }
@@ -64,7 +64,21 @@ const FALLBACK_ASSET: AssetSpec = {
   key: 'fallback',
   width: 10,
   height: 10,
-  placeholder: { shape: 'rect', color: '#E07A5F' },
+  placeholder: {
+    color: '#E07A5F',
+    mask: [
+      '..........',
+      '.bbbbbbbb.',
+      '.b......b.',
+      '.b.bbbb.b.',
+      '.b....b.b.',
+      '.b...b..b.',
+      '.b..b...b.',
+      '.b......b.',
+      '.bbbbbbbb.',
+      '..........',
+    ],
+  },
 };
 
 export function getAssetSpec(key: string): AssetSpec {

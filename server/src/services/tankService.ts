@@ -10,6 +10,7 @@ import {
   type CommissionTankRequest,
   type RackResponse,
   type SimulationEvent,
+  type TankCatchUpMeta,
   type TankDetailResponse,
   type TankState,
 } from '@shrimply/shared';
@@ -41,7 +42,11 @@ export async function catchUpUserTanks(
   userId: string,
   nowIso: string,
   options?: { isActive?: boolean },
-): Promise<{ tanks: TankState[]; events: SimulationEvent[] }> {
+): Promise<{
+  tanks: TankState[];
+  events: SimulationEvent[];
+  catchUp: TankCatchUpMeta[];
+}> {
   const idRes = await client.query<{ id: string }>(
     `SELECT id FROM tanks WHERE user_id = $1 ORDER BY rack_slot ASC`,
     [userId],
@@ -49,16 +54,29 @@ export async function catchUpUserTanks(
 
   const tanks: TankState[] = [];
   const events: SimulationEvent[] = [];
+  const catchUp: TankCatchUpMeta[] = [];
   for (const row of idRes.rows) {
     const sim = await loadAndSimulateTank(client, row.id, userId, nowIso, {
       isActive: options?.isActive === true,
     });
     await persistTankState(client, sim.tank);
     await recordJournalDiscoveries(client, userId, sim.tank.shrimp);
-    events.push(...sim.events);
+    for (const event of sim.events) {
+      events.push({
+        ...event,
+        tankId: event.tankId ?? row.id,
+        occurredAt: event.occurredAt ?? nowIso,
+      });
+    }
+    catchUp.push({
+      tankId: row.id,
+      elapsedSeconds: sim.elapsedSeconds,
+      offlineCatchup: sim.offlineCatchup === true,
+      offlineClamped: sim.offlineClamped,
+    });
     tanks.push(sim.tank);
   }
-  return { tanks, events };
+  return { tanks, events, catchUp };
 }
 
 export async function listUserTanks(
@@ -69,10 +87,11 @@ export async function listUserTanks(
   const nowMs = Date.parse(nowIso);
 
   return withTransaction(async (client) => {
-    const { tanks, events } = await catchUpUserTanks(client, userId, nowIso, options);
+    const { tanks, events, catchUp } = await catchUpUserTanks(client, userId, nowIso, options);
     const summaries = tanks.map((tank) => toTankSummary(tank, nowMs));
+    const tankSnapshots = tanks.map((tank) => toTankSnapshot(tank));
     const user = await getUserProfile(client, userId, nowMs);
-    return { user, tanks: summaries, events };
+    return { user, tanks: summaries, tankSnapshots, events, catchUp };
   });
 }
 
@@ -95,7 +114,19 @@ export async function getTankDetail(
     return {
       user,
       tank: toTankSnapshot(sim.tank),
-      events: sim.events,
+      events: sim.events.map((event) => ({
+        ...event,
+        tankId: event.tankId ?? tankId,
+        occurredAt: event.occurredAt ?? nowIso,
+      })),
+      catchUp: [
+        {
+          tankId,
+          elapsedSeconds: sim.elapsedSeconds,
+          offlineCatchup: sim.offlineCatchup === true,
+          offlineClamped: sim.offlineClamped,
+        },
+      ],
     };
   });
 }
@@ -157,6 +188,8 @@ export async function commissionNewTank(
         {
           type: 'TANK_COMMISSIONED',
           message: `Commissioned ${newTank.name} (Uncycled)! Install a filter and dose Ammonia or Seed Sponge to cycle.`,
+          tankId: newTank.id,
+          occurredAt: nowIso,
         },
       ],
     };

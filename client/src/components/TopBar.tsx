@@ -67,10 +67,26 @@ export function TopBar({
 
   const roomBadges = user ? (
     <>
-      {user.hasRodiUnit && <span className="badge badge-owned">RO/DI</span>}
-      {user.hasTdsPen && <span className="badge badge-tool">TDS PEN</span>}
-      {user.hasDripKit && <span className="badge badge-tool">DRIP KIT</span>}
-      {user.hasRefractometer && <span className="badge badge-tool">REFRACT</span>}
+      {user.hasRodiUnit && (
+        <span className="badge badge-owned" title="Under-Sink RO/DI Unit owned">
+          RO/DI
+        </span>
+      )}
+      {user.hasTdsPen && (
+        <span className="badge badge-tool" title="Digital TDS Pen owned">
+          TDS
+        </span>
+      )}
+      {user.hasDripKit && (
+        <span className="badge badge-tool" title="Drip Acclimation Kit owned">
+          DRIP
+        </span>
+      )}
+      {user.hasRefractometer && (
+        <span className="badge badge-tool" title="Optical Refractometer owned">
+          SG
+        </span>
+      )}
     </>
   ) : null;
 
@@ -140,8 +156,13 @@ export function TopBar({
             <button type="button" className="btn-small" onClick={onOpenJournal}>
               Journal
             </button>
-            <button type="button" className="btn-small btn-signout" onClick={onLogout}>
-              {user.username} (Sign Out)
+            <button
+              type="button"
+              className="btn-small btn-signout"
+              onClick={onLogout}
+              title={`Sign out @${user.username}`}
+            >
+              Sign Out
             </button>
           </div>
 
@@ -193,8 +214,9 @@ export function TopBar({
                   type="button"
                   className="btn-small btn-signout top-menu-signout"
                   onClick={() => runMenuAction(onLogout)}
+                  aria-label={`Sign out ${user.username}`}
                 >
-                  Sign Out ({user.username})
+                  Sign Out
                 </button>
               </div>
             </div>

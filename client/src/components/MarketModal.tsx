@@ -72,11 +72,12 @@ export function MarketModal({
 
   return (
     <Modal
-      title={`Breeder Market — Selling from ${tank.name}`}
+      title="Breeder Market"
       onClose={onClose}
       closeOnBackdrop={false}
       size="xl"
     >
+      <p className="modal-subtitle">Selling from {tank.name}</p>
       {market.canTriggerRescue && (
         <div className="alert-warning">
           <strong>Low Cash &amp; Empty Colonies!</strong> Trigger your free LFS Starter Rescue for

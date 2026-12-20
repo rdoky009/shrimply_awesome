@@ -11,13 +11,20 @@ import {
   getVesselDef,
   hasOrangeEyes,
   type EquipmentSlot,
-  type HatStyle,
   type ShrimpEntity,
   type TankSnapshot,
   type VesselBounds,
 } from '@shrimply/shared';
 import { spriteLoader, type LoadedAsset } from '../assets/SpriteLoader';
+import { SHRIMPLET_PLACEHOLDER_MASK } from '../assets/assetPlaceholders';
+import {
+  desaturateHexToRgba,
+  drawPlaceholderMask,
+  drawPlaceholderMaskTiled,
+  hexToRgba,
+} from '../assets/placeholderRenderer';
 import { PIXEL_FONT_HEIGHT, drawPixelTag } from './pixelFont';
+import type { ShrimpBehaviorMode } from './shrimpBehavior';
 import { ALGAE_CELL_SIZE, algaeCellKey, computeWaterlineY } from './tankGeometry';
 
 export interface ShrimpVisualPose {
@@ -28,6 +35,9 @@ export interface ShrimpVisualPose {
   targetX: number;
   targetY: number;
   waitTimer: number;
+  mode: ShrimpBehaviorMode;
+  modeTimer: number;
+  phase: number;
 }
 
 export interface BubbleParticle {
@@ -36,11 +46,20 @@ export interface BubbleParticle {
   speed: number;
 }
 
+export type CanvasEffectKind = 'feed' | 'scrape' | 'ripple' | 'net' | 'pour';
+
 export interface ClickPulse {
   x: number;
   y: number;
-  kind: 'feed' | 'scrape';
+  kind: CanvasEffectKind;
   ageSec: number;
+}
+
+export const PULSE_BASE_DURATION_SEC = 0.5;
+export const POUR_EFFECT_DURATION_SEC = 1.5;
+
+export function getCanvasEffectDurationSec(kind: CanvasEffectKind): number {
+  return kind === 'pour' ? POUR_EFFECT_DURATION_SEC : PULSE_BASE_DURATION_SEC;
 }
 
 export interface RenderContextState {
@@ -52,70 +71,6 @@ export interface RenderContextState {
   scrapedAlgaeCells?: ReadonlySet<number>;
   pulses?: readonly ClickPulse[];
   timeSec: number;
-}
-
-function parseHexRgb(hex: string): [number, number, number] {
-  const clean = hex.replace('#', '');
-  const r = parseInt(clean.slice(0, 2), 16) || 0;
-  const g = parseInt(clean.slice(2, 4), 16) || 0;
-  const b = parseInt(clean.slice(4, 6), 16) || 0;
-  return [r, g, b];
-}
-
-function hexToRgba(hex: string, alpha: number): string {
-  const [r, g, b] = parseHexRgb(hex);
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
-
-function desaturateHexToRgba(hex: string, amount: number, alpha: number): string {
-  const [r, g, b] = parseHexRgb(hex);
-  const gray = Math.round(r * 0.299 + g * 0.587 + b * 0.114);
-  const nr = Math.round(r + (gray - r) * amount);
-  const ng = Math.round(g + (gray - g) * amount);
-  const nb = Math.round(b + (gray - b) * amount);
-  return `rgba(${nr}, ${ng}, ${nb}, ${alpha})`;
-}
-
-function drawPlaceholderShape(
-  ctx: CanvasRenderingContext2D,
-  placeholder: LoadedAsset['spec']['placeholder'],
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-): void {
-  const { shape, color, accentColor } = placeholder;
-  ctx.fillStyle = color;
-  if (shape === 'circle') {
-    ctx.fillRect(x + 2, y, Math.max(2, w - 4), h);
-    ctx.fillRect(x, y + 2, w, Math.max(2, h - 4));
-    if (accentColor) {
-      ctx.fillStyle = accentColor;
-      ctx.fillRect(x + 3, y + 2, Math.min(3, Math.max(1, w - 6)), 2);
-    }
-    return;
-  }
-  if (shape === 'triangle') {
-    for (let row = 0; row < h; row++) {
-      const inset = Math.floor((row / Math.max(1, h)) * (w / 2));
-      ctx.fillRect(Math.round(x + inset), Math.round(y + row), Math.max(1, w - inset * 2), 1);
-    }
-    return;
-  }
-  if (shape === 'rounded') {
-    ctx.fillRect(x + 1, y, Math.max(1, w - 2), h);
-    ctx.fillRect(x, y + 1, w, Math.max(1, h - 2));
-    if (accentColor) {
-      ctx.fillStyle = accentColor;
-      ctx.fillRect(x + 2, y + 1, Math.max(1, w - 4), 1);
-    }
-    return;
-  }
-  ctx.fillRect(x, y, w, h);
-  if (accentColor) {
-    ctx.fillStyle = accentColor;
-    ctx.fillRect(x, y + Math.max(0, h - 2), w, Math.min(2, h));
-  }
 }
 
 function drawSpriteFrame(
@@ -214,7 +169,7 @@ export function renderTankCanvas(
   }
 
   drawAlgaeAndGlass(ctx, tank, vessel?.assetKey, b, waterY, waterH, scrapedAlgaeCells);
-  drawClickPulses(ctx, pulses ?? []);
+  drawCanvasEffects(ctx, b, waterY, pulses ?? [], timeSec);
   if (acclimatingShrimp.length > 0) {
     drawDripCup(ctx, acclimatingShrimp[0]!, b, timeSec);
   }
@@ -228,21 +183,39 @@ function drawRoomAndLight(
   tank: TankSnapshot,
   b: VesselBounds,
 ): void {
-  ctx.fillStyle = '#E8DFCE';
-  ctx.fillRect(0, 0, VIRTUAL_WIDTH, VIRTUAL_HEIGHT);
+  const shelfY = b.y + b.height;
 
-  // Rack wooden shelf under tank
-  ctx.fillStyle = '#9C7A54';
-  ctx.fillRect(0, b.y + b.height, VIRTUAL_WIDTH, 10);
-  ctx.fillStyle = '#7F5539';
-  ctx.fillRect(0, b.y + b.height + 10, VIRTUAL_WIDTH, VIRTUAL_HEIGHT - (b.y + b.height + 10));
+  // Warm wall backdrop with a soft top light band and faint pixel speckle.
+  ctx.fillStyle = '#EFE7D6';
+  ctx.fillRect(0, 0, VIRTUAL_WIDTH, VIRTUAL_HEIGHT);
+  ctx.fillStyle = 'rgba(255, 252, 244, 0.65)';
+  ctx.fillRect(0, 0, VIRTUAL_WIDTH, 14);
+  ctx.fillStyle = 'rgba(47, 62, 70, 0.05)';
+  for (let py = 16; py < shelfY - 4; py += 18) {
+    const offset = (Math.floor(py / 18) % 2) * 12;
+    for (let px = 10 + offset; px < VIRTUAL_WIDTH - 6; px += 24) {
+      ctx.fillRect(px, py, 2, 2);
+    }
+  }
+
+  // Wooden rack shelf under the tank
+  ctx.fillStyle = '#6E4F35';
+  ctx.fillRect(0, shelfY + 12, VIRTUAL_WIDTH, VIRTUAL_HEIGHT - (shelfY + 12));
+  ctx.fillStyle = '#88613F';
+  ctx.fillRect(0, shelfY + 6, VIRTUAL_WIDTH, 6);
+  ctx.fillStyle = '#B48A60';
+  ctx.fillRect(0, shelfY, VIRTUAL_WIDTH, 6);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+  ctx.fillRect(0, shelfY, VIRTUAL_WIDTH, 1);
+  ctx.fillStyle = 'rgba(31, 42, 48, 0.16)';
+  ctx.fillRect(b.x - 3, shelfY + 2, b.width + 6, 2);
 
   const lightEq = tank.equipment.find((e) => e.slot === 'light');
   if (!lightEq) return;
 
   const lightDef = getEquipmentDef(lightEq.itemId);
   const lightAsset = spriteLoader.getAsset(lightDef?.assetKey ?? 'equip_light_led_basic');
-  ctx.fillStyle = 'rgba(255, 248, 210, 0.28)';
+  ctx.fillStyle = 'rgba(255, 248, 210, 0.22)';
   ctx.fillRect(b.x + 4, b.y - 8, b.width - 8, b.height + 6);
 
   if (lightAsset.image) {
@@ -253,10 +226,10 @@ function drawRoomAndLight(
   } else {
     const lx = Math.round(b.x + b.width * 0.2);
     const lw = Math.round(b.width * 0.6);
-    ctx.fillStyle = lightAsset.spec.placeholder.color;
-    ctx.fillRect(lx, b.y - 9, lw, 4);
-    ctx.fillStyle = lightAsset.spec.placeholder.accentColor ?? '#FFF3B0';
-    ctx.fillRect(Math.round(b.x + b.width * 0.22), b.y - 5, Math.round(b.width * 0.56), 2);
+    if (!drawPlaceholderMaskTiled(ctx, lightAsset.spec.placeholder, lx, b.y - 9, lw, 6)) {
+      ctx.fillStyle = lightAsset.spec.placeholder.color;
+      ctx.fillRect(lx, b.y - 9, lw, 4);
+    }
   }
 }
 
@@ -273,8 +246,18 @@ function drawWaterAndSubstrate(
 
   const tanninStrength = Math.min(0.26, tank.botanicals.length * 0.08);
   const murkiness = Math.max(0, (90 - tank.waterClarity) / 100);
-  ctx.fillStyle = '#CBE6EE';
+
+  // Layered water depth bands keep the pixel look while adding depth.
+  ctx.fillStyle = '#D6ECF2';
   ctx.fillRect(b.x, waterY, b.width, waterH);
+  if (waterH > 0) {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+    ctx.fillRect(b.x, waterY, b.width, Math.min(8, Math.max(2, Math.floor(waterH * 0.08))));
+    ctx.fillStyle = 'rgba(88, 148, 168, 0.12)';
+    ctx.fillRect(b.x, waterY + Math.floor(waterH * 0.45), b.width, waterH - Math.floor(waterH * 0.45));
+    ctx.fillStyle = 'rgba(47, 94, 112, 0.13)';
+    ctx.fillRect(b.x, waterY + Math.floor(waterH * 0.78), b.width, waterH - Math.floor(waterH * 0.78));
+  }
 
   if (tanninStrength > 0) {
     ctx.fillStyle = `rgba(141, 85, 36, ${tanninStrength})`;
@@ -303,17 +286,21 @@ function drawWaterAndSubstrate(
       ctx.drawImage(subAsset.image, 0, 0, drawW, subAsset.image.height, sx, b.substrateY, drawW, subHeight);
     }
   } else {
-    ctx.fillStyle = isExhaustedActive
-      ? (subAsset.spec.placeholder.accentColor ?? '#7A7267')
-      : subAsset.spec.placeholder.color;
-    ctx.fillRect(b.x, b.substrateY, b.width, subHeight);
-
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
-    for (let gx = b.x + 3; gx < b.x + b.width - 3; gx += 6) {
-      for (let gy = b.substrateY + 2; gy < b.y + b.height - 2; gy += 5) {
-        const offset = ((gx + gy) % 3) - 1;
-        ctx.fillRect(gx + offset, gy, 2, 2);
-      }
+    const exhaustedColor = subAsset.spec.placeholder.accentColor ?? '#7A7267';
+    const drewTile = drawPlaceholderMaskTiled(
+      ctx,
+      subAsset.spec.placeholder,
+      b.x,
+      b.substrateY,
+      b.width,
+      subHeight,
+      isExhaustedActive
+        ? { baseColor: exhaustedColor, accentColor: exhaustedColor }
+        : undefined,
+    );
+    if (!drewTile) {
+      ctx.fillStyle = isExhaustedActive ? exhaustedColor : subAsset.spec.placeholder.color;
+      ctx.fillRect(b.x, b.substrateY, b.width, subHeight);
     }
   }
 
@@ -345,15 +332,9 @@ function drawDecorAndBotanicals(
       }
       if (loaded.image) {
         ctx.drawImage(loaded.image, -halfW, -halfH, w, h);
-      } else {
-        drawPlaceholderShape(
-          ctx,
-          loaded.spec.placeholder,
-          -halfW,
-          -halfH,
-          w,
-          h,
-        );
+      } else if (!drawPlaceholderMask(ctx, loaded.spec.placeholder, -halfW, -halfH)) {
+        ctx.fillStyle = loaded.spec.placeholder.color;
+        ctx.fillRect(-halfW, -halfH, w, h);
       }
       ctx.restore();
     }
@@ -371,35 +352,9 @@ function drawDecorAndBotanicals(
 
     if (loaded.image) {
       ctx.drawImage(loaded.image, bx, by, w, h);
-    } else {
-      const color = loaded.spec.placeholder.color;
-      const accent = loaded.spec.placeholder.accentColor ?? color;
-      const variant = def.visualVariant;
-      if (variant === 'alder_cones') {
-        // Cluster of 3 tiny dark cones
-        ctx.fillStyle = color;
-        ctx.fillRect(bx + 1, by + 2, 3, 4);
-        ctx.fillRect(bx + 5, by + 1, 3, 5);
-        ctx.fillRect(bx + 9, by + 2, 3, 4);
-        ctx.fillStyle = accent;
-        ctx.fillRect(bx + 2, by + 3, 1, 2);
-        ctx.fillRect(bx + 6, by + 2, 1, 2);
-      } else if (variant === 'cholla_wood') {
-        // Perforated hollow cholla tube
-        ctx.fillStyle = color;
-        ctx.fillRect(bx, by + 1, w, h - 1);
-        ctx.fillStyle = accent;
-        ctx.fillRect(bx + 2, by + 2, 2, 2);
-        ctx.fillRect(bx + 6, by + 3, 2, 2);
-        ctx.fillRect(bx + 9, by + 2, 2, 2);
-      } else {
-        // Tapered Catappa leaf with center rib
-        ctx.fillStyle = color;
-        ctx.fillRect(bx + 2, by + 1, w - 4, h - 1);
-        ctx.fillRect(bx, by + 2, w, h - 3);
-        ctx.fillStyle = accent;
-        ctx.fillRect(bx + 1, by + 3, w - 2, 1);
-      }
+    } else if (!drawPlaceholderMask(ctx, loaded.spec.placeholder, bx, by)) {
+      ctx.fillStyle = loaded.spec.placeholder.color;
+      ctx.fillRect(bx, by, w, h);
     }
   });
 }
@@ -413,11 +368,9 @@ function drawExuviae(ctx: CanvasRenderingContext2D, tank: TankSnapshot): void {
     const y = Math.round(exuvia.y - h + 1);
     if (exuviaAsset.image) {
       ctx.drawImage(exuviaAsset.image, x, y, w, h);
-    } else {
+    } else if (!drawPlaceholderMask(ctx, exuviaAsset.spec.placeholder, x, y, { alpha: 0.82 })) {
       ctx.fillStyle = exuviaAsset.spec.placeholder.color;
       ctx.fillRect(x + 1, y + 1, w - 2, h - 1);
-      ctx.fillStyle = exuviaAsset.spec.placeholder.accentColor ?? '#C9B79C';
-      ctx.fillRect(x + 2, y + 2, Math.max(1, w - 5), 1);
     }
   }
 }
@@ -440,15 +393,13 @@ function drawPelletsAndBubbles(
     const py = Math.round(startY + (targetY - startY) * sinkProgress);
     const pw = loaded.spec.width;
     const ph = loaded.spec.height;
+    const drawPX = px - Math.floor(pw / 2);
+    const drawPY = py - Math.floor(ph / 2);
     if (loaded.image) {
-      ctx.drawImage(loaded.image, px - Math.floor(pw / 2), py - Math.floor(ph / 2), pw, ph);
-    } else {
+      ctx.drawImage(loaded.image, drawPX, drawPY, pw, ph);
+    } else if (!drawPlaceholderMask(ctx, loaded.spec.placeholder, drawPX, drawPY)) {
       ctx.fillStyle = loaded.spec.placeholder.color;
       ctx.fillRect(px - 2, py - 1, pw, Math.max(2, ph - 2));
-      if (loaded.spec.placeholder.accentColor) {
-        ctx.fillStyle = loaded.spec.placeholder.accentColor;
-        ctx.fillRect(px - 1, py - 1, 2, 1);
-      }
     }
   }
 
@@ -489,43 +440,137 @@ function drawAlgaeAndGlass(
   if (vesselAsset.image) {
     ctx.drawImage(vesselAsset.image, b.x, b.y, b.width, b.height);
   } else {
-    ctx.strokeStyle = vesselAsset.spec.placeholder.accentColor ?? '#2F3E46';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(b.x, b.y, b.width, b.height);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
-    ctx.fillRect(b.x + 3, b.y + 4, 2, b.height - 10);
+    const accent = vesselAsset.spec.placeholder.accentColor ?? '#2F3E46';
+    if (vesselAssetKey === 'vessel_brackish_jar') {
+      // Rounded ecosphere jar: lid, stepped shoulders, glass body, base.
+      ctx.fillStyle = accent;
+      ctx.fillRect(b.x + Math.round(b.width / 2) - 5, b.y, 10, 3);
+      ctx.fillRect(b.x + Math.round(b.width / 2) - 10, b.y + 3, 20, 4);
+      ctx.fillRect(b.x + Math.round(b.width / 2) - 14, b.y + 7, 28, 2);
+      ctx.fillRect(b.x + 5, b.y + 9, 4, 5);
+      ctx.fillRect(b.x + b.width - 9, b.y + 9, 4, 5);
+      ctx.fillRect(b.x + 2, b.y + 14, 3, 5);
+      ctx.fillRect(b.x + b.width - 5, b.y + 14, 3, 5);
+      ctx.fillRect(b.x, b.y + 19, 2, b.height - 25);
+      ctx.fillRect(b.x + b.width - 2, b.y + 19, 2, b.height - 25);
+      ctx.fillRect(b.x + 2, b.y + b.height - 6, b.width - 4, 6);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+      ctx.fillRect(b.x + 6, b.y + 14, 1, Math.max(4, waterH - 20));
+      ctx.fillRect(b.x + 8, b.y + 16, 2, 2);
+    } else {
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(b.x + 1, b.y + 1, b.width - 2, b.height - 2);
+      // Glass glance highlight down the left edge and a crisp top rim.
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+      ctx.fillRect(b.x + 3, b.y + 5, 1, Math.max(4, waterH - 8));
+      ctx.fillRect(b.x + 5, b.y + 5, 2, 2);
+      ctx.fillStyle = accent;
+      ctx.fillRect(b.x + 2, b.y + b.height - 5, b.width - 4, 3);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+      ctx.fillRect(b.x + 3, b.y + 3, b.width - 6, 1);
+    }
   }
 }
 
-const PULSE_DURATION_SEC = 0.5;
-
-function drawClickPulses(
+function drawPixelRing(
   ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  progress: number,
+): void {
+  ctx.fillRect(x - radius, y, 1, 1);
+  ctx.fillRect(x + radius, y, 1, 1);
+  ctx.fillRect(x, y - radius, 1, 1);
+  ctx.fillRect(x, y + radius, 1, 1);
+  if (progress > 0.2) {
+    const diag = Math.max(1, Math.round(radius * 0.7));
+    ctx.fillRect(x - diag, y - diag, 1, 1);
+    ctx.fillRect(x + diag, y - diag, 1, 1);
+    ctx.fillRect(x - diag, y + diag, 1, 1);
+    ctx.fillRect(x + diag, y + diag, 1, 1);
+  }
+  if (progress > 0.55 && radius > 4) {
+    const inner = Math.max(2, radius - 3);
+    ctx.fillRect(x - inner, y - 1, 1, 1);
+    ctx.fillRect(x + inner, y - 1, 1, 1);
+    ctx.fillRect(x - inner, y + 1, 1, 1);
+    ctx.fillRect(x + inner, y + 1, 1, 1);
+  }
+}
+
+function drawCanvasEffects(
+  ctx: CanvasRenderingContext2D,
+  b: VesselBounds,
+  waterY: number,
   pulses: readonly ClickPulse[],
+  timeSec: number,
 ): void {
   for (const pulse of pulses) {
-    if (pulse.ageSec >= PULSE_DURATION_SEC) continue;
-    const progress = pulse.ageSec / PULSE_DURATION_SEC;
-    const radius = 2 + Math.floor(progress * 7);
+    const duration = getCanvasEffectDurationSec(pulse.kind);
+    if (pulse.ageSec >= duration) continue;
+    const progress = pulse.ageSec / duration;
+
+    if (pulse.kind === 'pour') {
+      const fade = progress > 0.78 ? Math.max(0, (1 - progress) / 0.22) : 1;
+      const streamX = Math.round(b.x + b.width * 0.64);
+      const topY = Math.round(b.y - 4);
+      const bottomY = Math.round(waterY + 4);
+      const wave = Math.floor(timeSec * 24) % 2;
+      ctx.fillStyle = `rgba(126, 200, 227, ${0.78 * fade})`;
+      for (let y = topY; y < bottomY; y += 3) {
+        const phase = (Math.floor((y + timeSec * 60) / 3) + wave) % 3;
+        if (phase !== 1) {
+          ctx.fillRect(streamX + (phase === 0 ? -1 : 1), y, 2, 2);
+        }
+      }
+      ctx.fillRect(streamX - 1, topY, 4, 2);
+      const splashRadius = 2 + Math.floor(progress * 9);
+      ctx.fillStyle = `rgba(255, 255, 255, ${0.65 * fade})`;
+      ctx.fillRect(streamX - splashRadius, Math.round(waterY), 2, 1);
+      ctx.fillRect(streamX + splashRadius, Math.round(waterY), 2, 1);
+      ctx.fillRect(
+        streamX,
+        Math.round(waterY) - Math.max(1, Math.floor(progress * 3)),
+        2,
+        1,
+      );
+      continue;
+    }
+
     const x = Math.round(pulse.x);
     const y = Math.round(pulse.y);
-    const color =
+    const radius = (pulse.kind === 'net' ? 3 : 2) + Math.floor(progress * 8);
+
+    if (pulse.kind === 'scrape') {
+      ctx.fillStyle = `rgba(216, 243, 220, ${0.85 * (1 - progress)})`;
+      drawPixelRing(ctx, x, y, radius, progress);
+      ctx.fillStyle = `rgba(82, 183, 136, ${0.9 * (1 - progress)})`;
+      for (let i = 0; i < 4; i += 1) {
+        const dir = i % 2 === 0 ? -1 : 1;
+        const cx = x + dir * (2 + Math.floor(progress * 8) + i * 2);
+        const cy = y + Math.floor(progress * 9) + (i % 2);
+        ctx.fillRect(Math.round(cx), Math.round(cy), 2, 1);
+      }
+      continue;
+    }
+
+    if (pulse.kind === 'net') {
+      ctx.fillStyle = `rgba(255, 248, 210, ${0.95 * (1 - progress)})`;
+      drawPixelRing(ctx, x, y, radius + 1, progress);
+      if (radius > 3) {
+        ctx.fillStyle = `rgba(233, 196, 106, ${0.8 * (1 - progress)})`;
+        drawPixelRing(ctx, x, y, radius - 2, progress);
+      }
+      continue;
+    }
+
+    ctx.fillStyle =
       pulse.kind === 'feed'
         ? `rgba(233, 196, 106, ${1 - progress})`
-        : `rgba(255, 255, 255, ${0.8 * (1 - progress)})`;
-    ctx.fillStyle = color;
-    // Cardinal points of an expanding pixel ring.
-    ctx.fillRect(x - radius, y, 1, 1);
-    ctx.fillRect(x + radius, y, 1, 1);
-    ctx.fillRect(x, y - radius, 1, 1);
-    ctx.fillRect(x, y + radius, 1, 1);
-    if (progress > 0.25) {
-      const diag = Math.max(1, Math.round(radius * 0.7));
-      ctx.fillRect(x - diag, y - diag, 1, 1);
-      ctx.fillRect(x + diag, y - diag, 1, 1);
-      ctx.fillRect(x - diag, y + diag, 1, 1);
-      ctx.fillRect(x + diag, y + diag, 1, 1);
-    }
+        : `rgba(126, 200, 227, ${0.85 * (1 - progress)})`;
+    drawPixelRing(ctx, x, y, radius, progress);
   }
 }
 
@@ -543,13 +588,9 @@ function drawDripCup(
 
   if (cupAsset.image) {
     ctx.drawImage(cupAsset.image, cupX, cupY, cw, ch);
-  } else {
+  } else if (!drawPlaceholderMask(ctx, cupAsset.spec.placeholder, cupX, cupY, { alpha: 0.92 })) {
     ctx.fillStyle = hexToRgba(cupAsset.spec.placeholder.color, 0.85);
     ctx.fillRect(cupX, cupY, cw, ch);
-    ctx.strokeStyle = cupAsset.spec.placeholder.accentColor ?? '#0077B6';
-    ctx.lineWidth = 1;
-    // Offset 1px stroke by 0.5px to keep crisp pixel edges without sub-pixel blur
-    ctx.strokeRect(cupX + 0.5, cupY + 0.5, cw - 1, ch - 1);
   }
 
   // Falling drip drop
@@ -566,7 +607,7 @@ function drawDripCup(
   const miniY = cupY + Math.floor((ch - miniH) / 2) + 2;
   if (cupShrimpAsset.image) {
     drawSpriteFrame(ctx, cupShrimpAsset, miniX, miniY, miniW, miniH, 'right', timeSec);
-  } else {
+  } else if (!drawPlaceholderMask(ctx, cupShrimpAsset.spec.placeholder, miniX, miniY)) {
     ctx.fillStyle = cupShrimpAsset.spec.placeholder.color;
     ctx.fillRect(miniX, miniY + 1, miniW, Math.max(2, miniH - 2));
   }
@@ -588,36 +629,30 @@ function drawInstalledHardware(
     const isHob = variant === 'hob';
     const fy = isHob ? b.y - 4 : b.substrateY - fh;
     drawAssetOrPlaceholder(ctx, loaded, fx, fy, fw, fh, () => {
-      if (isHob) {
-        // Hang-On-Back top box + intake pipe (anchored to the top rim like custom PNGs)
-        ctx.fillStyle = loaded.spec.placeholder.color;
-        ctx.fillRect(fx, fy, fw, 12);
-        ctx.fillStyle = loaded.spec.placeholder.accentColor ?? '#8D99AE';
-        ctx.fillRect(fx + 6, b.y + 8, 4, b.substrateY - b.y - 18);
-      } else if (variant === 'sponge_dual') {
-        // Dual-arm twin sponge cylinders + central uplift tube
-        const isMature = tank.isCycled && tank.biofilm >= 45;
-        ctx.fillStyle = isMature ? '#4B5842' : loaded.spec.placeholder.color;
-        ctx.fillRect(fx, fy + 8, 7, 16);
-        ctx.fillRect(fx + 13, fy + 8, 7, 16);
-        ctx.fillStyle = loaded.spec.placeholder.accentColor ?? '#81B29A';
-        ctx.fillRect(fx + 7, fy + 11, 6, 3);
-        ctx.fillRect(fx + 8, fy - 4, 4, 18);
-      } else if (variant === 'ugf') {
-        // Modular clear acrylic UGF soil box with intake slots + corner uplift
-        ctx.fillStyle = loaded.spec.placeholder.color;
-        ctx.fillRect(fx, fy + 8, fw, 18);
-        ctx.fillStyle = loaded.spec.placeholder.accentColor ?? '#E09F3E';
-        ctx.fillRect(fx + 2, fy + 12, fw - 4, 2);
-        ctx.fillRect(fx + 2, fy + 16, fw - 4, 2);
-        ctx.fillRect(fx + fw - 6, fy - 2, 4, 12);
-      } else {
-        // Basic single sponge filter (olive biofilm tint when mature)
-        const isMature = tank.isCycled && tank.biofilm >= 45;
-        ctx.fillStyle = isMature ? '#535D47' : loaded.spec.placeholder.color;
-        ctx.fillRect(fx + 1, fy + 8, 14, 16);
-        ctx.fillStyle = loaded.spec.placeholder.accentColor ?? '#9A8C98';
-        ctx.fillRect(fx + 6, fy - 4, 4, 14);
+      const ph = loaded.spec.placeholder;
+      if (isHob && ph.mask) {
+        // Hang-on-back box from the mask, with an intake pipe reaching down the tank wall.
+        drawPlaceholderMask(ctx, { ...ph, mask: ph.mask.slice(0, 12) }, fx, fy);
+        const pipeX = fx + 7;
+        const pipeTop = fy + 12;
+        const pipeH = Math.max(6, b.substrateY - pipeTop - 8);
+        ctx.fillStyle = ph.accentColor ?? '#8D99AE';
+        ctx.fillRect(pipeX, pipeTop, 4, pipeH);
+        ctx.fillStyle = '#5C677D';
+        ctx.fillRect(pipeX + 1, pipeTop, 1, pipeH - 6);
+        ctx.fillStyle = ph.accentColor ?? '#8D99AE';
+        ctx.fillRect(pipeX - 1, pipeTop + pipeH - 6, 6, 6);
+        return;
+      }
+      const isMature = tank.isCycled && tank.biofilm >= 45;
+      const matureTint = variant === 'sponge_dual' ? '#4B5842' : '#535D47';
+      const opts =
+        (variant === 'sponge' || variant === 'sponge_dual') && isMature
+          ? { baseColor: matureTint }
+          : undefined;
+      if (!drawPlaceholderMask(ctx, ph, fx, fy, opts)) {
+        ctx.fillStyle = ph.color;
+        ctx.fillRect(fx, fy, fw, fh);
       }
     });
 
@@ -626,22 +661,27 @@ function drawInstalledHardware(
       const px = fx + 5;
       const py = b.substrateY - prefilter.h - 8;
       drawAssetOrPlaceholder(ctx, prefilter.loaded, px, py, prefilter.w, prefilter.h, () => {
-        ctx.fillStyle = prefilter.loaded.spec.placeholder.color;
-        ctx.fillRect(px, py, prefilter.w, prefilter.h);
+        if (!drawPlaceholderMask(ctx, prefilter.loaded.spec.placeholder, px, py)) {
+          ctx.fillStyle = prefilter.loaded.spec.placeholder.color;
+          ctx.fillRect(px, py, prefilter.w, prefilter.h);
+        }
       });
     }
   }
 
-  // Heater (back-right corner — LED glows amber only when actively heating!)
+  // Heater (back-right corner — pilot LED glows amber only when actively heating!)
   const heater = getSlotAsset(tank, 'heater');
   if (heater) {
     const hx = b.x + b.width - heater.w - 12;
     const hy = waterY + 12;
     drawAssetOrPlaceholder(ctx, heater.loaded, hx, hy, heater.w, heater.h, () => {
-      ctx.fillStyle = heater.loaded.spec.placeholder.color;
-      ctx.fillRect(hx, hy, heater.w, heater.h);
+      const ph = heater.loaded.spec.placeholder;
+      if (!drawPlaceholderMask(ctx, ph, hx, hy)) {
+        ctx.fillStyle = ph.color;
+        ctx.fillRect(hx, hy, heater.w, heater.h);
+      }
       ctx.fillStyle = tank.isHeaterActive ? '#F77F00' : '#495057';
-      ctx.fillRect(hx + 1, hy + 4, Math.max(2, heater.w - 2), 2);
+      ctx.fillRect(hx + 2, hy, Math.max(1, heater.w - 4), 2);
     });
   }
 
@@ -651,13 +691,14 @@ function drawInstalledHardware(
     const cx = b.x + b.width - cooler.w - 12;
     const cy = b.y - Math.min(8, cooler.h);
     drawAssetOrPlaceholder(ctx, cooler.loaded, cx, cy, cooler.w, cooler.h, () => {
-      ctx.fillStyle = cooler.loaded.spec.placeholder.color;
-      ctx.fillRect(cx, cy, cooler.w, cooler.h);
-      ctx.fillStyle =
-        Math.floor(timeSec * 8) % 2 === 0
-          ? '#90E0EF'
-          : (cooler.loaded.spec.placeholder.accentColor ?? '#48CAE4');
-      ctx.fillRect(cx + 2, cy + 2, Math.max(4, cooler.w - 4), Math.max(2, cooler.h - 4));
+      const ph = cooler.loaded.spec.placeholder;
+      const isFan = cooler.def?.itemId === 'cooler_fan';
+      const spinColor = Math.floor(timeSec * 8) % 2 === 0 ? '#90E0EF' : undefined;
+      const opts = isFan && spinColor ? { accentColor: spinColor } : undefined;
+      if (!drawPlaceholderMask(ctx, ph, cx, cy, opts)) {
+        ctx.fillStyle = ph.color;
+        ctx.fillRect(cx, cy, cooler.w, cooler.h);
+      }
     });
   }
 
@@ -667,15 +708,10 @@ function drawInstalledHardware(
     const tx = b.x + 4;
     const ty = waterY + 10;
     drawAssetOrPlaceholder(ctx, thermo.loaded, tx, ty, thermo.w, thermo.h, () => {
-      ctx.fillStyle = thermo.loaded.spec.placeholder.color;
-      ctx.fillRect(tx, ty, thermo.w, thermo.h);
-      ctx.fillStyle = thermo.loaded.spec.placeholder.accentColor ?? '#EF233C';
-      ctx.fillRect(
-        tx + 1,
-        ty + Math.floor(thermo.h * 0.45),
-        Math.max(1, thermo.w - 2),
-        Math.floor(thermo.h * 0.5),
-      );
+      if (!drawPlaceholderMask(ctx, thermo.loaded.spec.placeholder, tx, ty)) {
+        ctx.fillStyle = thermo.loaded.spec.placeholder.color;
+        ctx.fillRect(tx, ty, thermo.w, thermo.h);
+      }
     });
   }
 
@@ -685,70 +721,11 @@ function drawInstalledHardware(
     const dx = Math.round(b.x + b.width * 0.5 - dish.w / 2);
     const dy = b.substrateY - dish.h;
     drawAssetOrPlaceholder(ctx, dish.loaded, dx, dy, dish.w, dish.h, () => {
-      ctx.fillStyle = hexToRgba(dish.loaded.spec.placeholder.color, 0.72);
-      ctx.fillRect(dx, dy, dish.w, dish.h);
-      ctx.fillStyle = dish.loaded.spec.placeholder.accentColor ?? '#90E0EF';
-      ctx.fillRect(dx, dy + dish.h - 1, dish.w, 1);
+      if (!drawPlaceholderMask(ctx, dish.loaded.spec.placeholder, dx, dy, { alpha: 0.85 })) {
+        ctx.fillStyle = hexToRgba(dish.loaded.spec.placeholder.color, 0.72);
+        ctx.fillRect(dx, dy, dish.w, dish.h);
+      }
     });
-  }
-}
-
-function drawHatPlaceholder(
-  ctx: CanvasRenderingContext2D,
-  style: HatStyle,
-  hx: number,
-  hy: number,
-  w: number,
-  h: number,
-  color: string,
-  accent: string,
-): void {
-  ctx.fillStyle = color;
-  switch (style) {
-    case 'crown':
-      ctx.fillRect(hx, hy + h - 2, w, 2);
-      ctx.fillRect(hx, hy, 1, h - 1);
-      ctx.fillRect(hx + Math.floor(w / 2), hy, 1, h - 1);
-      ctx.fillRect(hx + w - 1, hy, 1, h - 1);
-      ctx.fillStyle = accent;
-      ctx.fillRect(hx + 1, hy + h - 2, w - 2, 1);
-      break;
-    case 'wizard':
-      ctx.fillRect(hx, hy + h - 1, w, 1);
-      ctx.fillRect(hx + 1, hy + 1, Math.max(1, w - 2), h - 2);
-      ctx.fillRect(hx + Math.floor(w / 2), hy, 1, 2);
-      ctx.fillStyle = accent;
-      ctx.fillRect(hx + 1, hy + h - 2, Math.max(1, w - 2), 1);
-      break;
-    case 'top_hat':
-      ctx.fillRect(hx, hy + h - 1, w, 1);
-      ctx.fillRect(hx + 1, hy, Math.max(2, w - 2), h - 1);
-      ctx.fillStyle = accent;
-      ctx.fillRect(hx + 1, hy + h - 2, Math.max(2, w - 2), 1);
-      break;
-    case 'sun_hat':
-      ctx.fillRect(hx - 1, hy + h - 1, w + 2, 1);
-      ctx.fillRect(hx + 1, hy, Math.max(2, w - 2), h - 1);
-      ctx.fillStyle = accent;
-      ctx.fillRect(hx + 1, hy + h - 2, Math.max(2, w - 2), 1);
-      break;
-    case 'leaf_cap':
-      ctx.fillRect(hx, hy + 1, w, Math.max(1, h - 1));
-      ctx.fillStyle = accent;
-      ctx.fillRect(hx + Math.floor(w / 2), hy, 1, h);
-      break;
-    case 'beret':
-      ctx.fillRect(hx, hy + 1, w, Math.max(1, h - 1));
-      ctx.fillRect(hx + 1, hy, Math.max(1, w - 2), 1);
-      ctx.fillStyle = accent;
-      ctx.fillRect(hx + Math.floor(w / 2), hy - 1, 1, 1);
-      break;
-    case 'beanie':
-    default:
-      ctx.fillRect(hx, hy, w, h);
-      ctx.fillStyle = accent;
-      ctx.fillRect(hx, hy + h - 1, w, 1);
-      break;
   }
 }
 
@@ -784,8 +761,11 @@ function drawShrimp(
   isHovered: boolean,
   timeSec: number,
 ): void {
-  const { sp, isBaby, isZoea, w, h, drawX, drawY, hat, hatTopOffset, loaded } =
-    getShrimpDrawMetrics(s, pose);
+  const metrics = getShrimpDrawMetrics(s, pose);
+  const { sp, isBaby, isZoea, w, h, drawX, hat, hatTopOffset, loaded } = metrics;
+  const grazeBob =
+    pose.mode === 'graze' ? Math.floor(timeSec * 3 + pose.phase) % 2 : 0;
+  const drawY = metrics.drawY + grazeBob;
 
   // Dead shrimp (routed through Asset Registry `cue_dead_shrimp`, flipped belly-up silhouette)
   if (s.status === 'dead') {
@@ -799,11 +779,13 @@ function drawShrimp(
     ctx.scale(1, -1);
     if (deadAsset.image) {
       drawSpriteFrame(ctx, deadAsset, 0, 0, deadW, deadH, pose.facing, timeSec);
-    } else {
+    } else if (
+      !drawPlaceholderMask(ctx, deadAsset.spec.placeholder, 0, 0, {
+        flipX: pose.facing === 'left',
+      })
+    ) {
       ctx.fillStyle = deadAsset.spec.placeholder.color;
       ctx.fillRect(0, 2, deadW, Math.max(3, deadH - 3));
-      ctx.fillStyle = deadAsset.spec.placeholder.accentColor ?? '#B89B8C';
-      ctx.fillRect(2, 4, Math.max(2, deadW - 4), 1);
     }
     ctx.restore();
     if (isHovered || isSelected) {
@@ -817,11 +799,14 @@ function drawShrimp(
     const zoeaAsset = loaded;
     if (zoeaAsset.image) {
       drawSpriteFrame(ctx, zoeaAsset, drawX, drawY, w, h, pose.facing, timeSec);
-    } else {
+    } else if (
+      !drawPlaceholderMask(ctx, zoeaAsset.spec.placeholder, drawX, drawY, {
+        flipX: pose.facing === 'left',
+        alpha: 0.9,
+      })
+    ) {
       ctx.fillStyle = hexToRgba(zoeaAsset.spec.placeholder.color, 0.9);
       ctx.fillRect(drawX + 1, drawY, Math.max(1, Math.round(w * 0.4)), h);
-      ctx.fillStyle = zoeaAsset.spec.placeholder.accentColor ?? '#FF9EB5';
-      ctx.fillRect(drawX + 1, drawY + 1, 1, 1);
     }
     if (isHovered || isSelected) {
       drawShrimpBoundingBox(ctx, drawX, drawY, w, h, 0, isHovered, isSelected);
@@ -840,27 +825,39 @@ function drawShrimp(
   } else {
     const alpha = isStressed ? 0.72 : 0.62 + (s.gradeScore / 100) * 0.38;
     const baseColor = loaded.spec.placeholder.color;
-    ctx.fillStyle = isStressed
-      ? desaturateHexToRgba(baseColor, 0.65, alpha)
-      : hexToRgba(baseColor, alpha);
-    ctx.fillRect(drawX, drawY + 1, w, h - 2);
-
-    // Tail fan
-    const tailX = pose.facing === 'right' ? drawX - 2 : drawX + w;
-    ctx.fillRect(tailX, drawY + 2, 2, Math.max(2, h - 4));
-
-    // Caridina / Sulawesi accent stripe
-    if (!isBaby && loaded.spec.placeholder.accentColor) {
+    const eyeColor = hasOrangeEyes(s) ? '#FF9F1C' : '#111111';
+    const facingLeft = pose.facing === 'left';
+    const maskSource = isBaby
+      ? {
+          width: 5,
+          height: 4,
+          color: loaded.spec.placeholder.color,
+          accentColor: loaded.spec.placeholder.accentColor,
+          mask: SHRIMPLET_PLACEHOLDER_MASK,
+        }
+      : loaded.spec.placeholder;
+    const drewMask = drawPlaceholderMask(ctx, maskSource, drawX, drawY, {
+      flipX: facingLeft,
+      alpha,
+      desaturate: isStressed ? 0.65 : 0,
+      eyeColor,
+    });
+    if (!drewMask) {
       ctx.fillStyle = isStressed
-        ? desaturateHexToRgba(loaded.spec.placeholder.accentColor, 0.5, 0.8)
-        : loaded.spec.placeholder.accentColor;
-      ctx.fillRect(drawX + 4, drawY + 1, 3, h - 2);
+        ? desaturateHexToRgba(baseColor, 0.65, alpha)
+        : hexToRgba(baseColor, alpha);
+      ctx.fillRect(drawX, drawY + 1, w, h - 2);
     }
 
-    // Eye pixel (luminous Orange Eye if OE/OE!)
-    const eyeX = pose.facing === 'right' ? drawX + w - 2 : drawX + 1;
-    ctx.fillStyle = hasOrangeEyes(s) ? '#FF9F1C' : '#111111';
-    ctx.fillRect(eyeX, drawY + 2, 1, 1);
+    // Resting antenna flick tells (placeholder mask only; custom sprites animate via frames)
+    if (!isBaby && pose.mode === 'rest') {
+      const flick = Math.floor(timeSec * 2 + pose.phase) % 2;
+      const antennaX = facingLeft ? drawX + 2 : drawX + 9;
+      ctx.fillStyle = isStressed
+        ? desaturateHexToRgba(baseColor, 0.65, 0.7)
+        : hexToRgba(baseColor, 0.9);
+      ctx.fillRect(antennaX, drawY - 1 - flick, 1, 1);
+    }
   }
 
   if (!isBaby) {
@@ -870,40 +867,40 @@ function drawShrimp(
       const saddleX = pose.facing === 'right' ? drawX + w - 5 : drawX + 3;
       if (saddleAsset.image) {
         ctx.drawImage(saddleAsset.image, saddleX, drawY + 1, saddleAsset.spec.width, saddleAsset.spec.height);
-      } else {
+      } else if (!drawPlaceholderMask(ctx, saddleAsset.spec.placeholder, saddleX, drawY + 1)) {
         ctx.fillStyle = saddleAsset.spec.placeholder.color;
         ctx.fillRect(saddleX, drawY + 1, 2, 1);
       }
     }
 
-    // Berried egg clutch (3 tiny animated fanning dots under abdomen)
+    // Berried egg clutch (3 tiny animated fanning eggs under abdomen)
     if (s.isBerried) {
       const berriedAsset = spriteLoader.getAsset('cue_berried');
       const eggBase = drawX + 3;
-      const bounce = Math.floor(timeSec * 4) % 2;
+      const bounce = Math.floor(timeSec * 6) % 2;
       if (berriedAsset.image) {
         ctx.drawImage(berriedAsset.image, eggBase, drawY + h - 1 + bounce, berriedAsset.spec.width, berriedAsset.spec.height);
-      } else {
+      } else if (
+        !drawPlaceholderMask(ctx, berriedAsset.spec.placeholder, eggBase, drawY + h - 2 + bounce)
+      ) {
         ctx.fillStyle = berriedAsset.spec.placeholder.color;
         ctx.fillRect(eggBase, drawY + h - 1 + bounce, 1, 1);
-        ctx.fillRect(eggBase + 2, drawY + h - 1 + (1 - bounce), 1, 1);
-        ctx.fillRect(eggBase + 4, drawY + h - 1 + bounce, 1, 1);
       }
     }
 
-    // WROD Warning: distinct 1px bright white vertical ring behind carapace
+    // WROD Warning: distinct bright white vertical ring behind carapace
     if (s.status === 'wrod_warning') {
       const wrodAsset = spriteLoader.getAsset('cue_wrod');
       const ringX = pose.facing === 'right' ? drawX + w - 4 : drawX + 3;
       if (wrodAsset.image) {
         ctx.drawImage(wrodAsset.image, ringX, drawY + 1, wrodAsset.spec.width, h - 2);
-      } else {
+      } else if (!drawPlaceholderMask(ctx, wrodAsset.spec.placeholder, ringX, drawY + 1)) {
         ctx.fillStyle = wrodAsset.spec.placeholder.color;
         ctx.fillRect(ringX, drawY + 1, 1, h - 2);
       }
     }
 
-    // Optional Cosmetic Shrimp Hat (distinct silhouettes per HatStyle)
+    // Optional Cosmetic Shrimp Hat (Placeholder Sprite masks flip with facing)
     if (hat) {
       const hatAsset = spriteLoader.getAsset(hat.assetKey);
       const hw = hatAsset.spec.width;
@@ -912,33 +909,13 @@ function drawShrimp(
       const hy = drawY - hh + 1;
       if (hatAsset.image) {
         drawSpriteFrame(ctx, hatAsset, hx, hy, hw, hh, pose.facing, timeSec);
-      } else if (pose.facing === 'left') {
-        // Flip placeholder hat horizontally with the shrimp's facing direction.
-        ctx.save();
-        ctx.translate(hx + hw, hy);
-        ctx.scale(-1, 1);
-        drawHatPlaceholder(
-          ctx,
-          hat.style,
-          0,
-          0,
-          hw,
-          hh,
-          hatAsset.spec.placeholder.color,
-          hatAsset.spec.placeholder.accentColor ?? hatAsset.spec.placeholder.color,
-        );
-        ctx.restore();
-      } else {
-        drawHatPlaceholder(
-          ctx,
-          hat.style,
-          hx,
-          hy,
-          hw,
-          hh,
-          hatAsset.spec.placeholder.color,
-          hatAsset.spec.placeholder.accentColor ?? hatAsset.spec.placeholder.color,
-        );
+      } else if (
+        !drawPlaceholderMask(ctx, hatAsset.spec.placeholder, hx, hy, {
+          flipX: pose.facing === 'left',
+        })
+      ) {
+        ctx.fillStyle = hatAsset.spec.placeholder.color;
+        ctx.fillRect(hx, hy, hw, hh);
       }
     }
   }

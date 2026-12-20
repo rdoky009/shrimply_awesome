@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef } from 'react';
 import type { ReactNode } from 'react';
+import { CloseIcon } from './icons';
 
 interface ModalProps {
   title: ReactNode;
@@ -70,13 +71,9 @@ export function Modal({
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
-    const focusable = getFocusableElements(dialog);
-    const firstFocusable = focusable[0];
-    if (firstFocusable) {
-      firstFocusable.focus({ preventScroll: true });
-    } else {
-      dialog.focus({ preventScroll: true });
-    }
+    // Focus the dialog container itself so the close button doesn't pick up a
+    // visible focus ring the instant the modal opens; Tab moves into the controls.
+    dialog.focus({ preventScroll: true });
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -102,13 +99,14 @@ export function Modal({
 
       const activeElement = document.activeElement;
       const activeInside = currentDialog.contains(activeElement);
+      const activeOnDialog = activeElement === currentDialog;
 
       if (event.shiftKey) {
-        if (!activeInside || activeElement === first) {
+        if (!activeInside || activeOnDialog || activeElement === first) {
           event.preventDefault();
           last.focus({ preventScroll: true });
         }
-      } else if (!activeInside || activeElement === last) {
+      } else if (!activeInside || activeOnDialog || activeElement === last) {
         event.preventDefault();
         first.focus({ preventScroll: true });
       }
@@ -147,11 +145,11 @@ export function Modal({
           <h2 id={titleId}>{title}</h2>
           <button
             type="button"
-            className="btn-small"
+            className="btn-small modal-close-btn"
             onClick={onClose}
             aria-label="Close dialog"
           >
-            Close
+            <CloseIcon size={18} />
           </button>
         </div>
         {children}

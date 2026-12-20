@@ -121,3 +121,35 @@ export function CloseIcon(props: IconProps) {
     </IconBase>
   );
 }
+
+export function TankIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="4" y="5" width="16" height="13" rx="2" />
+      <path d="M4 14.5c2.2 1 3.8 1 6 0s3.8-1 6 0 2.8 1 4 0" />
+      <path d="M8 21h8" />
+      <path d="M12 18v3" />
+    </IconBase>
+  );
+}
+
+export function BookIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M4.5 5.5A2.5 2.5 0 0 1 7 3h12.5v15.5H7A2.5 2.5 0 0 0 4.5 21V5.5Z" />
+      <path d="M4.5 18.5A2.5 2.5 0 0 1 7 16h12.5" />
+      <path d="M8.5 7.5h7M8.5 11h5" />
+    </IconBase>
+  );
+}
+
+export function ChecklistIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M9 6h11M9 12h11M9 18h11" />
+      <path d="m3.5 6 1.4 1.4L7 4.8" />
+      <path d="m3.5 12 1.4 1.4L7 10.8" />
+      <circle cx="5.2" cy="18" r="1.4" />
+    </IconBase>
+  );
+}

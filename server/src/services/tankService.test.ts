@@ -43,6 +43,7 @@ vi.mock('./tankPersistence.js', () => {
         events: [],
         elapsedSeconds: 0,
         offlineClamped: false,
+        offlineCatchup: false,
       };
     }),
     persistTankState: vi.fn(async (_client: unknown, tank: TankState) => {
@@ -355,6 +356,10 @@ describe('Server service integration (multi-tank cycling, testing, transfers, ha
     expect(stateStore.tanks.get(ugfTank.id)!.chemistry.aobColony).toBeGreaterThanOrEqual(90);
     expect(stateStore.tanks.get(ugfTank.id)!.shrimp[0]!.stress).toBeLessThan(15);
     expect(swapRes.events.some((e) => e.type === 'UGF_HOT_SWAPPED')).toBe(true);
+    const swapEvent = swapRes.events.find((e) => e.type === 'UGF_HOT_SWAPPED');
+    expect(swapEvent?.tankId).toBe(ugfTank.id);
+    expect(swapEvent?.occurredAt).toBeTruthy();
+    expect(swapRes.catchUp?.[0]?.tankId).toBe(ugfTank.id);
   });
 
   it('designates a dedicated Cull / Skittles Tank', async () => {

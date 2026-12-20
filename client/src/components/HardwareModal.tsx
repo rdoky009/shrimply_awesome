@@ -41,11 +41,12 @@ export function HardwareModal({
 
   return (
     <Modal
-      title={`Hardware, Botanicals & Aquascape — ${tank.name}`}
+      title="Hardware & Aquascape"
       onClose={onClose}
       closeOnBackdrop={false}
       size="wide"
     >
+      <p className="modal-subtitle">{tank.name}</p>
       <section className="panel-section">
         <h3>Tank Label</h3>
         <div className="inline-row">
