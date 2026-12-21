@@ -22,7 +22,7 @@ shrimply_awesome/
 │   ├── DESIGN.md
 │   └── ROADMAP.md
 ├── package.json              # npm workspaces root
-├── docker-compose.yml        # Local PostgreSQL 16 service for development
+├── docker-compose.yml        # Dev stack: app container (API + Vite) + PostgreSQL 16
 ├── shared/                   # Pure TS (no DOM, no Express)
 │   └── src/
 │       ├── types/            # Tank, Chemistry, Genetics, Equipment, Market, Action, API DTOs

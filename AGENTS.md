@@ -69,6 +69,7 @@ Read the relevant spec before making design or implementation decisions:
   - `npm run typecheck` — Strict TypeScript check across all workspaces
   - `npm test` — Runs Vitest unit tests
   - `npm run migrate` — Applies pending SQL migrations in `server/migrations/` (requires `DATABASE_URL` in `server/.env`)
+  - On Windows with the Docker stack (see README), start it with `docker compose --profile app up -d`, then run host-side commands through the app container: `docker compose exec app npm test`, `docker compose exec app npm run typecheck`, etc. Stop it with `docker compose --profile app down`.
 - **Type Safety:** Strict TypeScript (`"strict": true`, `"noUncheckedIndexedAccess": true`) across all packages. Avoid `any`.
 - **Migrations:** All PostgreSQL schema changes must go through versioned SQL migrations in `server/migrations/` (never ad-hoc manual table edits).
 
